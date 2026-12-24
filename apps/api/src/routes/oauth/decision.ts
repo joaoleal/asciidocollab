@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { AgentOAuthError, AgentRefusedError, DeviceCodeLockedError, UserId } from '@asciidocollab/domain';
+import { AgentOAuthError, AgentRefusedError, UserId } from '@asciidocollab/domain';
 import type { DomainError } from '@asciidocollab/domain';
 import { getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requestContextFrom } from '../../lib/request-context';
@@ -45,10 +45,6 @@ const decisionSchema = {
 export function sendBrowserOAuthFailure(reply: FastifyReply, error: DomainError): FastifyReply {
   if (error instanceof AgentRefusedError) {
     return reply.status(403).send({ error: { code: error.refusal.reason.toUpperCase(), message: error.refusal.detail } });
-  }
-  if (error instanceof DeviceCodeLockedError) {
-    const seconds = Math.max(1, Math.ceil((error.lockedUntil.getTime() - Date.now()) / 1000));
-    return reply.status(429).header('retry-after', String(seconds)).send({ error: { code: 'DEVICE_CODE_LOCKED', message: error.message } });
   }
   const code = error instanceof AgentOAuthError ? error.code : 'invalid_request';
   return reply.status(400).send({ error: { code, message: error.message } });

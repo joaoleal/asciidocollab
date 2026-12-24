@@ -17,7 +17,7 @@ import {
   Timestamps,
   ValidationError,
 } from '@asciidocollab/domain';
-import { AGENT_HEADERS, FILE_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+import { AGENT_HEADERS, MCP_SERVER_HEADERS, FILE_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
 // The real listing over the domain's own stores, which deleting a file changes the way the database does.
 import * as domain from '../../../../../../packages/domain/src';
 import { peopleWorld } from '../../../../../../packages/domain/tests/use-cases/review/people-world';
@@ -255,7 +255,7 @@ describe.each(WRITES)('%s', (_name, useCase, url, body) => {
   });
 
   it('answers 401 without a token and 400 for a value the domain refuses', async () => {
-    const anonymous = await post(url, body, {});
+    const anonymous = await post(url, body, MCP_SERVER_HEADERS);
     expect(anonymous.statusCode).toBe(401);
     server.stubs[useCase].mockResolvedValue({ success: false, error: new ValidationError('no') });
     const refused = await post(url, body);
@@ -347,7 +347,7 @@ describe('GET /agent/v1/projects/:projectId/review-items', () => {
   });
 
   it('answers 401, 403, 404 and 400', async () => {
-    const anonymous = await server.app.inject({ url });
+    const anonymous = await server.app.inject({ url, headers: MCP_SERVER_HEADERS });
     server.stubs.listReviewItems.mockResolvedValueOnce(refusedForRole()).mockResolvedValueOnce(notInGrant());
     const refused = await server.app.inject({ url, headers: AGENT_HEADERS });
     const missing = await server.app.inject({ url, headers: AGENT_HEADERS });
@@ -372,7 +372,7 @@ describe('POST /agent/v1/projects/:projectId/review-items/:itemId/replies', () =
   });
 
   it('answers 401, 403, 404 and 400', async () => {
-    const anonymous = await post(url, { body: 'Hi' }, {});
+    const anonymous = await post(url, { body: 'Hi' }, MCP_SERVER_HEADERS);
     server.stubs.replyAsAgent
       .mockResolvedValueOnce(refusedForRole())
       .mockResolvedValueOnce(notInGrant())
@@ -391,7 +391,7 @@ describe('the agent interface', () => {
   });
 
   it('describes the bodies of the review writes', async () => {
-    const response = await server.app.inject({ method: 'GET', url: '/agent/v1/openapi.json' });
+    const response = await server.app.inject({ method: 'GET', url: '/agent/v1/openapi.json', headers: AGENT_HEADERS });
     const body = response.json().paths['/projects/{projectId}/proposals'].post.requestBody.content['application/json'].schema;
     expect(body).toMatchObject({ type: 'object', required: ['title', 'rationale', 'suggestions'] });
   });

@@ -1,5 +1,5 @@
 import { CollaborativeDocumentUnavailableError, FileGoneError, StaleVersionError, ValidationError } from '@asciidocollab/domain';
-import { AGENT_HEADERS, FILE_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+import { AGENT_HEADERS, MCP_SERVER_HEADERS, FILE_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
 
 const FILE_URL = `/agent/v1/projects/${PROJECT_ID}/files/${FILE_ID}`;
 const AT = new Date('2026-12-10T10:00:00.000Z');
@@ -87,7 +87,7 @@ describe.each([['/changes?since=5', 'readFileChanges'], ['/presence', 'listFileP
   });
 
   it('needs a token', async () => {
-    expect(await get(path, {})).toMatchObject({ statusCode: 401 });
+    expect(await get(path, MCP_SERVER_HEADERS)).toMatchObject({ statusCode: 401 });
     expect(server.stubs[stub]).not.toHaveBeenCalled();
   });
 });

@@ -73,6 +73,7 @@ import { createInternalServer } from './internal-server';
 import type { GitCredentialRenewal } from './lib/git-credential-renewal';
 import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
+import { addPreconfiguredAgentClients } from './bootstrap/preconfigured-agent-clients';
 import { openDatabase } from './bootstrap/database';
 import { API_LOG_REDACT_PATHS, API_LOG_SERIALIZERS } from './lib/log-redaction';
 
@@ -358,6 +359,9 @@ async function start() {
     });
   }
 
+  // Before listening, so that no assistant's first attempt to connect is taken for an unknown program.
+  const stopAddingClients = await addPreconfiguredAgentClients({ seed: app.agent.seedClients, logger: app.log });
+
   await app.listen({ port: appConfig.api.port, host: appConfig.api.host });
 
   const internalServer = await createInternalServer({
@@ -375,7 +379,10 @@ async function start() {
 
   const shutdown = createShutdown({
     servers: [app, internalServer],
-    disconnect: () => prisma.$disconnect(),
+    disconnect: () => {
+      stopAddingClients();
+      return prisma.$disconnect();
+    },
     logger: app.log,
     exit: (code) => process.exit(code),
   });

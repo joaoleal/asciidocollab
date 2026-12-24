@@ -11,8 +11,9 @@
  *   spec holds it to the same 5 s.
  *
  * It needs a project whose agent policy allows direct edits (so a connected git repository), an agent
- * connected to it with `pnpm agent:demo connect --device --scope "projects:read files:read files:write"`
- * and "Edit files directly" allowed, and a member of the project who signs in to create the two files it
+ * connected to it with `pnpm agent:demo connect --client-id <id> --scope "projects:read files:read files:write"`
+ * and "Edit files directly" allowed, the API's `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET` in the environment (it calls the
+ * agent interface as the MCP server does), and a member of the project who signs in to create the two files it
  * measures on, to watch the project's events as a person's browser does, and to delete the files after.
  *
  * Run from `apps/api` with `pnpm tool:agent-perf --project <id> --email <member's email>`, the member's
@@ -20,8 +21,6 @@
  * `ASCIIDOCOLLAB_AGENT_DEMO_API` or `http://localhost:4000`), `--state <file>` (the `agent:demo` state),
  * `--reads <n>` (50), `--batches <n>` (30), `--presence <n>` (5). The exit code is 1 when a target is missed.
  */
-import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto';
-import type { JsonWebKey } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -39,11 +38,9 @@ const PRESENCE_TIMEOUT_MS = 15_000;
 
 /** What the `agent:demo` tool keeps between runs, as far as this tool reads and renews it. */
 interface AgentState {
-  /** The client the agent is registered as. */
+  /** The client the agent connects as. */
   clientId?: string;
-  /** The agent's private key. */
-  privateJwk?: JsonWebKey;
-  /** The current access token. */
+  /** The current access token, for the MCP server. */
   accessToken?: string;
   /** When the access token expires, in epoch seconds. */
   accessExpiresAt?: number;
@@ -51,20 +48,20 @@ interface AgentState {
   refreshToken?: string;
 }
 
-/** The agent's side of the run: where it sends requests, its key and tokens. */
+/** The agent's side of the run: where it sends requests, its tokens and the service secret. */
 interface Agent {
   /** Base URL of the API. */
   readonly api: string;
-  /** The public base URL every proof's `htu` starts with. */
-  readonly issuer: string;
   /** The token endpoint's path. */
   readonly tokenPath: string;
   /** The state file, rewritten when a token is renewed. */
   readonly statePath: string;
-  /** The key, tokens and client. */
+  /** The tokens and client. */
   readonly state: AgentState;
-  /** The last nonce the server sent. */
-  nonce: string | null;
+  /** Proves to the API that the caller may use the agent interface. */
+  readonly secret: string;
+  /** The agent-interface token held, and when it is exchanged again, in ms since the epoch. */
+  exchanged: { readonly token: string; readonly renewAt: number } | null;
 }
 
 /** The person's side of the run: a signed-in browser session. */
@@ -97,78 +94,6 @@ function say(line: string): void {
 }
 
 /**
- * Encodes bytes or text as unpadded base64url, as JWS wants.
- *
- * @param value - What to encode.
- * @returns Its base64url form.
- */
-function base64url(value: Buffer | string): string {
-  return Buffer.from(value).toString('base64url');
-}
-
-/**
- * Signs a DPoP proof for one request with the agent's key.
- *
- * @param agent - The key and the issuer.
- * @param method - The HTTP method.
- * @param requestPath - The path, without query.
- * @param accessToken - The access token the request carries; absent at the token endpoint.
- * @returns The compact JWS.
- * @throws {Error} When the state holds no key.
- */
-function dpopProof(agent: Agent, method: string, requestPath: string, accessToken?: string): string {
-  const jwk = agent.state.privateJwk;
-  if (jwk === undefined) throw new Error('The agent has no key: connect it with `pnpm agent:demo connect --device` first.');
-  const { kty, crv, x, y } = jwk;
-  const header = { typ: 'dpop+jwt', alg: 'ES256', jwk: { kty, crv, x, y } };
-  const claims = {
-    jti: randomUUID(),
-    htm: method,
-    htu: `${agent.issuer}${requestPath}`,
-    iat: Math.floor(Date.now() / 1000),
-    ...(agent.nonce === null ? {} : { nonce: agent.nonce }),
-    ...(accessToken === undefined ? {} : { ath: base64url(createHash('sha256').update(accessToken).digest()) }),
-  };
-  const input = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(claims))}`;
-  const key = createPrivateKey({ key: jwk, format: 'jwk' });
-  return `${input}.${base64url(sign('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }))}`;
-}
-
-/**
- * Sends one request with a fresh proof, and once more when the server asks for its nonce.
- *
- * @param agent - Where to send it, and the key.
- * @param method - The HTTP method.
- * @param requestPath - Path under the API, also the end of the proof's `htu`.
- * @param init - Extra headers and a body.
- * @param init.headers - Extra headers.
- * @param init.body - The body, if any.
- * @param accessToken - The access token, for an agent interface call.
- * @returns The answer.
- */
-async function withProof(
-  agent: Agent,
-  method: string,
-  requestPath: string,
-  init: { headers?: Record<string, string>; body?: string },
-  accessToken?: string,
-): Promise<Response> {
-  for (let attempt = 0; ; attempt += 1) {
-    const headers: Record<string, string> = {
-      ...init.headers,
-      dpop: dpopProof(agent, method, requestPath, accessToken),
-      ...(accessToken === undefined ? {} : { authorization: `DPoP ${accessToken}` }),
-    };
-    const response = await fetch(`${agent.api}${requestPath}`, { method, headers, body: init.body });
-    agent.nonce = response.headers.get('dpop-nonce') ?? agent.nonce;
-    const challenged = (response.headers.get('www-authenticate') ?? '').includes('use_dpop_nonce');
-    const body = response.status === 400 ? await response.clone().text() : '';
-    const asked = body.includes('use_dpop_nonce');
-    if ((!challenged && !asked) || attempt > 0) return response;
-  }
-}
-
-/**
  * The access token to use now, renewed through the refresh token when less than a minute of it is left.
  *
  * @param agent - Holds the tokens, and saves renewed ones.
@@ -177,10 +102,11 @@ async function withProof(
  */
 async function accessToken(agent: Agent): Promise<string> {
   const { accessToken: token, accessExpiresAt, refreshToken, clientId } = agent.state;
-  if (token === undefined || accessExpiresAt === undefined) throw new Error('The agent is not connected: run `pnpm agent:demo connect --device`.');
+  if (token === undefined || accessExpiresAt === undefined) throw new Error('The agent is not connected: run `pnpm agent:demo connect`.');
   if (accessExpiresAt - Math.floor(Date.now() / 1000) >= 60) return token;
   if (refreshToken === undefined || clientId === undefined) throw new Error('The agent holds no refresh token.');
-  const response = await withProof(agent, 'POST', agent.tokenPath, {
+  const response = await fetch(`${agent.api}${agent.tokenPath}`, {
+    method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId }).toString(),
   });
@@ -194,11 +120,45 @@ async function accessToken(agent: Agent): Promise<string> {
 }
 
 /**
+ * Sends one request to the agent interface as the MCP server does, exchanging the access token when the one held is
+ * about to end.
+ *
+ * @param agent - Whose token is exchanged and sent.
+ * @param method - The HTTP method.
+ * @param requestPath - Path of the agent interface under the API.
+ * @param init - Extra headers and a body.
+ * @param init.headers - Extra headers.
+ * @param init.body - The body, if any.
+ * @returns The answer.
+ * @throws {Error} When the exchange is refused.
+ */
+async function agentFetch(
+  agent: Agent,
+  method: string,
+  requestPath: string,
+  init: { headers?: Record<string, string>; body?: string },
+): Promise<Response> {
+  const proof = { 'x-agent-internal-secret': agent.secret };
+  if (agent.exchanged === null || Date.now() >= agent.exchanged.renewAt) {
+    const response = await fetch(`${agent.api}/internal/agent/exchange`, {
+      method: 'POST',
+      headers: { ...proof, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: await accessToken(agent) }),
+    });
+    if (!response.ok) throw new Error(`The exchange answered ${response.status}; a 404 means another service secret, or none.`);
+    const answer: { accessToken: string; expiresIn: number } = await response.json();
+    agent.exchanged = { token: answer.accessToken, renewAt: Date.now() + answer.expiresIn * 500 };
+  }
+  const headers = { ...init.headers, ...proof, authorization: `Bearer ${agent.exchanged.token}` };
+  return fetch(`${agent.api}${requestPath}`, { method, headers, body: init.body });
+}
+
+/**
  * Calls the agent interface and refuses any answer but the expected one.
  *
- * @param agent - Whose key signs and whose token is sent.
+ * @param agent - Whose token is sent.
  * @param method - The HTTP method.
- * @param requestPath - Path under the API, also the end of the proof's `htu`.
+ * @param requestPath - Path of the agent interface under the API.
  * @param expected - The status the call must answer.
  * @param json - A JSON body, if any.
  * @returns The answer, its body read.
@@ -212,7 +172,7 @@ async function agentCall(
   json?: unknown,
 ): Promise<{ response: Response; text: string }> {
   const init = json === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) };
-  const response = await withProof(agent, method, requestPath, init, await accessToken(agent));
+  const response = await agentFetch(agent, method, requestPath, init);
   const text = await response.text();
   if (response.status !== expected) throw new Error(`${method} ${requestPath} answered ${response.status}: ${text.slice(0, 300)}`);
   return { response, text };
@@ -438,10 +398,12 @@ async function main(): Promise<void> {
     },
   });
   const password = process.env['ASCIIDOCOLLAB_AGENT_PERF_PASSWORD'];
+  const secret = process.env['ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET'];
   const projectId = values.project;
   if (projectId === undefined || values.email === undefined || password === undefined) {
     throw new Error('Pass --project and --email, and the member password in ASCIIDOCOLLAB_AGENT_PERF_PASSWORD.');
   }
+  if (secret === undefined || secret === '') throw new Error("Set ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET to the API's value.");
   let api = values.api;
   while (api.endsWith('/')) api = api.slice(0, -1);
   const discovery = await fetch(`${api}/.well-known/oauth-authorization-server`);
@@ -450,11 +412,11 @@ async function main(): Promise<void> {
   const state: AgentState = JSON.parse(await readFile(values.state, 'utf8'));
   const agent: Agent = {
     api,
-    issuer: stringMember(metadata, 'issuer'),
     tokenPath: new URL(stringMember(metadata, 'token_endpoint')).pathname,
     statePath: values.state,
     state,
-    nonce: null,
+    secret,
+    exchanged: null,
   };
   const person = await signIn(api, values.email, password);
 
@@ -530,7 +492,7 @@ async function main(): Promise<void> {
         const started = await timed(async () => {
           stream = new AbortController();
           const path = `/agent/v1/projects/${projectId}/events`;
-          const response = await withProof(agent, 'GET', path, { headers: { accept: 'text/event-stream' } }, await accessToken(agent));
+          const response = await agentFetch(agent, 'GET', path, { headers: { accept: 'text/event-stream' } });
           if (response.status !== 200) throw new Error(`The agent's event stream answered ${response.status}.`);
           void response.body?.pipeTo(new WritableStream(), { signal: stream.signal }).catch(() => null);
           if (!(await untilShown(person, projectId, events, true))) throw new Error('The person never saw the agent connect.');

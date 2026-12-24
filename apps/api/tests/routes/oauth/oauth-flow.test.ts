@@ -1,28 +1,22 @@
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
-import type { KeyObject } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { startTestContainer, stopTestContainer } from '@asciidocollab/testing';
 import { buildServer, registerAllRoutes } from '../../../src/index';
+import { PRECONFIGURED_AGENT_CLIENTS } from '../../../src/config/preconfigured-agent-clients';
 import { installAgentAuthentication } from '../../../src/plugins/agent-auth';
+import { installAgentInternalSecretGuard } from '../../../src/plugins/agent-internal-secret';
 import { agentReadRequest } from '../../../src/routes/agent/v1/agent-http';
 import { setupTestEnvironment } from '../../helpers/test-environment';
 
 const ISSUER = 'https://docs.example.test';
 const AGENT_RESOURCE = `${ISSUER}/agent/v1`;
 const MCP_RESOURCE = `${ISSUER}/mcp`;
-const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
-const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
 const TOKEN_URL = `${ISSUER}/oauth/token`;
+const INTERNAL_SECRET = 'an internal secret of forty characters!!'.replaceAll(' ', '-');
 const PROBE_PATH = '/agent/v1/probe';
 const REDIRECT_URI = 'https://agent.example.test/callback';
-const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
+const ID_PAGE = 'https://tool.example.test/oauth/client.json';
 const PASSWORD = 'ValidP@ssw0rd123!';
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
-
-/** A DPoP signing key and its public JWK. */
-interface ProofKey {
-  privateKey: KeyObject;
-  jwk: Record<string, unknown>;
-}
 
 /** What the token endpoint answers on success. */
 interface TokenResponse {
@@ -31,7 +25,6 @@ interface TokenResponse {
   refresh_token?: string;
   scope: string;
   expires_in: number;
-  issued_token_type?: string;
 }
 
 /**
@@ -42,53 +35,6 @@ interface TokenResponse {
  */
 function base64url(value: Buffer | string): string {
   return Buffer.from(value).toString('base64url');
-}
-
-/**
- * Generates an ES256 proof key.
- *
- * @returns The private key and the public JWK a proof carries.
- */
-function newProofKey(): ProofKey {
-  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const { kty, crv, x, y } = publicKey.export({ format: 'jwk' });
-  return { privateKey, jwk: { kty, crv, x, y } };
-}
-
-/**
- * Signs a DPoP proof issued now (RFC 9449 §4.2).
- *
- * @param key - The agent's key.
- * @param method - The request method.
- * @param url - The `htu`: the public URL of the request, without query.
- * @param nonce - The server nonce, when the agent has one.
- * @param accessToken - The access token the request carries, hashed into `ath`.
- * @returns The compact JWS.
- */
-function proofFor(key: ProofKey, method: string, url: string, nonce?: string, accessToken?: string): string {
-  const header = base64url(JSON.stringify({ typ: 'dpop+jwt', alg: 'ES256', jwk: key.jwk }));
-  const claims = {
-    jti: randomUUID(),
-    htm: method,
-    htu: url,
-    iat: Math.floor(Date.now() / 1000),
-    ...(nonce === undefined ? {} : { nonce }),
-    ...(accessToken === undefined ? {} : { ath: base64url(createHash('sha256').update(accessToken).digest()) }),
-  };
-  const payload = base64url(JSON.stringify(claims));
-  const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: key.privateKey, dsaEncoding: 'ieee-p1363' });
-  return `${header}.${payload}.${base64url(signature)}`;
-}
-
-/**
- * Signs the proof an agent sends with an MCP request.
- *
- * @param key - The agent's key.
- * @param mcpToken - The MCP token the request carries.
- * @returns The proof.
- */
-function mcpRequestProof(key: ProofKey, mcpToken: string): string {
-  return proofFor(key, 'POST', MCP_RESOURCE, undefined, mcpToken);
 }
 
 /**
@@ -103,8 +49,8 @@ function form(fields: Record<string, string>): string {
 
 /**
  * The OAuth flows end to end against a real database: discovery, registration and approval, the code
- * flow with PKCE and consent, the device flow, the DPoP nonce exchange at the token endpoint, refresh
- * rotation with reuse detection, revocation and the agent authentication hook every agent scope runs.
+ * flow with PKCE and consent, programs known by an ID page, refresh rotation with reuse detection, the MCP
+ * server's exchange, revocation and the agent authentication hook every agent scope runs.
  */
 describe('agent authorization server', () => {
   let app: Awaited<ReturnType<typeof buildServer>>;
@@ -114,7 +60,6 @@ describe('agent authorization server', () => {
   let projectId = '';
   let clientId = '';
   let clientRowId = '';
-  let nonce = '';
 
   /**
    * Inserts a user, verified unless told otherwise, and signs them in.
@@ -143,90 +88,142 @@ describe('agent authorization server', () => {
   }
 
   /**
-   * Posts to the token endpoint with a fresh proof under the current nonce.
+   * Posts a form to the token endpoint.
    *
-   * @param key - The agent's key.
    * @param fields - The form.
    * @returns The response.
    */
-  async function tokenRequest(key: ProofKey, fields: Record<string, string>) {
-    return app.inject({
-      method: 'POST',
-      url: '/oauth/token',
-      headers: { ...FORM, dpop: proofFor(key, 'POST', TOKEN_URL, nonce) },
-      payload: form(fields),
-    });
+  async function tokenRequest(fields: Record<string, string>) {
+    return app.inject({ method: 'POST', url: '/oauth/token', headers: FORM, payload: form(fields) });
   }
 
   /**
-   * Calls the probe route of an agent scope.
+   * Calls the probe route of an agent scope as the MCP server does.
    *
-   * @param key - The agent's key.
    * @param accessToken - The access token.
    * @param headers - Headers to add.
    * @returns The response.
    */
-  async function probe(key: ProofKey, accessToken: string, headers: Record<string, string> = {}) {
+  async function probe(accessToken: string, headers: Record<string, string> = {}) {
     return app.inject({
       method: 'GET',
       url: PROBE_PATH,
-      headers: {
-        authorization: `DPoP ${accessToken}`,
-        dpop: proofFor(key, 'GET', `${ISSUER}${PROBE_PATH}`, nonce, accessToken),
-        ...headers,
-      },
+      headers: { 'x-agent-internal-secret': INTERNAL_SECRET, authorization: `Bearer ${accessToken}`, ...headers },
     });
   }
 
   /**
-   * Asks for an exchange as the MCP server, with its own key.
+   * Trades a token as the MCP server does.
    *
-   * @param serverKey - The MCP server's key.
-   * @param mcpToken - The subject token.
-   * @param subjectDpop - The agent's proof of its MCP request.
+   * @param token - The token an assistant presented to the MCP server.
    * @returns The response.
    */
-  async function exchange(serverKey: ProofKey, mcpToken: string, subjectDpop: string) {
-    return tokenRequest(serverKey, {
-      grant_type: TOKEN_EXCHANGE_GRANT,
-      subject_token: mcpToken,
-      subject_token_type: ACCESS_TOKEN_TYPE,
-      resource: AGENT_RESOURCE,
-      subject_dpop: subjectDpop,
+  async function exchange(token: string) {
+    return app.inject({
+      method: 'POST',
+      url: '/internal/agent/exchange',
+      headers: { 'x-agent-internal-secret': INTERNAL_SECRET },
+      payload: { token },
     });
+  }
+
+  /**
+   * Trades a token that must be good.
+   *
+   * @param token - The token an assistant presented to the MCP server.
+   * @returns The token for the agent interface.
+   */
+  async function exchanged(token: string): Promise<string> {
+    const response = await exchange(token);
+    expect(response.statusCode).toBe(200);
+    return response.json<{ accessToken: string }>().accessToken;
+  }
+
+  /**
+   * Trades a token and reads only the status.
+   *
+   * @param token - The token an assistant presented to the MCP server.
+   * @returns The status code.
+   */
+  async function exchangeStatus(token: string): Promise<number> {
+    const response = await exchange(token);
+    return response.statusCode;
   }
 
   /**
    * Calls the probe route and reads only its status.
    *
-   * @param key - The agent's key.
    * @param accessToken - The access token.
    * @returns The status code.
    */
-  async function probeStatus(key: ProofKey, accessToken: string): Promise<number> {
-    const response = await probe(key, accessToken);
+  async function probeStatus(accessToken: string): Promise<number> {
+    const response = await probe(accessToken);
     return response.statusCode;
+  }
+
+  /**
+   * Opens the authorization address in a browser.
+   *
+   * @param cookie - The person's session.
+   * @param parameters - What differs from a valid request of the registered client.
+   * @returns The response.
+   */
+  async function openAuthorize(cookie: string, parameters: Record<string, string> = {}) {
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: REDIRECT_URI,
+      scope: 'projects:read',
+      state: 'agent-state',
+      code_challenge: base64url(createHash('sha256').update('v'.repeat(43)).digest()),
+      code_challenge_method: 'S256',
+      resource: MCP_RESOURCE,
+      ...parameters,
+    });
+    return app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie } });
+  }
+
+  /**
+   * Finds a client in the administrators' list.
+   *
+   * @param publicId - Its public id.
+   * @returns The client as listed, or undefined.
+   */
+  async function listed(publicId: string) {
+    const list = await app.inject({ method: 'GET', url: '/admin/agents/clients', headers: { cookie: adminCookie } });
+    expect(list.statusCode).toBe(200);
+    return list
+      .json<{ data: { id: string; clientId: string; name: string; state: string; updatedAt: string; grantCount: number }[] }>()
+      .data.find((item) => item.clientId === publicId);
+  }
+
+  /**
+   * Approves a client as listed now.
+   *
+   * @param publicId - Its public id.
+   * @returns The response.
+   */
+  async function approve(publicId: string) {
+    const shown = await listed(publicId);
+    return app.inject({
+      method: 'POST',
+      url: `/admin/agents/clients/${shown?.id ?? ''}/approve`,
+      headers: { cookie: adminCookie },
+      payload: { updatedAt: shown?.updatedAt },
+    });
   }
 
   /**
    * Runs the code flow as the admin user up to the redirect that carries the code.
    *
-   * @param resource - The interface the tokens are for.
    * @returns The code from the redirect and the PKCE verifier it was requested with.
    */
-  async function approvedCode(resource: string): Promise<{ code: string; verifier: string }> {
+  async function approvedCode(): Promise<{ code: string; verifier: string }> {
     const verifier = base64url(randomBytes(32));
-    const query = new URLSearchParams({
-      response_type: 'code',
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
+    const authorize = await openAuthorize(adminCookie, {
       scope: 'projects:read files:read',
-      state: 'agent-state',
       code_challenge: base64url(createHash('sha256').update(verifier).digest()),
-      code_challenge_method: 'S256',
-      resource,
     });
-    const authorize = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: adminCookie } });
     expect(authorize.statusCode).toBe(302);
     const consent = new URL(String(authorize.headers.location));
     expect(`${consent.origin}${consent.pathname}`).toBe(`${ISSUER}/agent-consent`);
@@ -255,14 +252,13 @@ describe('agent authorization server', () => {
   /**
    * Exchanges an authorization code at the token endpoint.
    *
-   * @param key - The agent's key.
    * @param code - The authorization code.
    * @param verifier - The PKCE verifier sent with it.
    * @param redirectUri - The redirect URI sent with it.
    * @returns The response.
    */
-  async function codeExchange(key: ProofKey, code: string, verifier: string, redirectUri = REDIRECT_URI) {
-    return tokenRequest(key, {
+  async function codeExchange(code: string, verifier: string, redirectUri = REDIRECT_URI) {
+    return tokenRequest({
       grant_type: 'authorization_code',
       client_id: clientId,
       code,
@@ -274,13 +270,11 @@ describe('agent authorization server', () => {
   /**
    * Runs the code flow as the admin user up to the token response.
    *
-   * @param key - The agent's key.
-   * @param resource - The interface the tokens are for; the agent interface by default.
    * @returns The issued tokens.
    */
-  async function connectWithCode(key: ProofKey, resource = AGENT_RESOURCE): Promise<TokenResponse> {
-    const { code, verifier } = await approvedCode(resource);
-    const token = await codeExchange(key, code, verifier);
+  async function connectWithCode(): Promise<TokenResponse> {
+    const { code, verifier } = await approvedCode();
+    const token = await codeExchange(code, verifier);
     expect(token.statusCode).toBe(200);
     return token.json<TokenResponse>();
   }
@@ -288,11 +282,12 @@ describe('agent authorization server', () => {
   beforeAll(async () => {
     setupTestEnvironment();
     process.env.ASCIIDOCOLLAB_API_FRONTEND_URL = ISSUER;
-    process.env.ASCIIDOCOLLAB_AGENT_DEVICE_POLL_INTERVAL_SECONDS = '1';
+    process.env.ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET = INTERNAL_SECRET;
     testContext = await startTestContainer();
     app = await buildServer({ prisma: testContext.client });
     await registerAllRoutes(app);
     await app.register(async (scope) => {
+      installAgentInternalSecretGuard(scope);
       installAgentAuthentication(scope, { audience: 'AGENT_API' });
       scope.get(PROBE_PATH, async (request) => ({ grantId: request.agentAuth?.grant.id.value, via: agentReadRequest(request).context?.via ?? null }));
     });
@@ -318,21 +313,44 @@ describe('agent authorization server', () => {
   it('hides the registration endpoint and answers 404 there while self-registration is closed', async () => {
     const metadata = await app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' });
     expect(metadata.statusCode).toBe(200);
-    expect(metadata.json()).toMatchObject({ issuer: ISSUER, token_endpoint: TOKEN_URL });
-    expect(metadata.json()).not.toHaveProperty('registration_endpoint');
+    expect(metadata.json()).toEqual({
+      issuer: ISSUER,
+      authorization_endpoint: `${ISSUER}/oauth/authorize`,
+      token_endpoint: TOKEN_URL,
+      revocation_endpoint: `${ISSUER}/oauth/revoke`,
+      revocation_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
+      scopes_supported: expect.arrayContaining(['projects:read']),
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
+      code_challenge_methods_supported: ['S256'],
+      client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
+      authorization_details_types_supported: ['asciidocollab_project'],
+    });
 
     const register = await app.inject({ method: 'POST', url: '/oauth/register', payload: { client_name: 'Closed', redirect_uris: [REDIRECT_URI] } });
     expect(register.statusCode).toBe(404);
   });
 
-  it('describes the agent interface as a protected resource bound to DPoP', async () => {
-    const response = await app.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource/agent/v1' });
+  it('describes the MCP server as the one protected resource', async () => {
+    const response = await app.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource/mcp' });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({
-      resource: AGENT_RESOURCE,
+    expect(response.json()).toEqual({
+      resource: MCP_RESOURCE,
       authorization_servers: [ISSUER],
-      dpop_bound_access_tokens_required: true,
+      scopes_supported: expect.arrayContaining(['projects:read']),
+      bearer_methods_supported: ['header'],
     });
+    for (const path of ['', '/agent/v1']) {
+      const other = await app.inject({ method: 'GET', url: `/.well-known/oauth-protected-resource${path}` });
+      expect(other.statusCode).toBe(404);
+    }
+  });
+
+  it.each(['/oauth/device_authorization', '/oauth/device/verify', '/oauth/introspect'])('has no route at %s', async (url) => {
+    const response = await app.inject({ method: 'POST', url, headers: { cookie: adminCookie }, payload: {} });
+    expect(response.statusCode).toBe(404);
   });
 
   it('registers a public client as pending, which cannot be authorized until an administrator approves it', async () => {
@@ -345,29 +363,23 @@ describe('agent authorization server', () => {
       url: '/oauth/register',
       payload: {
         client_name: 'Writing assistant',
-        redirect_uris: [REDIRECT_URI],
-        grant_types: ['authorization_code', 'refresh_token', DEVICE_GRANT],
+        redirect_uris: ['cursor://callback', REDIRECT_URI, 'http://localhost.evil.example/callback'],
+        grant_types: ['authorization_code', 'urn:ietf:params:oauth:grant-type:device_code'],
         token_endpoint_auth_method: 'none',
       },
     });
     expect(register.statusCode).toBe(201);
     const registered = register.json<Record<string, unknown>>();
     expect(registered).not.toHaveProperty('client_secret');
-    expect(registered['grant_types']).toEqual(['authorization_code', 'refresh_token', DEVICE_GRANT]);
+    expect(registered['grant_types']).toEqual(['authorization_code', 'refresh_token']);
+    expect(registered['redirect_uris']).toEqual([REDIRECT_URI]);
     clientId = String(registered['client_id']);
 
-    const query = new URLSearchParams({
-      response_type: 'code',
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
-      code_challenge: base64url(createHash('sha256').update('v'.repeat(43)).digest()),
-      code_challenge_method: 'S256',
-      resource: AGENT_RESOURCE,
-    });
-    const authorize = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: adminCookie } });
+    const authorize = await openAuthorize(adminCookie);
     expect(authorize.statusCode).toBe(400);
     expect(authorize.headers['content-type']).toContain('text/html');
     expect(authorize.headers.location).toBeUndefined();
+    expect(authorize.body).toContain('An administrator must approve this program');
   });
 
   it('refuses the client list to a user who does not administer the instance', async () => {
@@ -380,6 +392,7 @@ describe('agent authorization server', () => {
       method: 'POST',
       url: '/admin/agents/clients/550e8400-e29b-41d4-a716-446655440099/approve',
       headers: { cookie: adminCookie },
+      payload: { updatedAt: new Date().toISOString() },
     });
     expect(response.statusCode).toBe(404);
   });
@@ -387,14 +400,21 @@ describe('agent authorization server', () => {
   it('lets an administrator find and approve the pending client', async () => {
     const list = await app.inject({ method: 'GET', url: '/admin/agents/clients?state=PENDING', headers: { cookie: adminCookie } });
     expect(list.statusCode).toBe(200);
-    const items = list.json<{ items: { id: string; clientId: string; grantCount: number }[] }>().items;
-    const listed = items.find((item) => item.clientId === clientId);
-    expect(listed?.grantCount).toBe(0);
-    clientRowId = listed?.id ?? '';
+    const items = list.json<{ data: { id: string; clientId: string; grantCount: number }[] }>().data;
+    const pending = items.find((item) => item.clientId === clientId);
+    expect(pending?.grantCount).toBe(0);
+    clientRowId = pending?.id ?? '';
 
-    const approve = await app.inject({ method: 'POST', url: `/admin/agents/clients/${clientRowId}/approve`, headers: { cookie: adminCookie } });
-    expect(approve.statusCode).toBe(200);
-    expect(approve.json()).toMatchObject({ client: { state: 'APPROVED' } });
+    const stale = await app.inject({
+      method: 'POST',
+      url: `/admin/agents/clients/${clientRowId}/approve`,
+      headers: { cookie: adminCookie },
+      payload: { updatedAt: new Date(0).toISOString() },
+    });
+    expect(stale.statusCode).toBe(409);
+    const approved = await approve(clientId);
+    expect(approved.statusCode).toBe(200);
+    expect(approved.json()).toMatchObject({ client: { state: 'APPROVED', grantCount: 0 } });
   });
 
   it('registers a native client at http://localhost and sends its code to any port there, refusing look-alike hosts', async () => {
@@ -412,26 +432,11 @@ describe('agent authorization server', () => {
     });
     expect(register.statusCode).toBe(201);
     const nativeClientId = String(register.json<Record<string, unknown>>()['client_id']);
-    const list = await app.inject({ method: 'GET', url: '/admin/agents/clients?state=PENDING', headers: { cookie: adminCookie } });
-    const pending = list.json<{ items: { id: string; clientId: string }[] }>().items.find((item) => item.clientId === nativeClientId);
-    const approve = await app.inject({ method: 'POST', url: `/admin/agents/clients/${pending?.id ?? ''}/approve`, headers: { cookie: adminCookie } });
-    expect(approve.statusCode).toBe(200);
+    const pending = await listed(nativeClientId);
+    const approved = await approve(nativeClientId);
+    expect(approved.statusCode).toBe(200);
 
-    const authorize = (redirectUri: string) =>
-      app.inject({
-        method: 'GET',
-        url: `/oauth/authorize?${new URLSearchParams({
-          response_type: 'code',
-          client_id: nativeClientId,
-          redirect_uri: redirectUri,
-          scope: 'projects:read',
-          state: 'native-state',
-          code_challenge: base64url(createHash('sha256').update('v'.repeat(43)).digest()),
-          code_challenge_method: 'S256',
-          resource: AGENT_RESOURCE,
-        })}`,
-        headers: { cookie: adminCookie },
-      });
+    const authorize = (redirectUri: string) => openAuthorize(adminCookie, { client_id: nativeClientId, redirect_uri: redirectUri });
     for (const elsewhere of ['http://127.0.0.1:33418/callback', 'http://localhost.evil.example:33418/callback']) {
       const refused = await authorize(elsewhere);
       expect(refused.statusCode).toBe(400);
@@ -452,7 +457,7 @@ describe('agent authorization server', () => {
     expect(redirect.searchParams.get('error')).toBe('access_denied');
     const denials = await testContext.client.auditLog.findMany({ where: { action: 'agent.consent_denied', resourceId: pending?.id ?? '' } });
     expect(denials).toHaveLength(1);
-    expect(denials[0]?.metadata).toMatchObject({ flow: 'authorize', agentName: 'Local assistant', scopes: ['projects:read'] });
+    expect(denials[0]?.metadata).toMatchObject({ agentName: 'Local assistant', scopes: ['projects:read'] });
   });
 
   it('sends a person who is not signed in to sign in and back to the authorization request', async () => {
@@ -481,114 +486,192 @@ describe('agent authorization server', () => {
     expect(response.body).toContain('invalid_redirect_uri');
   });
 
-  it('asks for a server nonce before it issues anything, then refuses a replayed proof', async () => {
-    const key = newProofKey();
-    const fields = { grant_type: 'authorization_code', client_id: clientId, code: 'x', redirect_uri: REDIRECT_URI, code_verifier: 'v' };
-    const first = await app.inject({ method: 'POST', url: '/oauth/token', headers: { ...FORM, dpop: proofFor(key, 'POST', TOKEN_URL) }, payload: form(fields) });
-    expect(first.statusCode).toBe(400);
-    expect(first.json()).toMatchObject({ error: 'use_dpop_nonce' });
-    nonce = String(first.headers['dpop-nonce']);
-    expect(nonce).not.toBe('undefined');
-
-    const replayed = proofFor(key, 'POST', TOKEN_URL, nonce);
-    const once = await app.inject({ method: 'POST', url: '/oauth/token', headers: { ...FORM, dpop: replayed }, payload: form(fields) });
-    expect(once.json()).toMatchObject({ error: 'invalid_grant' });
-    const twice = await app.inject({ method: 'POST', url: '/oauth/token', headers: { ...FORM, dpop: replayed }, payload: form(fields) });
-    expect(twice.statusCode).toBe(400);
-    expect(twice.json()).toMatchObject({ error: 'invalid_dpop_proof' });
+  it('records an unknown program with an ID page once for an administrator, without redirecting to it or reading its page', async () => {
+    const pages = [await openAuthorize(memberCookie, { client_id: ID_PAGE }), await openAuthorize(adminCookie, { client_id: ID_PAGE })];
+    for (const page of pages) {
+      expect(page.statusCode).toBe(400);
+      expect(page.headers.location).toBeUndefined();
+      expect(page.headers['content-type']).toContain('text/html');
+      expect(page.headers['cache-control']).toBe('no-store');
+      expect(page.headers['content-security-policy']).toContain("default-src 'none'");
+      expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+      expect(page.body).toContain('An administrator must approve this program');
+    }
+    expect(await testContext.client.agentClient.count({ where: { clientId: ID_PAGE } })).toBe(1);
+    expect(await listed(ID_PAGE)).toMatchObject({
+      state: 'PENDING',
+      createdVia: 'METADATA_DOCUMENT',
+      redirectUris: [],
+      reviewedAt: null,
+      idPageHost: 'tool.example.test',
+      requestedBy: { displayName: 'member@example.com' },
+    });
   });
 
-  it('refuses a token request without a proof', async () => {
-    const response = await app.inject({ method: 'POST', url: '/oauth/token', headers: FORM, payload: form({ grant_type: 'refresh_token', client_id: clientId }) });
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toMatchObject({ error: 'invalid_dpop_proof' });
+  it('refuses to approve a program whose ID page was never read', async () => {
+    const response = await approve(ID_PAGE);
+    expect(response.statusCode).toBe(409);
+    expect(await listed(ID_PAGE)).toMatchObject({ state: 'PENDING' });
+  });
+
+  it('answers the same page for a removed program, which is no new request', async () => {
+    const shown = await listed(ID_PAGE);
+    const removed = await app.inject({
+      method: 'POST',
+      url: `/admin/agents/clients/${shown?.id ?? ''}/remove`,
+      headers: { cookie: adminCookie },
+      payload: { updatedAt: shown?.updatedAt, grantCount: 0 },
+    });
+    expect(removed.statusCode).toBe(200);
+    const page = await openAuthorize(memberCookie, { client_id: ID_PAGE });
+    expect(page.statusCode).toBe(400);
+    expect(page.headers.location).toBeUndefined();
+    const rows = await testContext.client.agentClient.findMany({ where: { clientId: ID_PAGE } });
+    expect(rows.map(({ state }) => state)).toEqual(['REMOVED']);
+  });
+
+  it('records nothing for a person who is not signed in, or an address that is no ID page', async () => {
+    const before = await testContext.client.agentClient.count();
+    const visitor = await openAuthorize('', { client_id: 'https://other.example.test/client.json' });
+    expect(visitor.headers.location).toContain('/login?redirect=');
+    for (const address of ['https://127.0.0.1/client.json', 'http://tool.example.test/client.json', 'https://tool.example.test/<script>']) {
+      const page = await openAuthorize(memberCookie, { client_id: address });
+      expect(page.statusCode).toBe(400);
+      expect(page.headers.location).toBeUndefined();
+      expect(page.body).not.toContain('<script>');
+    }
+    expect(await testContext.client.agentClient.count()).toBe(before);
+  });
+
+  it('lets a preconfigured program start at once, and not while it is suspended', async () => {
+    await app.agent.seedClients.execute(PRECONFIGURED_AGENT_CLIENTS);
+    const program = { client_id: 'asciidocollab-gemini-cli', redirect_uri: 'http://localhost:41000/oauth/callback' };
+    const started = await openAuthorize(memberCookie, program);
+    expect(started.statusCode).toBe(302);
+    expect(started.headers.location).toContain(`${ISSUER}/agent-consent?requestId=`);
+
+    const shown = await listed(program.client_id);
+    const lifecycle = async (action: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: `/admin/agents/clients/${shown?.id ?? ''}/${action}`,
+        headers: { cookie: adminCookie },
+      });
+      expect(response.statusCode).toBe(200);
+    };
+    await lifecycle('suspend');
+    const suspended = await openAuthorize(memberCookie, program);
+    expect(suspended.statusCode).toBe(400);
+    expect(suspended.body).toContain('An administrator must approve this program');
+    expect(await listed(program.client_id)).toMatchObject({ state: 'SUSPENDED' });
+    await lifecycle('reinstate');
+    const again = await openAuthorize(memberCookie, program);
+    expect(again.statusCode).toBe(302);
+  });
+
+  it('issues nothing for the internal agent interface', async () => {
+    const page = await openAuthorize(adminCookie, { resource: AGENT_RESOURCE });
+    expect(page.statusCode).toBe(400);
+    expect(page.body).toContain('invalid_target');
   });
 
   it('refuses a form that repeats a parameter', async () => {
     const response = await app.inject({
       method: 'POST',
       url: '/oauth/token',
-      headers: { ...FORM, dpop: proofFor(newProofKey(), 'POST', TOKEN_URL, nonce) },
+      headers: FORM,
       payload: 'grant_type=refresh_token&grant_type=authorization_code',
     });
     expect(response.statusCode).toBe(400);
   });
 
-  it('issues DPoP-bound tokens through the code flow that authenticate an agent request signed by the same key', async () => {
-    const key = newProofKey();
-    const tokens = await connectWithCode(key);
-    expect(tokens.token_type).toBe('DPoP');
-    expect(tokens.scope).toBe('projects:read files:read');
+  it('issues Bearer tokens through the code flow, which the MCP server trades for a short-lived one of its own', async () => {
+    const { code, verifier } = await approvedCode();
+    const issued = await codeExchange(code, verifier);
+    expect(issued.headers['cache-control']).toBe('no-store');
+    const tokens = issued.json<TokenResponse>();
+    expect(tokens).toMatchObject({ token_type: 'Bearer', expires_in: 600, scope: 'projects:read files:read' });
+    expect(tokens.refresh_token).toEqual(expect.any(String));
 
-    const response = await probe(key, tokens.access_token);
+    const traded = await exchange(tokens.access_token);
+    expect(traded.statusCode).toBe(200);
+    const { accessToken, expiresIn } = traded.json<{ accessToken: string; expiresIn: number }>();
+    expect(Object.keys(traded.json())).toEqual(['accessToken', 'expiresIn']);
+    expect(expiresIn).toBeGreaterThan(0);
+    expect(expiresIn).toBeLessThanOrEqual(300);
+
+    const response = await probe(accessToken);
     expect(response.statusCode).toBe(200);
-    expect(response.json<{ grantId: string }>().grantId).toMatch(/^[\da-f-]{36}$/);
+    expect(response.json()).toEqual({ grantId: expect.stringMatching(/^[\da-f-]{36}$/), via: 'mcp' });
+  });
+
+  it('takes each token only where it belongs', async () => {
+    const tokens = await connectWithCode();
+    const inner = await exchanged(tokens.access_token);
+    expect(await probeStatus(tokens.access_token)).toBe(401);
+    expect(await exchangeStatus(inner)).toBe(401);
+    expect(await exchangeStatus(tokens.refresh_token ?? '')).toBe(401);
   });
 
   it('keeps a code usable after exchanges that fail its checks, and ends the grant when the code is replayed', async () => {
-    const key = newProofKey();
-    const { code, verifier } = await approvedCode(AGENT_RESOURCE);
-    const wrongVerifier = await codeExchange(newProofKey(), code, base64url(randomBytes(32)));
+    const { code, verifier } = await approvedCode();
+    const wrongVerifier = await codeExchange(code, base64url(randomBytes(32)));
     expect(wrongVerifier.statusCode).toBe(400);
     expect(wrongVerifier.json()).toMatchObject({ error: 'invalid_grant' });
-    const wrongRedirect = await codeExchange(newProofKey(), code, verifier, `${REDIRECT_URI}/elsewhere`);
+    const wrongRedirect = await codeExchange(code, verifier, `${REDIRECT_URI}/elsewhere`);
     expect(wrongRedirect.json()).toMatchObject({ error: 'invalid_grant' });
 
-    const real = await codeExchange(key, code, verifier);
+    const real = await codeExchange(code, verifier);
     expect(real.statusCode).toBe(200);
     const tokens = real.json<TokenResponse>();
-    expect(await probeStatus(key, tokens.access_token)).toBe(200);
+    const inner = await exchanged(tokens.access_token);
+    expect(await probeStatus(inner)).toBe(200);
 
-    const replay = await codeExchange(key, code, verifier);
+    const replay = await codeExchange(code, verifier);
     expect(replay.json()).toMatchObject({ error: 'invalid_grant' });
-    expect(await probeStatus(key, tokens.access_token)).toBe(401);
+    expect(await probeStatus(inner)).toBe(401);
+    expect(await exchangeStatus(tokens.access_token)).toBe(401);
   });
 
   it('refuses an agent request that carries the browser session cookie or an Origin, or no token', async () => {
-    const key = newProofKey();
-    const tokens = await connectWithCode(key);
+    const tokens = await connectWithCode();
+    const inner = await exchanged(tokens.access_token);
 
-    const withCookie = await probe(key, tokens.access_token, { cookie: adminCookie });
+    const withCookie = await probe(inner, { cookie: adminCookie });
     expect(withCookie.statusCode).toBe(401);
     expect(withCookie.json()).toMatchObject({ type: expect.stringContaining('agent_credentials_required') });
 
-    const withOrigin = await probe(key, tokens.access_token, { origin: ISSUER });
+    const withOrigin = await probe(inner, { origin: ISSUER });
     expect(withOrigin.statusCode).toBe(403);
 
-    const without = await app.inject({ method: 'GET', url: PROBE_PATH });
+    const without = await app.inject({ method: 'GET', url: PROBE_PATH, headers: { 'x-agent-internal-secret': INTERNAL_SECRET } });
     expect(without.statusCode).toBe(401);
-    expect(without.headers['www-authenticate']).toBe('DPoP algs="ES256 EdDSA"');
+    expect(without.headers['www-authenticate']).toBe('Bearer');
 
-    const stillWorks = await probe(key, tokens.access_token);
-    expect(stillWorks.statusCode).toBe(200);
+    expect(await probeStatus(inner)).toBe(200);
+  });
+
+  it('answers a good token without the service secret as an unknown route', async () => {
+    const tokens = await connectWithCode();
+    const inner = await exchanged(tokens.access_token);
+    const response = await app.inject({ method: 'GET', url: PROBE_PATH, headers: { authorization: `Bearer ${inner}` } });
+    expect(response.statusCode).toBe(404);
   });
 
   it('never lets an agent token stand in for a session on a browser route', async () => {
-    const key = newProofKey();
-    const tokens = await connectWithCode(key);
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/projects',
-      headers: {
-        authorization: `DPoP ${tokens.access_token}`,
-        dpop: proofFor(key, 'GET', `${ISSUER}/api/projects`, nonce, tokens.access_token),
-      },
-    });
-    expect(response.statusCode).toBe(401);
+    const tokens = await connectWithCode();
+    for (const token of [tokens.access_token, await exchanged(tokens.access_token)]) {
+      const response = await app.inject({
+        method: 'GET',
+        url: '/api/projects',
+        headers: { authorization: `Bearer ${token}`, 'x-agent-internal-secret': INTERNAL_SECRET },
+      });
+      expect(response.statusCode).toBe(401);
+    }
   });
 
   it('decides a consent request once: a second answer from another tab is refused and nothing more is issued', async () => {
-    const query = new URLSearchParams({
-      response_type: 'code',
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
-      scope: 'projects:read',
-      state: 'twice',
-      code_challenge: base64url(createHash('sha256').update(base64url(randomBytes(32))).digest()),
-      code_challenge_method: 'S256',
-      resource: AGENT_RESOURCE,
-    });
-    const authorize = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: adminCookie } });
+    const authorize = await openAuthorize(adminCookie);
     const requestId = new URL(String(authorize.headers.location)).searchParams.get('requestId') ?? '';
     const decide = (approve: boolean) =>
       app.inject({
@@ -609,187 +692,37 @@ describe('agent authorization server', () => {
     expect(await testContext.client.agentConsentDecision.count()).toBeGreaterThan(0);
   });
 
-  it('ends the grant when a token is presented with a proof from another key', async () => {
-    const key = newProofKey();
-    const tokens = await connectWithCode(key);
-
-    const stolen = await probe(newProofKey(), tokens.access_token);
-    expect(stolen.statusCode).toBe(401);
-
-    const owner = await probe(key, tokens.access_token);
-    expect(owner.statusCode).toBe(401);
-  });
-
   it('rotates the refresh token and ends the grant when a spent one comes back', async () => {
-    const key = newProofKey();
-    const first = await connectWithCode(key);
+    const first = await connectWithCode();
+    const refresh = { grant_type: 'refresh_token', client_id: clientId, refresh_token: first.refresh_token ?? '' };
 
-    const rotated = await tokenRequest(key, { grant_type: 'refresh_token', client_id: clientId, refresh_token: first.refresh_token ?? '' });
+    const rotated = await tokenRequest(refresh);
     expect(rotated.statusCode).toBe(200);
     const second = rotated.json<TokenResponse>();
     expect(second.refresh_token).not.toBe(first.refresh_token);
-    expect(await probeStatus(key, second.access_token)).toBe(200);
+    const inner = await exchanged(second.access_token);
+    expect(await probeStatus(inner)).toBe(200);
 
-    const reused = await tokenRequest(key, { grant_type: 'refresh_token', client_id: clientId, refresh_token: first.refresh_token ?? '' });
+    const reused = await tokenRequest(refresh);
     expect(reused.statusCode).toBe(400);
     expect(reused.json()).toMatchObject({ error: 'invalid_grant' });
-    expect(await probeStatus(key, second.access_token)).toBe(401);
+    expect(await probeStatus(inner)).toBe(401);
   });
 
-  it('connects a device after its person types the code, and revoking the refresh token ends the grant', async () => {
-    const key = newProofKey();
-    const started = await app.inject({
-      method: 'POST',
-      url: '/oauth/device_authorization',
-      headers: FORM,
-      payload: form({ client_id: clientId, scope: 'projects:read', resource: AGENT_RESOURCE }),
-    });
-    expect(started.statusCode).toBe(200);
-    const device = started.json<{ device_code: string; user_code: string; verification_uri: string }>();
-    expect(device.verification_uri).toBe(`${ISSUER}/device`);
-
-    const pending = await tokenRequest(key, { grant_type: DEVICE_GRANT, client_id: clientId, device_code: device.device_code });
-    expect(pending.json()).toMatchObject({ error: 'authorization_pending' });
-
-    const verified = await app.inject({
-      method: 'POST',
-      url: '/oauth/device/verify',
-      headers: { cookie: adminCookie },
-      payload: { userCode: device.user_code.toLowerCase() },
-    });
-    expect(verified.statusCode).toBe(200);
-    const decision = await app.inject({
-      method: 'POST',
-      url: '/oauth/authorize/decision',
-      headers: { cookie: adminCookie },
-      payload: {
-        requestId: verified.json<{ requestId: string }>().requestId,
-        approve: true,
-        scopes: ['projects:read'],
-        projects: [projectId],
-        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-      },
-    });
-    expect(decision.statusCode).toBe(200);
-    expect(decision.json()).toEqual({ redirectTo: `${ISSUER}/device?status=approved` });
-
-    // The client polls no faster than the interval it was given.
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    const issued = await tokenRequest(key, { grant_type: DEVICE_GRANT, client_id: clientId, device_code: device.device_code });
-    expect(issued.statusCode).toBe(200);
-    const tokens = issued.json<TokenResponse>();
-    expect(await probeStatus(key, tokens.access_token)).toBe(200);
+  it.each(['access_token', 'refresh_token'] as const)('ends the token of the MCP server when the %s it came from is revoked', async (kind) => {
+    const tokens = await connectWithCode();
+    const inner = await exchanged(tokens.access_token);
 
     const revoked = await app.inject({
       method: 'POST',
       url: '/oauth/revoke',
       headers: FORM,
-      payload: form({ client_id: clientId, token: tokens.refresh_token ?? '' }),
+      payload: form({ client_id: clientId, token: tokens[kind] ?? '' }),
     });
+
     expect(revoked.statusCode).toBe(200);
-    expect(await probeStatus(key, tokens.access_token)).toBe(401);
-  }, 15_000);
-
-  it('answers introspection for confidential clients only', async () => {
-    const response = await app.inject({ method: 'POST', url: '/oauth/introspect', headers: FORM, payload: form({ client_id: clientId, token: 'anything' }) });
-    expect(response.statusCode).toBe(401);
-    expect(response.json()).toMatchObject({ error: 'invalid_client' });
-  });
-
-  it('locks typed device codes after repeated wrong guesses from one session', async () => {
-    const statuses: number[] = [];
-    let code: unknown;
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      const response = await app.inject({ method: 'POST', url: '/oauth/device/verify', headers: { cookie: memberCookie }, payload: { userCode: 'ZZZZ-ZZZZ' } });
-      statuses.push(response.statusCode);
-      code = response.json<{ error: { code: unknown } }>().error.code;
-    }
-    expect(statuses).toEqual([400, 400, 400, 400, 429, 429]);
-    expect(code).toBe('DEVICE_CODE_LOCKED');
-  });
-
-  describe('the MCP server trading an MCP token for an agent-interface token', () => {
-    it('describes the MCP server as a protected resource of this authorization server, and lists the exchange', async () => {
-      const resource = await app.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource/mcp' });
-      const metadata = await app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' });
-
-      expect(resource.statusCode).toBe(200);
-      expect(resource.json()).toMatchObject({
-        resource: MCP_RESOURCE,
-        authorization_servers: [ISSUER],
-        dpop_bound_access_tokens_required: true,
-      });
-      expect(metadata.json<{ grant_types_supported: string[] }>().grant_types_supported).toContain(TOKEN_EXCHANGE_GRANT);
-    });
-
-    it('issues a short-lived token without refresh, bound to the caller key, whose requests count as coming through MCP', async () => {
-      const agentKey = newProofKey();
-      const serverKey = newProofKey();
-      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
-
-      const response = await exchange(serverKey, mcp.access_token, mcpRequestProof(agentKey, mcp.access_token));
-
-      expect(response.statusCode).toBe(200);
-      const exchanged = response.json<TokenResponse>();
-      expect(exchanged).toMatchObject({ token_type: 'DPoP', issued_token_type: ACCESS_TOKEN_TYPE, scope: mcp.scope });
-      expect(exchanged).not.toHaveProperty('refresh_token');
-      expect(exchanged.expires_in).toBeLessThanOrEqual(300);
-      const call = await probe(serverKey, exchanged.access_token);
-      expect(call.statusCode).toBe(200);
-      expect(call.json()).toMatchObject({ via: 'mcp' });
-    });
-
-    it('takes the proof of a GET or DELETE on the MCP URL, and refuses one of another method or address', async () => {
-      const agentKey = newProofKey();
-      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
-      const forwarded = (method: string, url = MCP_RESOURCE) => proofFor(agentKey, method, url, undefined, mcp.access_token);
-
-      const listening = await exchange(newProofKey(), mcp.access_token, forwarded('GET'));
-      const ending = await exchange(newProofKey(), mcp.access_token, forwarded('DELETE'));
-      const put = await exchange(newProofKey(), mcp.access_token, forwarded('PUT'));
-      const elsewhere = await exchange(newProofKey(), mcp.access_token, forwarded('GET', AGENT_RESOURCE));
-
-      expect([listening.statusCode, ending.statusCode, put.statusCode, elsewhere.statusCode]).toEqual([200, 200, 400, 400]);
-      expect(put.json()).toMatchObject({ error: 'invalid_grant' });
-    });
-
-    it('never lets the MCP token itself call the agent interface', async () => {
-      const agentKey = newProofKey();
-      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
-
-      expect(await probeStatus(agentKey, mcp.access_token)).toBe(401);
-    });
-
-    it('refuses an exchange whose forwarded proof is replayed, and needs no client credentials from the caller', async () => {
-      const agentKey = newProofKey();
-      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
-      const subjectDpop = mcpRequestProof(agentKey, mcp.access_token);
-
-      const first = await exchange(newProofKey(), mcp.access_token, subjectDpop);
-      const replayed = await exchange(newProofKey(), mcp.access_token, subjectDpop);
-
-      expect(first.statusCode).toBe(200);
-      expect(replayed.statusCode).toBe(400);
-      expect(replayed.json()).toMatchObject({ error: 'invalid_grant' });
-    });
-
-    it('ends the exchanged token with the MCP token it came from', async () => {
-      const agentKey = newProofKey();
-      const serverKey = newProofKey();
-      const mcp = await connectWithCode(agentKey, MCP_RESOURCE);
-      const exchangeResponse = await exchange(serverKey, mcp.access_token, mcpRequestProof(agentKey, mcp.access_token));
-      const exchanged = exchangeResponse.json<TokenResponse>();
-
-      const revoked = await app.inject({
-        method: 'POST',
-        url: '/oauth/revoke',
-        headers: FORM,
-        payload: form({ client_id: clientId, token: mcp.access_token }),
-      });
-
-      expect(revoked.statusCode).toBe(200);
-      expect(await probeStatus(serverKey, exchanged.access_token)).toBe(401);
-    });
+    expect(await probeStatus(inner)).toBe(401);
+    expect(await exchangeStatus(tokens.access_token)).toBe(401);
   });
 
   it('removes a client only with the state the administrator was shown, revoking its grants', async () => {
@@ -801,10 +734,9 @@ describe('agent authorization server', () => {
     });
     expect(stale.statusCode).toBe(409);
 
-    const key = newProofKey();
-    const tokens = await connectWithCode(key);
-    const list = await app.inject({ method: 'GET', url: '/admin/agents/clients', headers: { cookie: adminCookie } });
-    const shown = list.json<{ items: { id: string; updatedAt: string; grantCount: number }[] }>().items.find((item) => item.id === clientRowId);
+    const tokens = await connectWithCode();
+    const inner = await exchanged(tokens.access_token);
+    const shown = await listed(clientId);
     const removed = await app.inject({
       method: 'POST',
       url: `/admin/agents/clients/${clientRowId}/remove`,
@@ -812,6 +744,6 @@ describe('agent authorization server', () => {
       payload: { updatedAt: shown?.updatedAt, grantCount: shown?.grantCount },
     });
     expect(removed.statusCode).toBe(200);
-    expect(await probeStatus(key, tokens.access_token)).toBe(401);
+    expect(await probeStatus(inner)).toBe(401);
   });
 });

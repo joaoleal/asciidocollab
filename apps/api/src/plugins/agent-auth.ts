@@ -1,8 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   AgentRequestRefusedError,
-  DpopNonceRequiredError,
-  InvalidDpopProofError,
   ProjectId,
   utcDay,
 } from '@asciidocollab/domain';
@@ -10,7 +8,6 @@ import type { AuthenticatedAgent } from '@asciidocollab/domain';
 import type { AgentTokenAudience } from '@asciidocollab/primitives';
 import { agentProblemType } from '@asciidocollab/shared';
 import type { ProblemDetailsDto } from '@asciidocollab/shared';
-import { DPOP_ALGORITHMS } from '@asciidocollab/infrastructure';
 import { sendAgentProblem } from './agent-problem-details';
 import type { AgentAllowance, AgentRequestIdentity, AgentSizeLimits } from './agent-rate-limit';
 
@@ -20,19 +17,14 @@ declare module 'fastify' {
     agentAuth?: AuthenticatedAgent;
     /** Set when the credentials were good but the grant, client or instance does not allow the request. */
     agentRefusal?: AgentRequestRefusedError;
-    /** Set when the only thing missing was the server nonce, which is no failed authentication. */
-    agentNonceChallenged?: boolean;
   }
 }
 
 /** The name of the browser session cookie; an agent request carrying it is refused. */
 const SESSION_COOKIE = 'sessionId';
 
-/** `Authorization: DPoP <token>`; the token is base64url, as issued. */
-const DPOP_AUTHORIZATION = /^DPoP ([\w-]+)$/;
-
-/** The `WWW-Authenticate` challenge every agent 401 carries. */
-const CHALLENGE = `DPoP algs="${DPOP_ALGORITHMS.join(' ')}"`;
+/** `Authorization: Bearer <token>`; the token is base64url, as issued, and the scheme's case does not matter. */
+const BEARER_AUTHORIZATION = /^Bearer ([\w-]+)$/i;
 
 /**
  * Builds a Problem Details body for an authentication answer.
@@ -47,15 +39,15 @@ function problem(code: string, status: number, detail: string): ProblemDetailsDt
 }
 
 /**
- * Sends a 401 with the DPoP challenge, naming the error when there is one (RFC 9449 §7.1).
+ * Sends a 401 with the Bearer challenge, naming the error when there is one (RFC 6750 §3).
  *
  * @param reply - Fastify reply the challenge and problem go out on.
- * @param error - `invalid_token`, `invalid_dpop_proof` or `use_dpop_nonce`, or null for a missing credential.
+ * @param error - `invalid_token`, or null for a missing credential.
  * @param detail - What the agent's developer should change.
  * @returns The sent reply.
  */
-function unauthorized(reply: FastifyReply, error: string | null, detail: string): FastifyReply {
-  reply.header('www-authenticate', error === null ? CHALLENGE : `${CHALLENGE}, error="${error}"`);
+function unauthorized(reply: FastifyReply, error: 'invalid_token' | null, detail: string): FastifyReply {
+  reply.header('www-authenticate', error === null ? 'Bearer' : `Bearer error="${error}"`);
   return sendAgentProblem(reply, problem(error ?? 'unauthorized', 401, detail));
 }
 
@@ -71,19 +63,6 @@ function carriesSessionCookie(request: FastifyRequest): boolean {
   return cookie.split(';').some((part) => part.trim().startsWith(`${SESSION_COOKIE}=`));
 }
 
-/**
- * Builds the URL a DPoP proof must name: the configured public address plus the request path, without
- * query or fragment. Request headers (`Host`, `X-Forwarded-*`) never play a part.
- *
- * @param issuer - The public base URL.
- * @param requestUrl - `request.url`: path and query as received.
- * @returns The URL the proof's `htu` claim must equal.
- */
-export function expectedHtu(issuer: string, requestUrl: string): string {
-  const path = requestUrl.split(/[?#]/, 1)[0] ?? '/';
-  return `${issuer}${path}`;
-}
-
 /** Which interface a scope serves. */
 export interface AgentAuthenticationOptions {
   /** `AGENT_API` for `/agent/v1`, `MCP` for the MCP server. */
@@ -94,9 +73,8 @@ export interface AgentAuthenticationOptions {
  * Authenticates every request of an agent scope in an `onRequest` hook, before any body is read: a
  * request carrying the browser session cookie is refused (401 `agent_credentials_required`, so a browser
  * session can never act as an agent) and so is any request with an `Origin` header (403, so no web page
- * can drive the agent interface); then the `DPoP` token and proof are checked against the configured
- * public URL. A stale or missing nonce answers 401 `use_dpop_nonce` with a fresh `DPoP-Nonce`, and every
- * answer to a request that authenticated carries the nonce for the next one.
+ * can drive the agent interface); then the Bearer token is checked. The scope is closed to everyone but the
+ * MCP server before this runs, so these are second barriers.
  *
  * A request that authenticated but is refused (paused grant, unapproved client, agents off) is answered
  * from a `preParsing` hook, still before its body is read. Install the rate limit on the scope first:
@@ -110,38 +88,21 @@ export function installAgentAuthentication(scope: FastifyInstance, options: Agen
     if (carriesSessionCookie(request)) {
       return sendAgentProblem(
         reply,
-        problem('agent_credentials_required', 401, 'Agent requests carry a DPoP-bound access token, never a browser session.'),
+        problem('agent_credentials_required', 401, 'Agent requests carry an access token, never a browser session.'),
       );
     }
     if (request.headers.origin !== undefined) {
       return sendAgentProblem(reply, problem('browser_origin_refused', 403, 'The agent interface does not serve web pages.'));
     }
-    const match = DPOP_AUTHORIZATION.exec(request.headers.authorization ?? '');
-    const proof = request.headers.dpop;
-    if (match?.[1] === undefined) return unauthorized(reply, null, 'Send Authorization: DPoP with an access token.');
-    if (Array.isArray(proof)) return unauthorized(reply, 'invalid_dpop_proof', 'Send exactly one DPoP proof.');
-    const { agent } = request.server;
-    const result = await agent.authenticate.execute({
-      accessToken: match[1],
-      proof: proof ?? null,
-      method: request.method,
-      url: expectedHtu(agent.addresses.issuer, request.url),
-      audience: options.audience,
-    });
-    const error = result.success ? null : result.error;
-    if (result.success) request.agentAuth = result.value;
-    if (error instanceof AgentRequestRefusedError) request.agentRefusal = error;
-    if (error === null || error instanceof AgentRequestRefusedError) {
-      reply.header('dpop-nonce', await agent.dpop.currentNonce());
+    const accessToken = BEARER_AUTHORIZATION.exec(request.headers.authorization ?? '')?.[1];
+    if (accessToken === undefined) return unauthorized(reply, null, 'Send Authorization: Bearer with an access token.');
+    const result = await request.server.agent.authenticate.execute({ accessToken, audience: options.audience });
+    if (result.success) {
+      request.agentAuth = result.value;
       return;
     }
-    if (error instanceof DpopNonceRequiredError) {
-      request.agentNonceChallenged = true;
-      reply.header('dpop-nonce', error.nonce);
-      return unauthorized(reply, 'use_dpop_nonce', 'Retry with the nonce in the DPoP-Nonce header.');
-    }
-    if (error instanceof InvalidDpopProofError) return unauthorized(reply, 'invalid_dpop_proof', 'The DPoP proof is not valid for this request.');
-    return unauthorized(reply, 'invalid_token', 'The access token is not valid.');
+    if (!(result.error instanceof AgentRequestRefusedError)) return unauthorized(reply, 'invalid_token', 'The access token is not valid.');
+    request.agentRefusal = result.error;
   });
   scope.addHook('preParsing', async (request, _reply, payload) => {
     if (request.agentRefusal !== undefined) throw request.agentRefusal;

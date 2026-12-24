@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { UserId } from '@asciidocollab/domain';
+import type { AgentConsentDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { PAGE_CURSOR } from '../../../lib/page-cursor';
 import { sendBrowserOAuthFailure } from '../../oauth/decision';
@@ -21,8 +22,8 @@ interface PickerQuery {
 }
 
 /**
- * What the consent and device pages read before the user decides: the agent, the account it would act
- * for, what it asks for, and the projects the user may choose from.
+ * What the consent page reads before the user decides: the agent and whether its name is proven, where
+ * access would be sent, the account it would act for, what it asks for, and the projects the user may choose from.
  *
  * @param app - The verified-session scope the routes join.
  */
@@ -44,18 +45,18 @@ export async function agentConsentRoutes(app: FastifyInstance): Promise<void> {
       if (!described.success) return sendBrowserOAuthFailure(reply, described.error);
       const user = await request.server.repos.user.findById(userId);
       const details = described.value;
-      return reply.header('cache-control', 'no-store').send({
-        data: {
-          kind: details.kind,
-          agent: { name: details.client.name, state: details.client.state },
-          account: { displayName: user?.displayName ?? '', email: user?.email.value ?? '' },
-          scopes: [...details.scopes],
-          projects: details.projectIds.map((projectId) => projectId.value),
-          paths: [...details.pathPatterns],
-          latestExpiry: details.latestExpiry.toISOString(),
-          audience: details.audience,
-        },
-      });
+      const { client, returnsTo } = details;
+      const data: AgentConsentDto = {
+        agent: { name: client.name, state: client.state, identity: client.identity, idPageHost: client.idPage?.host ?? null },
+        returnsTo: { kind: returnsTo.kind, address: returnsTo.address },
+        account: { displayName: user?.displayName ?? '', email: user?.email.value ?? '' },
+        scopes: [...details.scopes],
+        projects: details.projectIds.map((projectId) => projectId.value),
+        paths: [...details.pathPatterns],
+        latestExpiry: details.latestExpiry.toISOString(),
+        audience: details.audience,
+      };
+      return reply.header('cache-control', 'no-store').send({ data });
     },
   );
 

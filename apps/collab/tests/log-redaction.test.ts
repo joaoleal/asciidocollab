@@ -9,7 +9,7 @@ function capturingLogger(lines: string[]) {
 }
 
 describe('collab log redaction', () => {
-  it.each(['cookie', 'Cookie', 'authorization', 'Authorization', 'dpop', 'DPoP'])(
+  it.each(['cookie', 'Cookie', 'authorization', 'Authorization'])(
     'blanks the %s header of a logged request',
     (header) => {
       const lines: string[] = [];
@@ -24,10 +24,6 @@ describe('collab log redaction', () => {
     'access_token',
     'code',
     'code_verifier',
-    'device_code',
-    'user_code',
-    'subject_token',
-    'subject_dpop',
     'client_secret',
   ])('blanks %s in a logged request body and query', (field) => {
     const lines: string[] = [];

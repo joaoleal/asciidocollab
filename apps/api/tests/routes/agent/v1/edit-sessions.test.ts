@@ -1,5 +1,5 @@
 import { AgentEditSession, AgentEditSessionId, AgentGrantId, CollaborativeDocumentUnavailableError, FileNodeId, ProjectId, RegionClaimedError, ValidationError } from '@asciidocollab/domain';
-import { AGENT_HEADERS, FILE_ID, GRANT_ID, OTHER_PROJECT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+import { AGENT_HEADERS, MCP_SERVER_HEADERS, FILE_ID, GRANT_ID, OTHER_PROJECT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
 
 const SESSION_ID = '550e8400-e29b-41d4-a716-446655440081';
 const SESSIONS_URL = `/agent/v1/projects/${PROJECT_ID}/edit-sessions`;
@@ -108,7 +108,7 @@ describe('the edit session routes', () => {
     });
 
     it('needs a token', async () => {
-      const response = await send(method, { headers: {} });
+      const response = await send(method, { headers: MCP_SERVER_HEADERS });
       expect(response.statusCode).toBe(401);
       expect(server.stubs[calls[method].stub]).not.toHaveBeenCalled();
     });

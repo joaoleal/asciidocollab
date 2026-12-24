@@ -7,10 +7,6 @@ const AGENT_CREDENTIAL_FIELDS = [
   'access_token',
   'code',
   'code_verifier',
-  'device_code',
-  'user_code',
-  'subject_token',
-  'subject_dpop',
   'client_secret',
 ] as const;
 
@@ -20,8 +16,6 @@ export const COLLAB_LOG_REDACT_PATHS: readonly string[] = [
   'req.headers.Cookie',
   'req.headers.authorization',
   'req.headers.Authorization',
-  'req.headers.dpop',
-  'req.headers.DPoP',
   ...AGENT_CREDENTIAL_FIELDS.map((field) => `req.body.${field}`),
   ...AGENT_CREDENTIAL_FIELDS.map((field) => `req.query.${field}`),
 ];

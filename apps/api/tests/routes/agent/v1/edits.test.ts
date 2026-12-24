@@ -15,7 +15,7 @@ import {
   TooManyPendingActionsError,
   ValidationError,
 } from '@asciidocollab/domain';
-import { AGENT_HEADERS, FILE_ID, GRANT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+import { AGENT_HEADERS, MCP_SERVER_HEADERS, FILE_ID, GRANT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
 
 const ACTION_ID = '550e8400-e29b-41d4-a716-446655440071';
 const EDITS_URL = `/agent/v1/projects/${PROJECT_ID}/files/${FILE_ID}/edits`;
@@ -176,11 +176,11 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/edits', () => {
     expect([refused.statusCode, refused.json().refusal.reason]).toEqual([403, 'role']);
     server.stubs.editFile.mockResolvedValue(notInGrant());
     expect(await edit(BATCH)).toMatchObject({ statusCode: 404 });
-    expect(await edit(BATCH, {})).toMatchObject({ statusCode: 401 });
+    expect(await edit(BATCH, MCP_SERVER_HEADERS)).toMatchObject({ statusCode: 401 });
   });
 
   it('documents its body', async () => {
-    const response = await server.app.inject({ method: 'GET', url: '/agent/v1/openapi.json' });
+    const response = await server.app.inject({ method: 'GET', url: '/agent/v1/openapi.json', headers: AGENT_HEADERS });
     const operation = response.json().paths['/projects/{projectId}/files/{fileId}/edits'].post;
     expect(operation.requestBody.content['application/json'].schema.required).toEqual(['baseVersion', 'edits']);
   });
@@ -219,6 +219,6 @@ describe('GET /agent/v1/projects/:projectId/pending-actions/:actionId', () => {
     expect(await read()).toMatchObject({ statusCode: 403 });
     server.stubs.getPendingAction.mockResolvedValue(notInGrant());
     expect(await read()).toMatchObject({ statusCode: 404 });
-    expect(await read({})).toMatchObject({ statusCode: 401 });
+    expect(await read(MCP_SERVER_HEADERS)).toMatchObject({ statusCode: 401 });
   });
 });

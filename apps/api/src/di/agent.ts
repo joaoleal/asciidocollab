@@ -16,16 +16,15 @@ import {
   DecideAgentRequest,
   DecideConsentUseCase,
   DisconnectAgentFromProjectUseCase,
-  DpopProofCheck,
   EndAgentGrant,
   ExchangeAuthorizationCodeUseCase,
   GetAgentPolicyUseCase,
   ListConnectableAgentsUseCase,
+  ListConnectableAgentClientsUseCase,
   GetFileOutlineUseCase,
   GetGrantedProjectUseCase,
   GetInstanceAgentSettingsUseCase,
   InstanceAgentSettings,
-  IntrospectAgentTokenUseCase,
   IssueAgentTokensUseCase,
   ListAgentClientsUseCase,
   ListConsentableProjectsUseCase,
@@ -103,10 +102,14 @@ import {
   StopAgentWork,
   SweepAgentEditSessionsUseCase,
   UpdateEditSession,
-  PollDeviceTokenUseCase,
   ReadAgentFileUseCase,
   RecheckStreamUseCase,
   RefreshAgentTokenUseCase,
+  RefreshClientMetadataUseCase,
+  ReinstateAgentClientUseCase,
+  RequestAgentClientUseCase,
+  ReviewAgentClientUseCase,
+  SeedPreconfiguredAgentClientsUseCase,
   ExchangeMcpTokenUseCase,
   RegisterAgentClientUseCase,
   RemoveAgentClientUseCase,
@@ -114,13 +117,11 @@ import {
   SearchGrantedProjectUseCase,
   SearchProjectContentUseCase,
   StartAuthorizationUseCase,
-  StartDeviceAuthorizationUseCase,
   SuspendAgentClientUseCase,
   SweepAgentCredentialsUseCase,
   SweepAgentGrantsUseCase,
   UpdateAgentPolicyUseCase,
   UpdateInstanceAgentSettingsUseCase,
-  VerifyUserCodeUseCase,
 } from '@asciidocollab/domain';
 import type {
   AcceptSuggestionsDependencies,
@@ -155,7 +156,6 @@ import type {
   ProjectFileStore,
   ProjectRepository,
   RegexEngine,
-  AgentCredentialLifetimes,
   AgentGrantRepository,
   AgentServerAddresses,
   AgentUsageRepository,
@@ -172,24 +172,20 @@ import type {
   UserRepository,
 } from '@asciidocollab/domain';
 import {
-  HmacDpopNonceIssuer,
+  HttpsClientMetadataFetcher,
   HttpCollaborativeContentEditor,
-  JoseDpopProofVerifier,
   PrismaAgentAuthorizationCodeRepository,
   PrismaAgentChangeMarkerRepository,
   PrismaStagedAssetRepository,
   FilesystemStagedAssetStore,
   PrismaAgentEditIntentRepository,
   PrismaAgentClientRepository,
-  PrismaAgentDeviceAuthorizationRepository,
   PrismaAgentEditSessionRepository,
   PrismaAgentGrantRepository,
   PrismaAgentRequestRepository,
   PrismaAgentWaitingItemsRepository,
   PrismaAgentTokenRepository,
   PrismaAgentUsageRepository,
-  PrismaDeviceCodeAttemptRepository,
-  PrismaDpopReplayCache,
   PrismaAgentConsentDecisions,
   PrismaNotificationRepository,
   PrismaPendingActionRepository,
@@ -213,13 +209,11 @@ const logger: Logger = {
 
 /**
  * The authorization server and agent services of this API process, built once at startup: the stores
- * the agent routes read, the DPoP rule, the one path that ends grants, and every OAuth use case.
+ * the agent routes read, the one path that ends grants, and every OAuth use case.
  */
 export interface AgentContainer {
-  /** The public addresses: issuer, the two resources and the device page, all from the configured URL. */
+  /** The public addresses: issuer and the two resources, all from the configured URL. */
   readonly addresses: AgentServerAddresses;
-  /** Credential lifetimes from configuration. */
-  readonly lifetimes: AgentCredentialLifetimes;
   /** The time source every agent use case shares. */
   readonly clock: Clock;
   /** Registered agent clients. */
@@ -230,11 +224,9 @@ export interface AgentContainer {
   readonly usage: AgentUsageRepository;
   /** Instance agent settings. */
   readonly settings: InstanceAgentSettings;
-  /** The DPoP proof rule: verifier, nonces and replay cache. */
-  readonly dpop: DpopProofCheck;
   /** The one path that revokes or pauses a grant. */
   readonly endAgentGrant: EndAgentGrant;
-  /** Failed agent authentications per address, shared by the token endpoint and the agent interface. */
+  /** Failed agent authentications per address, shared by every endpoint that checks one. */
   readonly failedAuthentication: FailedAuthenticationLimiter;
   /** Validates an authorization request and opens its consent request. */
   readonly startAuthorization: StartAuthorizationUseCase;
@@ -242,32 +234,32 @@ export interface AgentContainer {
   readonly decideConsent: DecideConsentUseCase;
   /** Exchanges an authorization code. */
   readonly exchangeCode: ExchangeAuthorizationCodeUseCase;
-  /** Starts the device flow. */
-  readonly startDevice: StartDeviceAuthorizationUseCase;
-  /** Checks a typed device user code. */
-  readonly verifyUserCode: VerifyUserCodeUseCase;
-  /** Answers a device client's poll. */
-  readonly pollDevice: PollDeviceTokenUseCase;
   /** Renews tokens. */
   readonly refresh: RefreshAgentTokenUseCase;
-  /** Trades an MCP token for a short-lived agent-interface token bound to the caller's key. */
+  /** Exchanges an MCP token for a short-lived agent-interface token. */
   readonly exchangeMcp: ExchangeMcpTokenUseCase;
   /** Revokes a token. */
   readonly revoke: RevokeAgentTokenUseCase;
-  /** Answers an introspection. */
-  readonly introspect: IntrospectAgentTokenUseCase;
   /** Authenticates an agent request. */
   readonly authenticate: AuthenticateAgentRequestUseCase;
   /** Registers a client. */
   readonly registerClient: RegisterAgentClientUseCase;
-  /** Approves or reinstates a client. */
+  /** Adds the preconfigured clients that have no row. */
+  readonly seedClients: SeedPreconfiguredAgentClientsUseCase;
+  /** Reads a client's ID page for an administrator and stores what it says. */
+  readonly reviewClient: ReviewAgentClientUseCase;
+  /** Approves a client as an administrator was shown it. */
   readonly approveClient: ApproveAgentClientUseCase;
+  /** Lets a suspended client be used again. */
+  readonly reinstateClient: ReinstateAgentClientUseCase;
   /** Suspends a client. */
   readonly suspendClient: SuspendAgentClientUseCase;
   /** Removes a client and revokes its grants. */
   readonly removeClient: RemoveAgentClientUseCase;
   /** Lists clients for administrators. */
   readonly listClients: ListAgentClientsUseCase;
+  /** Lists the programs a person may connect now. */
+  readonly listConnectableClients: ListConnectableAgentClientsUseCase;
   /** Deletes expired credential rows. */
   readonly sweepCredentials: SweepAgentCredentialsUseCase;
   /** Expires, idles out and resumes grants. */
@@ -518,7 +510,7 @@ export interface CreateAgentContainerInput {
  * Derives the public addresses from the configured public base URL; request headers never play a part.
  *
  * @param frontendUrl - `ASCIIDOCOLLAB_API_FRONTEND_URL`.
- * @returns The issuer, the agent interface and MCP resources, and the device page.
+ * @returns The issuer, and the agent interface and MCP resources.
  */
 export function agentServerAddresses(frontendUrl: string): AgentServerAddresses {
   let issuer = frontendUrl;
@@ -527,20 +519,19 @@ export function agentServerAddresses(frontendUrl: string): AgentServerAddresses 
     issuer,
     agentApiResource: `${issuer}/agent/v1`,
     mcpResource: `${issuer}/mcp`,
-    verificationUri: `${issuer}/device`,
   };
 }
 
 /**
- * Reads the agent secret: the configured one, or outside production a random one for this process
- * (configuration refuses to start production without it, since processes must share it).
+ * Reads the secret consent request ids are signed under: the service secret, or outside production a random one for
+ * this process (configuration refuses to start production without it, since processes must share it).
  *
- * @param configured - `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`, possibly empty.
+ * @param configured - `ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET`, possibly empty.
  * @returns At least 32 bytes of secret.
  */
-function agentSecret(configured: string): string | Buffer {
+function consentSecret(configured: string): string | Buffer {
   if (configured !== '') return configured;
-  pinoLogger.warn('ASCIIDOCOLLAB_AGENT_NONCE_SECRET is not set; using a random secret for this process only');
+  pinoLogger.warn('ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET is not set, so the MCP server cannot reach the agent interface and no assistant can connect');
   return randomBytes(32);
 }
 
@@ -554,22 +545,13 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const { config, prisma, streams, auditLogs, members } = input;
   const clock = new SystemClock();
   const addresses = agentServerAddresses(config.api.frontendUrl);
-  const lifetimes: AgentCredentialLifetimes = {
-    accessTokenTtlMs: config.agent.tokens.accessTokenTtlMs,
-    authorizationCodeTtlMs: config.agent.tokens.authorizationCodeTtlMs,
-    deviceCodeTtlMs: config.agent.tokens.deviceCodeTtlMs,
-    devicePollIntervalSeconds: config.agent.tokens.devicePollIntervalSeconds,
-  };
-  const secret = agentSecret(config.agent.nonceSecret);
+  const lifetimes = config.agent.tokens;
   const clients = new PrismaAgentClientRepository(prisma);
   const grants = new PrismaAgentGrantRepository(prisma);
   const tokens = new PrismaAgentTokenRepository(prisma);
   const codes = new PrismaAgentAuthorizationCodeRepository(prisma);
-  const devices = new PrismaAgentDeviceAuthorizationRepository(prisma);
-  const attempts = new PrismaDeviceCodeAttemptRepository(prisma);
-  const replays = new PrismaDpopReplayCache(prisma);
   const policies = new PrismaProjectAgentPolicyRepository(prisma);
-  const consentRequests = new SignedAgentConsentRequests(secret);
+  const consentRequests = new SignedAgentConsentRequests(consentSecret(config.agent.internalSecret));
   const consentDecisions = new PrismaAgentConsentDecisions(prisma);
   const settings = new InstanceAgentSettings(input.systemSettings, config.agent.defaults);
   const notifications = new PrismaNotificationRepository(prisma);
@@ -588,27 +570,27 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
     clock,
     logger,
   });
-  const dpop = new DpopProofCheck({
-    verifier: new JoseDpopProofVerifier(),
-    nonces: new HmacDpopNonceIssuer(secret),
-    replays,
-    clock,
-  });
   const issueTokens = new IssueAgentTokensUseCase(tokens, auditLogs, clock, lifetimes, addresses, logger);
-  const startAuthorization = new StartAuthorizationUseCase({ clients, settings, clock, addresses, consentRequests });
+  const pages = new HttpsClientMetadataFetcher();
+  const startAuthorization = new StartAuthorizationUseCase({
+    clients,
+    settings,
+    clock,
+    addresses,
+    consentRequests,
+    requestClient: new RequestAgentClientUseCase({ clients, auditLogs, clock, logger }),
+    refreshMetadata: new RefreshClientMetadataUseCase({ clients, pages, auditLogs, clock, logger }),
+  });
   const manage = { clients, grants, endAgentGrant, work, events: input.events, auditLogs, clock, logger };
   const decideConsent = new DecideConsentUseCase({
     startAuthorization,
     consentRequests,
     consentDecisions,
-    devices,
-    clients,
     grants,
     policies,
     members,
     codes,
     settings,
-    endAgentGrant,
     auditLogs,
     clock,
     addresses,
@@ -819,44 +801,40 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
   const instanceSettings = { settings, users: input.users, work, auditLogs, logger };
   return {
     addresses,
-    lifetimes,
     clock,
     clients,
     grants,
     usage,
     settings,
-    dpop,
     endAgentGrant,
     failedAuthentication: new FailedAuthenticationLimiter(config.agent.failedAuthentication, Date.now, config.agent.mcpServerAddresses),
     startAuthorization,
     decideConsent,
     exchangeCode: new ExchangeAuthorizationCodeUseCase({ clients, codes, grants, endAgentGrant, issueTokens, settings, clock }),
-    startDevice: new StartDeviceAuthorizationUseCase({ clients, devices, settings, clock, addresses, lifetimes }),
-    verifyUserCode: new VerifyUserCodeUseCase({ devices, clients, attempts, consentRequests, clock }),
-    pollDevice: new PollDeviceTokenUseCase({ clients, devices, grants, issueTokens, settings, clock }),
     refresh: new RefreshAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, issueTokens, settings, auditLogs, clock, logger }),
     exchangeMcp: new ExchangeMcpTokenUseCase({
       tokens,
       grants,
       clients,
       settings,
-      dpop,
-      endAgentGrant,
       auditLogs,
       clock,
       addresses,
-      lifetimes: { exchangedTokenTtlMs: config.agent.tokens.exchangedTokenTtlMs },
+      lifetimes,
       logger,
     }),
     revoke: new RevokeAgentTokenUseCase({ clients, tokens, grants, endAgentGrant, streams, auditLogs, logger }),
-    introspect: new IntrospectAgentTokenUseCase({ clients, tokens, grants, settings, auditLogs, clock, addresses, logger }),
-    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, dpop, endAgentGrant, clock }),
+    authenticate: new AuthenticateAgentRequestUseCase({ tokens, grants, clients, settings, clock }),
     registerClient: new RegisterAgentClientUseCase({ clients, settings, auditLogs, clock, logger }),
+    seedClients: new SeedPreconfiguredAgentClientsUseCase({ clients, auditLogs, clock, logger }),
+    reviewClient: new ReviewAgentClientUseCase({ ...manage, pages }),
     approveClient: new ApproveAgentClientUseCase(manage),
+    reinstateClient: new ReinstateAgentClientUseCase(manage),
     suspendClient: new SuspendAgentClientUseCase(manage),
     removeClient: new RemoveAgentClientUseCase(manage),
-    listClients: new ListAgentClientsUseCase(clients, grants),
-    sweepCredentials: new SweepAgentCredentialsUseCase({ codes, devices, attempts, replays, tokens, consentDecisions, clock }),
+    listClients: new ListAgentClientsUseCase(clients, grants, input.users),
+    listConnectableClients: new ListConnectableAgentClientsUseCase(clients, settings),
+    sweepCredentials: new SweepAgentCredentialsUseCase({ codes, tokens, consentDecisions, clock }),
     sweepGrants: new SweepAgentGrantsUseCase({ grants, endAgentGrant, events: input.events, settings, auditLogs, clock, logger }),
     authorizer,
     listProjects: new ListGrantedProjectsUseCase(reads),

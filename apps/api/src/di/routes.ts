@@ -31,8 +31,10 @@ import { pendingActionRoutes } from '../routes/projects/pending-actions';
 import { reviewQueueRoutes, suggestionRoutes } from '../routes/projects/suggestions';
 import { notificationRoutes } from '../routes/auth/me/notifications';
 import { projectAgentEventsRoutes } from '../routes/auth/me/project-agent-events';
-import { oauthRoutes, oauthDecisionRoute, oauthDeviceVerifyRoute } from '../routes/oauth';
+import { oauthRoutes, oauthDecisionRoute } from '../routes/oauth';
 import { agentV1Routes } from '../routes/agent/v1';
+import { agentExchangeRoute } from '../routes/internal/agent-exchange';
+import { agentConnectRoute } from '../routes/auth/me/agent-connect';
 import { agentConsentRoutes } from '../routes/auth/me/agent-consent';
 import { ownAgentsRoutes } from '../routes/auth/me/agents';
 import { agentWaitingItemsRoutes } from '../routes/auth/me/agent-waiting-items';
@@ -136,12 +138,13 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   // per-repository secret the git-worker registered — see the route's own docs.
   await app.register(gitWebhookRoutes);
 
-  // The authorization server's public endpoints: agents and their clients hold no session. Each
-  // authenticates its client or carries a DPoP proof; `authorize` sends a person to sign in first.
+  // The authorization server's public endpoints: agents and their clients hold no session. The
+  // token endpoint authenticates its client; `authorize` sends a person to sign in first.
   await app.register(oauthRoutes);
 
-  // The agent interface: outside the browser routes, so a session never reaches it. Each request
-  // authenticates with a DPoP-bound token under its own guard, limits and problem responses.
+  // The MCP server's token exchange and the agent interface: outside the browser routes, so a session never
+  // reaches them, and an unknown route to anyone without the MCP server's secret.
+  await app.register(agentExchangeRoute);
   await app.register(agentV1Routes);
 
   // Protected routes — require authentication
@@ -224,8 +227,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
       await innerApp.register(failedSignInsRoute);
       await innerApp.register(adminAgentsRoute);
       await innerApp.register(oauthDecisionRoute);
-      await innerApp.register(oauthDeviceVerifyRoute);
       await innerApp.register(agentConsentRoutes);
+      await innerApp.register(agentConnectRoute);
       await innerApp.register(ownAgentsRoutes);
       await innerApp.register(agentWaitingItemsRoutes);
       await innerApp.register(projectAgentPolicyRoutes);

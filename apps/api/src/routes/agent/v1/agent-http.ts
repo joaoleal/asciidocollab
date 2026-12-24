@@ -97,7 +97,7 @@ export function problemResponse(description: string) {
 
 /** The problem+json responses every agent route may answer with. */
 export const PROBLEM_RESPONSES = {
-  401: problemResponse('Missing, invalid or expired DPoP access token, or a browser session cookie.'),
+  401: problemResponse('Missing, invalid or expired access token, or a browser session cookie.'),
   403: problemResponse('Refused: `refusal.reason` says why.'),
   404: problemResponse('Missing, or outside the grant: the two are indistinguishable.'),
   429: problemResponse('Rate limited; see `Retry-After`.'),

@@ -26,20 +26,21 @@ const listProjects = jest.fn();
 /**
  * The client a consent request names.
  *
+ * @param clientId - Its public id, or the address of its ID page.
  * @returns An approved client called Writer.
  */
-function writer(): AgentClient {
+function writer(clientId = 'writer-agent'): AgentClient {
   return AgentClient.create(
     {
       id: AgentClientId.create('550e8400-e29b-41d4-a716-446655440021'),
-      clientId: 'writer-agent',
+      clientId,
       name: 'Writer',
       ownerUserId: null,
       redirectUris: ['https://agent.example.com/cb'],
       grantTypes: ['authorization_code'],
       secretHash: null,
       state: 'APPROVED',
-      createdVia: 'ADMIN',
+      createdVia: clientId.startsWith('https:') ? 'PRECONFIGURED' : 'ADMIN',
     },
     new Timestamps(AT, AT),
   );
@@ -76,13 +77,13 @@ describe('GET /auth/me/agent-consent', () => {
     describeRequest.mockResolvedValue({
       success: true,
       value: {
-        kind: 'device',
         client: writer(),
+        returnsTo: { kind: 'web', address: 'agent.example.com' },
         scopes: ['files:read'],
         projectIds: [ProjectId.create(PROJECT_ID)],
         pathPatterns: ['docs/**'],
         latestExpiry: new Date('2027-03-01T00:00:00Z'),
-        audience: 'AGENT_API',
+        audience: 'MCP',
       },
     });
     const app = await buildTestServer();
@@ -90,16 +91,38 @@ describe('GET /auth/me/agent-consent', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.json().data).toEqual({
-      kind: 'device',
-      agent: { name: 'Writer', state: 'APPROVED' },
+      agent: { name: 'Writer', state: 'APPROVED', identity: 'claimed', idPageHost: null },
+      returnsTo: { kind: 'web', address: 'agent.example.com' },
       account: { displayName: 'Ada', email: 'ada@example.com' },
       scopes: ['files:read'],
       projects: [PROJECT_ID],
       paths: ['docs/**'],
       latestExpiry: '2027-03-01T00:00:00.000Z',
-      audience: 'AGENT_API',
+      audience: 'MCP',
     });
     expect(describeRequest).toHaveBeenCalledWith('abc', expect.objectContaining({ value: '550e8400-e29b-41d4-a716-446655440001' }));
+    await app.close();
+  });
+
+  it('names the host that vouches for a program with an ID page, and the port access returns to on this computer', async () => {
+    describeRequest.mockResolvedValue({
+      success: true,
+      value: {
+        client: writer('https://agent.example.com/oauth/client.json'),
+        returnsTo: { kind: 'this_computer', address: '127.0.0.1:33418' },
+        scopes: [],
+        projectIds: [],
+        pathPatterns: [],
+        latestExpiry: AT,
+        audience: 'MCP',
+      },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: '/auth/me/agent-consent?requestId=abc' });
+    expect(response.json().data).toMatchObject({
+      agent: { identity: 'verified', idPageHost: 'agent.example.com' },
+      returnsTo: { kind: 'this_computer', address: '127.0.0.1:33418' },
+    });
     await app.close();
   });
 

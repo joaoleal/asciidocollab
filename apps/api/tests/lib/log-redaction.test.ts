@@ -26,9 +26,9 @@ function capturingLogger(lines: string[]) {
 }
 
 describe('API log redaction', () => {
-  it.each(['authorization', 'dpop', 'cookie'])('blanks the %s header of a logged request', (header) => {
+  it.each(['authorization', 'x-agent-internal-secret', 'cookie'])('blanks the %s header of a logged request', (header) => {
     const lines: string[] = [];
-    capturingLogger(lines).info({ req: { method: 'GET', url: '/agent/v1/me', headers: { [header]: `DPoP ${SECRET}` } } }, 'probe');
+    capturingLogger(lines).info({ req: { method: 'GET', url: '/agent/v1/me', headers: { [header]: `Bearer ${SECRET}` } } }, 'probe');
 
     expect(lines.join('')).not.toContain(SECRET);
     expect(JSON.parse(lines[0]).req.headers[header]).toBe('[Redacted]');
@@ -51,13 +51,8 @@ describe('API log redaction', () => {
     'access_token',
     'code',
     'code_verifier',
-    'device_code',
-    'user_code',
-    'subject_token',
-    'subject_dpop',
     'client_secret',
     'requestId',
-    'userCode',
     'token',
     'email',
     'password',
@@ -77,10 +72,6 @@ describe('API log redaction', () => {
     'access_token',
     'code',
     'code_verifier',
-    'device_code',
-    'user_code',
-    'subject_token',
-    'subject_dpop',
     'client_secret',
   ])('blanks %s in a logged request body', (field) => {
     const lines: string[] = [];
@@ -92,9 +83,9 @@ describe('API log redaction', () => {
     expect(logged.req.body.grant_type).toBe('refresh_token');
   });
 
-  it('blanks the device page’s typed user code and the consent page’s request id', () => {
+  it('blanks the consent page’s request id in a logged request body', () => {
     const lines: string[] = [];
-    capturingLogger(lines).info({ req: { body: { userCode: SECRET, requestId: SECRET, approve: true } } }, 'probe');
+    capturingLogger(lines).info({ req: { body: { requestId: SECRET, approve: true } } }, 'probe');
 
     expect(lines.join('')).not.toContain(SECRET);
     expect(JSON.parse(lines[0]).req.body.approve).toBe(true);

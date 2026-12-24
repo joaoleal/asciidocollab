@@ -1,10 +1,11 @@
 import type { FastifyRequest } from 'fastify';
+import { AGENT_INTERNAL_SECRET_HEADER } from '@asciidocollab/shared';
 
 /**
  * Request fields the API's logger blanks before anything is written.
  *
  * Covers the session cookie and passwords of browser requests and every credential an agent or the
- * authorization server can carry: the `Authorization` and `DPoP` headers, and the token, code,
+ * authorization server can carry: the `Authorization` header and the MCP server's secret, and the token, code,
  * verifier and secret parameters of the OAuth endpoints, whether they arrive in a form body or a query.
  */
 const AGENT_CREDENTIAL_FIELDS = [
@@ -12,17 +13,12 @@ const AGENT_CREDENTIAL_FIELDS = [
   'access_token',
   'code',
   'code_verifier',
-  'device_code',
-  'user_code',
-  'subject_token',
-  'subject_dpop',
   'client_secret',
 ] as const;
 
 /**
- * Parameters that carry a secret or a personal detail, by name, in a body or a query string. The device
- * page's typed user code and the consent page's request id stand in for a device code and an
- * authorization request.
+ * Parameters that carry a secret or a personal detail, by name, in a body or a query string. The
+ * consent page's request id stands in for an authorization request.
  */
 const SENSITIVE_PARAMETERS: ReadonlySet<string> = new Set([
   'password',
@@ -31,7 +27,6 @@ const SENSITIVE_PARAMETERS: ReadonlySet<string> = new Set([
   'token',
   'email',
   'accountUsername',
-  'userCode',
   'requestId',
   ...AGENT_CREDENTIAL_FIELDS,
 ]);
@@ -43,7 +38,7 @@ const REDACTED = '[Redacted]';
 export const API_LOG_REDACT_PATHS: readonly string[] = [
   'req.headers.cookie',
   'req.headers.authorization',
-  'req.headers.dpop',
+  `req.headers["${AGENT_INTERNAL_SECRET_HEADER}"]`,
   ...[...SENSITIVE_PARAMETERS].map((field) => `req.body.${field}`),
 ];
 

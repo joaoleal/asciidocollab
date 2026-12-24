@@ -1,6 +1,7 @@
 import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgentApiFamily, AgentConfig, AgentRateLimit } from '../config/schema-agent';
+import './agent-internal-secret';
 
 declare module 'fastify' {
   interface FastifyContextConfig {
@@ -164,8 +165,8 @@ function connectingAddress(address: string | undefined): { address: string; type
 
 /**
  * Counts requests that failed authentication per address and refuses an address that has failed too
- * often, before any credential of its next request is looked up. One instance serves both the agent
- * interface and the token endpoint, so guessing on one does not reset the other.
+ * often, before any credential of its next request is looked up. One instance serves the token endpoint,
+ * revocation, the MCP server's exchange and the agent interface, so guessing on one does not reset another.
  *
  * Every assistant that uses the MCP server reaches the API from that server's address, which would make
  * them one bucket: one assistant sending tokens that fail would lock out all the rest. The MCP server
@@ -191,7 +192,7 @@ export class FailedAuthenticationLimiter {
   }
 
   /**
-   * Names the address a request to the agent interface or the token endpoint is counted under: the
+   * Names the address a request that may fail authentication is counted under: the
    * address the MCP server forwards when the request connects from one, else the client address as Fastify
    * resolved it.
    *
@@ -275,14 +276,6 @@ export interface AgentRateLimitOptions {
    */
   identify(request: FastifyRequest): AgentRequestIdentity | null;
   /**
-   * Tells whether a 401 only asked for the server nonce. An agent meets that challenge in normal use, and
-   * only after its token and proof were found good, so it never counts as a failed authentication.
-   *
-   * @param request - The agent request that was answered with 401.
-   * @returns True for a nonce challenge.
-   */
-  nonceChallenged(request: FastifyRequest): boolean;
-  /**
    * Reads the size limits in force, which an administrator may change.
    *
    * @param request - The agent request being answered.
@@ -314,10 +307,11 @@ export function tooManyRequests(reply: FastifyReply, retryAfterSeconds: number):
 
 /**
  * Refuses, before anything else in the scope runs, a request from an address that failed
- * authentication too often. The token endpoint installs it too and reports its failures itself.
+ * authentication too often. The token, revocation and exchange endpoints install it too and
+ * report their failures themselves.
  *
  * @param scope - The encapsulated Fastify instance to guard.
- * @param limiter - The failure counter shared across the agent interface and the token endpoint, or a
+ * @param limiter - The failure counter those endpoints share with the agent interface, or a
  * function reading it off the request when the scope is registered before the counter exists.
  */
 export function installFailedAuthenticationGuard(
@@ -353,7 +347,7 @@ function rateLimitHeaders(buckets: CountedBucket[]): { policy: string; current: 
  * guard first, then per grant and per client a bucket for the route's family (counted before the body
  * is read, in both or in neither, so a request one bucket refuses spends nothing of the other), the `RateLimit-Policy` and `RateLimit` headers, and on every response `Agent-Limits` and,
  * for an authenticated agent, `Agent-Quota`. A refusal is a 429 with `Retry-After`. Requests that end
- * in 401 count as failed authentication for their address, unless they were only asked for the server nonce.
+ * in 401 count as failed authentication for their address. A caller the scope does not know gets none of the headers.
  *
  * @param scope - The encapsulated Fastify instance registered under the agent prefix.
  * @param options - Limits, the shared failure counter and the providers of identity, sizes and quota.
@@ -385,6 +379,7 @@ export function installAgentRateLimit(scope: FastifyInstance, options: AgentRate
   });
 
   scope.addHook('onSend', async (request, reply, payload) => {
+    if (request.agentCallerRefused === true) return payload;
     const sizes = await options.limits(request);
     reply.header(
       'agent-limits',
@@ -399,7 +394,7 @@ export function installAgentRateLimit(scope: FastifyInstance, options: AgentRate
   });
 
   scope.addHook('onResponse', async (request, reply) => {
-    if (reply.statusCode === 401 && !options.nonceChallenged(request)) {
+    if (reply.statusCode === 401) {
       const counter = typeof options.failedAuthentication === 'function' ? options.failedAuthentication(request) : options.failedAuthentication;
       counter.recordFailure(counter.clientAddressOf(request));
     }

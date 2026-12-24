@@ -3,6 +3,7 @@ import { AgentRefusal, AgentRefusedError } from '@asciidocollab/domain';
 import type { AgentStreamEntry, OpenAgentStreamInput } from '@asciidocollab/domain';
 import {
   AGENT_HEADERS,
+  MCP_SERVER_HEADERS,
   FILE_ID,
   GRANT_ID,
   PROJECT_ID,
@@ -129,7 +130,7 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
   });
 
   it('refuses a request without agent credentials', async () => {
-    const response = await server.app.inject({ method: 'GET', url: URL });
+    const response = await server.app.inject({ method: 'GET', url: URL, headers: MCP_SERVER_HEADERS });
     expect(response.statusCode).toBe(401);
     expect(server.stubs.openStream).not.toHaveBeenCalled();
   });

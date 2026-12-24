@@ -8,15 +8,16 @@ import {
   AgentRefusal,
   AgentRefusedError,
   AgentRequestRefusedError,
-  DpopNonceRequiredError,
   ProjectId,
   Timestamps,
   InvalidAgentTokenError,
   UserId,
 } from '@asciidocollab/domain';
 import type { AgentAuthenticationError, AuthenticatedAgent, Result } from '@asciidocollab/domain';
+import { AGENT_INTERNAL_SECRET_HEADER } from '@asciidocollab/shared';
 import type { AgentApiFamily, AgentRateLimit } from '../../../../src/config/schema-agent';
 import { FailedAuthenticationLimiter } from '../../../../src/plugins/agent-rate-limit';
+import { notFoundHandler } from '../../../../src/plugins/error-handler';
 import { fileTreeEventBusPlugin } from '../../../../src/plugins/file-tree-event-bus';
 import { agentV1Routes } from '../../../../src/routes/agent/v1';
 import { decorateApp } from '../../../helpers/decorate-app';
@@ -27,16 +28,17 @@ export const OTHER_PROJECT_ID = '550e8400-e29b-41d4-a716-446655440012';
 export const FILE_ID = '550e8400-e29b-41d4-a716-446655440051';
 export const GRANT_ID = '550e8400-e29b-41d4-a716-446655440031';
 export const VALID_TOKEN = 'good-token';
-/** A token whose proof lacks the server nonce. */
-export const NONCELESS_TOKEN = 'nonceless-token';
 /** A token of a paused grant. */
 export const PAUSED_TOKEN = 'paused-token';
-/** The nonce the stand-in server offers. */
-export const NEXT_NONCE = 'next-nonce';
+/** The secret the MCP server proves itself with. */
+export const INTERNAL_SECRET = 's'.repeat(40);
 const MINUTE = 60_000;
 
-/** Headers an authenticated agent sends; the stand-in authentication accepts any proof. */
-export const AGENT_HEADERS = { authorization: `DPoP ${VALID_TOKEN}`, dpop: 'proof' };
+/** What the MCP server adds to every call. */
+export const MCP_SERVER_HEADERS = { [AGENT_INTERNAL_SECRET_HEADER]: INTERNAL_SECRET };
+
+/** Headers of a call the MCP server makes for an authenticated agent. */
+export const AGENT_HEADERS = { ...MCP_SERVER_HEADERS, authorization: `Bearer ${VALID_TOKEN}` };
 
 /** The use cases a route test scripts. */
 export interface ReadStubs {
@@ -143,8 +145,7 @@ export function authenticatedAgent(): AuthenticatedAgent {
     principal: { grantId: grant.id },
     grant,
     client,
-    jkt: 'thumbprint',
-    via: 'agent',
+    via: 'mcp',
     token: { id: 'stream-token', expiresAt: new Date(at.getTime() + 3_600_000), subjectTokenId: null },
   };
 }
@@ -167,6 +168,8 @@ export interface AgentV1Limits {
   failedAuthentication?: number;
   /** The instance's upload limit, in bytes. */
   uploadMaxBytes?: number;
+  /** The configured service secret; empty for none. */
+  internalSecret?: string;
 }
 
 /**
@@ -177,6 +180,7 @@ export interface AgentV1Limits {
  */
 export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<AgentV1Server> {
   const app = Fastify({ logger: false });
+  app.setNotFoundHandler(notFoundHandler);
   const agent = authenticatedAgent();
   const stubs: ReadStubs = {
     listProjects: jest.fn(),
@@ -215,11 +219,11 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
     requestPush: jest.fn(),
   };
   decorateApp(app, 'config', {
-    agent: { api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
+    agent: { internalSecret: limits.internalSecret ?? INTERNAL_SECRET, api: each(limits.perGrant ?? 1000), apiPerClient: each(1000), streams: { perGrantCap: 4, maxAgeMs: 7_200_000, recheckPeriodMs: 30_000 } },
     storage: { maxUploadSizeBytes: limits.uploadMaxBytes ?? 10_485_760 },
   });
   decorateApp(app, 'agent', {
-    addresses: { issuer: ISSUER, agentApiResource: `${ISSUER}/agent/v1`, mcpResource: `${ISSUER}/mcp`, verificationUri: `${ISSUER}/device` },
+    addresses: { issuer: ISSUER, agentApiResource: `${ISSUER}/agent/v1`, mcpResource: `${ISSUER}/mcp` },
     clock: { now: () => new Date('2026-12-10T10:00:00Z') },
     failedAuthentication: new FailedAuthenticationLimiter({ rateLimitMax: limits.failedAuthentication ?? 1000, rateLimitWindow: MINUTE }),
     settings: {
@@ -244,9 +248,6 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
           case VALID_TOKEN: {
             return { success: true, value: agent };
           }
-          case NONCELESS_TOKEN: {
-            return { success: false, error: new DpopNonceRequiredError(NEXT_NONCE) };
-          }
           case PAUSED_TOKEN: {
             const refusal = AgentRefusal.create('grant_state');
             return { success: false, error: new AgentRequestRefusedError(refusal, agent.grant.id, agent.client.id) };
@@ -257,7 +258,6 @@ export async function buildAgentV1Server(limits: AgentV1Limits = {}): Promise<Ag
         }
       },
     },
-    dpop: { currentNonce: async () => NEXT_NONCE },
     listProjects: { execute: stubs.listProjects },
     getProject: { execute: stubs.getProject },
     listFiles: { execute: stubs.listFiles },

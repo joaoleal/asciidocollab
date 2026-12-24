@@ -10,7 +10,7 @@ import {
   ValidationError,
 } from '@asciidocollab/domain';
 import { GitWorkerTransportError } from '@asciidocollab/infrastructure';
-import { AGENT_HEADERS, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+import { AGENT_HEADERS, MCP_SERVER_HEADERS, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
 
 const ACTION_ID = '550e8400-e29b-41d4-a716-446655440071';
 const GIT_URL = `/agent/v1/projects/${PROJECT_ID}/git`;
@@ -81,7 +81,7 @@ describe('GET /agent/v1/projects/:projectId/git/status', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(read('/status', {}))).toBe(401);
+    expect(await statusOf(read('/status', MCP_SERVER_HEADERS))).toBe(401);
     expect(server.stubs.gitStatus).not.toHaveBeenCalled();
   });
 });
@@ -127,7 +127,7 @@ describe('GET /agent/v1/projects/:projectId/git/log', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(read('/log', {}))).toBe(401);
+    expect(await statusOf(read('/log', MCP_SERVER_HEADERS))).toBe(401);
   });
 });
 
@@ -162,7 +162,7 @@ describe('GET /agent/v1/projects/:projectId/git/diff', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(read('/diff', {}))).toBe(401);
+    expect(await statusOf(read('/diff', MCP_SERVER_HEADERS))).toBe(401);
   });
 });
 
@@ -220,7 +220,7 @@ describe('POST /agent/v1/projects/:projectId/git/commits', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(write('/commits', body, {}))).toBe(401);
+    expect(await statusOf(write('/commits', body, MCP_SERVER_HEADERS))).toBe(401);
   });
 });
 
@@ -249,6 +249,6 @@ describe('POST /agent/v1/projects/:projectId/git/push-requests', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(write('/push-requests', undefined, {}))).toBe(401);
+    expect(await statusOf(write('/push-requests', undefined, MCP_SERVER_HEADERS))).toBe(401);
   });
 });

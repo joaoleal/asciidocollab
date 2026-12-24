@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AgentOAuthError, AgentRefusedError } from '@asciidocollab/domain';
 import type { ClientCredentials, DomainError } from '@asciidocollab/domain';
-import type { OAuthErrorCode } from '@asciidocollab/shared';
 import { sendOAuthError } from '../../plugins/agent-problem-details';
 
 /** Largest form body an OAuth endpoint reads, in bytes; `authorization_details` is the longest member. */
@@ -92,9 +91,7 @@ export function sendOAuthFailure(reply: FastifyReply, error: DomainError): Fasti
     return sendOAuthError(reply, 401, 'invalid_client', error.description);
   }
   if (error.code === 'temporarily_unavailable') return sendOAuthError(reply, 503, error.code, error.description);
-  // `invalid_code` belongs to the device page, which never reaches here.
-  const code: OAuthErrorCode = error.code === 'invalid_code' ? 'invalid_request' : error.code;
-  return sendOAuthError(reply, 400, code, error.description);
+  return sendOAuthError(reply, 400, error.code, error.description);
 }
 
 /**

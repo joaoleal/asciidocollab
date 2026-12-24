@@ -8,19 +8,17 @@ export interface AgentRateLimit {
   rateLimitWindow: number;
 }
 
-/** The OAuth endpoints, each with its own limit. */
+/** The OAuth endpoints and the MCP server's token exchange, each with its own limit. */
 export const AGENT_OAUTH_ENDPOINTS = [
   'discovery',
   'authorize',
   'decision',
-  'deviceAuthorization',
-  'deviceVerify',
   'token',
+  'exchange',
   'revoke',
-  'introspect',
   'register',
 ] as const;
-/** One OAuth endpoint with a configurable limit. */
+/** One authorization-server endpoint with a configurable limit. */
 export type AgentOAuthEndpoint = (typeof AGENT_OAUTH_ENDPOINTS)[number];
 
 /** The agent route families of `/agent/v1`, each with its own limit keyed by grant. */
@@ -48,10 +46,13 @@ export const AGENT_BROWSER_ROUTES = [
   'pendingActionApprove',
   'pendingActionReject',
   'reauthenticate',
+  'connectPage',
   'adminSettings',
   'adminClientRegister',
+  'adminClientReview',
   'adminClientApprove',
   'adminClientSuspend',
+  'adminClientReinstate',
   'adminClientRemove',
 ] as const;
 /** One browser agent route with a configurable limit. */
@@ -89,10 +90,6 @@ export interface AgentTokenLifetimesConfig {
   accessTokenTtlMs: number;
   /** Authorization code lifetime in milliseconds. */
   authorizationCodeTtlMs: number;
-  /** Device authorization lifetime in milliseconds. */
-  deviceCodeTtlMs: number;
-  /** Seconds a device client must wait between polls. */
-  devicePollIntervalSeconds: number;
   /** Lifetime of an agent-interface token exchanged for an MCP token, in milliseconds. */
   exchangedTokenTtlMs: number;
 }
@@ -137,7 +134,7 @@ export interface AgentConfig {
   failedAuthentication: AgentRateLimit;
   /**
    * Addresses and CIDR ranges of the MCP servers. A request from one is counted, for failed authentication and the
-   * token endpoint's limit, under the assistant address it forwards; nobody else's forwarded address is believed.
+   * token exchange's limit, under the assistant address it forwards; nobody else's forwarded address is believed.
    */
   mcpServerAddresses: string[];
   /** Credential lifetimes. */
@@ -152,18 +149,21 @@ export interface AgentConfig {
   browserStreams: AgentBrowserStreamsConfig;
   /** How long the API waits for a collab call before giving up, in milliseconds; also each write's deadline. */
   collabCallDeadlineMs: number;
-  /** HMAC key for DPoP nonces; required in production, shared by every API process. */
-  nonceSecret: string;
+  /**
+   * Proves that a caller is the MCP server; the internal agent routes answer nobody while it is empty. Consent
+   * request ids are signed under a key derived from it. Required in production, identical on every API and MCP process.
+   */
+  internalSecret: string;
 }
 
-/** Shortest nonce secret accepted, in characters. */
-export const AGENT_NONCE_SECRET_MIN_LENGTH = 32;
+/** Shortest service secret accepted, in characters. */
+export const AGENT_INTERNAL_SECRET_MIN_LENGTH = 32;
 
 /**
  * Turns a camelCase config key into the upper snake case used in environment variable names.
  *
- * @param key - The camelCase key, such as `deviceAuthorization`.
- * @returns The key in upper snake case, such as `DEVICE_AUTHORIZATION`.
+ * @param key - The camelCase key, such as `policyUpdate`.
+ * @returns The key in upper snake case, such as `POLICY_UPDATE`.
  */
 function toEnvironmentSegment(key: string): string {
   return key.replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2').toUpperCase();
@@ -202,11 +202,9 @@ const OAUTH_DEFAULTS: Record<AgentOAuthEndpoint, AgentRateLimit> = {
   discovery: { rateLimitMax: 120, rateLimitWindow: MINUTE_MS },
   authorize: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
   decision: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
-  deviceAuthorization: { rateLimitMax: 20, rateLimitWindow: MINUTE_MS },
-  deviceVerify: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
   token: { rateLimitMax: 60, rateLimitWindow: MINUTE_MS },
+  exchange: { rateLimitMax: 60, rateLimitWindow: MINUTE_MS },
   revoke: { rateLimitMax: 30, rateLimitWindow: MINUTE_MS },
-  introspect: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
   register: { rateLimitMax: 5, rateLimitWindow: HOUR_MS },
 };
 
@@ -236,6 +234,8 @@ const BROWSER_OVERRIDES = {
   grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
   reauthenticate: { rateLimitMax: 10, rateLimitWindow: 15 * MINUTE_MS },
   adminClientRegister: { rateLimitMax: 20, rateLimitWindow: HOUR_MS },
+  // Each review reads a page on the internet.
+  adminClientReview: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
 } satisfies Partial<Record<AgentBrowserRoute, AgentRateLimit>>;
 
 /**
@@ -256,11 +256,9 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     discovery: rateLimitSchema('OAUTH', 'discovery', OAUTH_DEFAULTS.discovery),
     authorize: rateLimitSchema('OAUTH', 'authorize', OAUTH_DEFAULTS.authorize),
     decision: rateLimitSchema('OAUTH', 'decision', OAUTH_DEFAULTS.decision),
-    deviceAuthorization: rateLimitSchema('OAUTH', 'deviceAuthorization', OAUTH_DEFAULTS.deviceAuthorization),
-    deviceVerify: rateLimitSchema('OAUTH', 'deviceVerify', OAUTH_DEFAULTS.deviceVerify),
     token: rateLimitSchema('OAUTH', 'token', OAUTH_DEFAULTS.token),
+    exchange: rateLimitSchema('OAUTH', 'exchange', OAUTH_DEFAULTS.exchange),
     revoke: rateLimitSchema('OAUTH', 'revoke', OAUTH_DEFAULTS.revoke),
-    introspect: rateLimitSchema('OAUTH', 'introspect', OAUTH_DEFAULTS.introspect),
     register: rateLimitSchema('OAUTH', 'register', OAUTH_DEFAULTS.register),
   },
   api: {
@@ -296,17 +294,20 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     pendingActionApprove: rateLimitSchema('BROWSER', 'pendingActionApprove', BROWSER_DEFAULT),
     pendingActionReject: rateLimitSchema('BROWSER', 'pendingActionReject', BROWSER_DEFAULT),
     reauthenticate: rateLimitSchema('BROWSER', 'reauthenticate', BROWSER_OVERRIDES.reauthenticate),
+    connectPage: rateLimitSchema('BROWSER', 'connectPage', BROWSER_DEFAULT),
     adminSettings: rateLimitSchema('BROWSER', 'adminSettings', BROWSER_DEFAULT),
     adminClientRegister: rateLimitSchema('BROWSER', 'adminClientRegister', BROWSER_OVERRIDES.adminClientRegister),
+    adminClientReview: rateLimitSchema('BROWSER', 'adminClientReview', BROWSER_OVERRIDES.adminClientReview),
     adminClientApprove: rateLimitSchema('BROWSER', 'adminClientApprove', BROWSER_DEFAULT),
     adminClientSuspend: rateLimitSchema('BROWSER', 'adminClientSuspend', BROWSER_DEFAULT),
+    adminClientReinstate: rateLimitSchema('BROWSER', 'adminClientReinstate', BROWSER_DEFAULT),
     adminClientRemove: rateLimitSchema('BROWSER', 'adminClientRemove', BROWSER_DEFAULT),
   },
   failedAuthentication: rateLimitSchema('FAILED', 'authentication', { rateLimitMax: 30, rateLimitWindow: MINUTE_MS }),
   mcpServerAddresses: {
     doc:
-      'Addresses and CIDR ranges of the MCP servers, separated by commas. A token or agent request from one is counted, for ' +
-      'failed authentication and the token endpoint limit, under the assistant address it forwards. Empty: none.',
+      'Addresses and CIDR ranges of the MCP servers, separated by commas. A token exchange or agent request from one is counted, ' +
+      'for failed authentication and the exchange limit, under the assistant address it forwards. Empty: none.',
     format: 'address-list',
     default: [],
     env: 'ASCIIDOCOLLAB_AGENT_MCP_SERVER_ADDRESSES',
@@ -317,12 +318,6 @@ export const agentSchema: convict.Schema<AgentConfig> = {
       'AUTHORIZATION_CODE_TTL_MS',
       'Authorization code lifetime in milliseconds.',
       MINUTE_MS,
-    ),
-    deviceCodeTtlMs: positiveInt('DEVICE_CODE_TTL_MS', 'Device authorization lifetime in milliseconds.', 10 * MINUTE_MS),
-    devicePollIntervalSeconds: positiveInt(
-      'DEVICE_POLL_INTERVAL_SECONDS',
-      'Seconds a device client must wait between polls.',
-      5,
     ),
     exchangedTokenTtlMs: positiveInt(
       'EXCHANGED_TOKEN_TTL_MS',
@@ -390,25 +385,25 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     'How long the API waits for a collab call made for an agent, in milliseconds; also the deadline every write carries.',
     5000,
   ),
-  nonceSecret: {
-    doc: `HMAC key for DPoP nonces, at least ${AGENT_NONCE_SECRET_MIN_LENGTH} characters (e.g. openssl rand -base64 32). Required in production and identical on every API process.`,
-    format: 'agent-nonce-secret',
+  internalSecret: {
+    doc: `Proves to the API that a caller is the MCP server: at least ${AGENT_INTERNAL_SECRET_MIN_LENGTH} printable characters without spaces (e.g. openssl rand -base64 32). Required in production, and identical on every API and MCP server process.`,
+    format: 'agent-internal-secret',
     default: '',
     sensitive: true,
-    env: 'ASCIIDOCOLLAB_AGENT_NONCE_SECRET',
+    env: 'ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET',
   },
 };
 
 /**
- * Enforces what the per-field formats cannot: in production the DPoP nonce secret must be set, because
- * a per-process random fallback would make a nonce issued by one API process fail on another.
+ * Enforces what the per-field formats cannot: in production the service secret must be set, because
+ * without it the MCP server cannot be told from anyone else and no assistant could connect.
  *
  * @param environment - The resolved application environment (`production`, `development` or `test`).
  * @param agent - The resolved `agent` config fragment.
- * @throws {Error} If the environment is production and the nonce secret is empty.
+ * @throws {Error} If the environment is production and the service secret is empty.
  */
 export function assertAgentConfigConsistent(environment: string, agent: AgentConfig): void {
-  if (environment === 'production' && agent.nonceSecret === '') {
-    throw new Error('ASCIIDOCOLLAB_AGENT_NONCE_SECRET is required in production');
+  if (environment === 'production' && agent.internalSecret === '') {
+    throw new Error('ASCIIDOCOLLAB_AGENT_INTERNAL_SECRET is required in production');
   }
 }

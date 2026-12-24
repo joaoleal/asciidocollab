@@ -15,7 +15,7 @@ import {
   UploadTooLargeError,
 } from '@asciidocollab/domain';
 import type { InjectOptions } from 'fastify';
-import { AGENT_HEADERS, FILE_ID, GRANT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
+import { AGENT_HEADERS, MCP_SERVER_HEADERS, FILE_ID, GRANT_ID, PROJECT_ID, buildAgentV1Server, notInGrant, refusedForRole, type AgentV1Server } from './agent-v1-server';
 
 const ACTION_ID = '550e8400-e29b-41d4-a716-446655440071';
 const STAGED_ID = '550e8400-e29b-41d4-a716-446655440081';
@@ -176,7 +176,7 @@ describe('POST /agent/v1/projects/:projectId/files', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    const response = await create({ path: 'docs/new.adoc', content: '' }, {});
+    const response = await create({ path: 'docs/new.adoc', content: '' }, MCP_SERVER_HEADERS);
     expect(response.statusCode).toBe(401);
     expect(server.stubs.createFile).not.toHaveBeenCalled();
   });
@@ -260,7 +260,7 @@ describe('POST /agent/v1/projects/:projectId/uploads', () => {
   });
 
   it('answers 401 without an access token, before reading the body', async () => {
-    const response = await server.app.inject({ method: 'POST', url, headers: { 'content-type': 'image/png' }, payload: PNG });
+    const response = await server.app.inject({ method: 'POST', url, headers: { ...MCP_SERVER_HEADERS, 'content-type': 'image/png' }, payload: PNG });
     expect(response.statusCode).toBe(401);
     expect(server.stubs.uploadFile).not.toHaveBeenCalled();
   });
@@ -330,7 +330,7 @@ describe('PUT /agent/v1/projects/:projectId/files/:fileId/content', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    const response = await server.app.inject({ method: 'PUT', url, headers: { 'content-type': 'image/png' }, payload: PNG });
+    const response = await server.app.inject({ method: 'PUT', url, headers: { ...MCP_SERVER_HEADERS, 'content-type': 'image/png' }, payload: PNG });
     expect(response.statusCode).toBe(401);
   });
 });
@@ -384,7 +384,7 @@ describe('POST /agent/v1/projects/:projectId/staged-assets', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    const response = await server.app.inject({ method: 'POST', url: STAGED_URL, headers: { 'content-type': 'image/png' }, payload: PNG });
+    const response = await server.app.inject({ method: 'POST', url: STAGED_URL, headers: { ...MCP_SERVER_HEADERS, 'content-type': 'image/png' }, payload: PNG });
     expect(response.statusCode).toBe(401);
   });
 });
@@ -422,7 +422,7 @@ describe('DELETE /agent/v1/projects/:projectId/files/:fileId', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(remove({}))).toBe(401);
+    expect(await statusOf(remove(MCP_SERVER_HEADERS))).toBe(401);
     expect(server.stubs.deleteFile).not.toHaveBeenCalled();
   });
 });
@@ -476,6 +476,6 @@ describe('POST /agent/v1/projects/:projectId/files/:fileId/move', () => {
   });
 
   it('answers 401 without an access token', async () => {
-    expect(await statusOf(move({ newPath: 'docs/b/new.adoc' }, {}))).toBe(401);
+    expect(await statusOf(move({ newPath: 'docs/b/new.adoc' }, MCP_SERVER_HEADERS))).toBe(401);
   });
 });

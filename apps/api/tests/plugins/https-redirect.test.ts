@@ -3,9 +3,11 @@ import { connect } from 'node:net';
 import { httpsRedirectPluginWrapped } from '../../src/plugins/https-redirect';
 import { decorateApp } from '../helpers/decorate-app';
 
+const SECRET = 's'.repeat(40);
+
 function buildApp(config: { httpsRedirect: boolean; trustProxy: boolean | string[] }) {
   const app = Fastify({ trustProxy: config.trustProxy });
-  decorateApp(app, 'config', { api: config });
+  decorateApp(app, 'config', { api: config, agent: { internalSecret: SECRET } });
   app.register(httpsRedirectPluginWrapped);
   app.get('/test', (_request, reply) => reply.status(200).send('ok'));
   return app;
@@ -48,6 +50,13 @@ describe('httpsRedirectPlugin', () => {
       headers: { 'x-forwarded-proto': 'https' },
     });
     expect(response.statusCode).toBe(200);
+  });
+
+  it('serves the MCP server on the internal network without a redirect, and nobody who only claims to be it', async () => {
+    const app = buildApp({ httpsRedirect: true, trustProxy: false });
+    const proven = await app.inject({ method: 'GET', url: '/test', headers: { 'x-agent-internal-secret': SECRET } });
+    const claimed = await app.inject({ method: 'GET', url: '/test', headers: { 'x-agent-internal-secret': 'x'.repeat(40) } });
+    expect([proven.statusCode, claimed.statusCode]).toEqual([200, 301]);
   });
 
   it('falls back to request.protocol when X-Forwarded-Proto is absent (trustProxy=true)', async () => {

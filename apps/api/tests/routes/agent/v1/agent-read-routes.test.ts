@@ -13,8 +13,8 @@ import {
   AGENT_HEADERS,
   FILE_ID,
   GRANT_ID,
-  NEXT_NONCE,
-  NONCELESS_TOKEN,
+  INTERNAL_SECRET,
+  MCP_SERVER_HEADERS,
   OTHER_PROJECT_ID,
   PAUSED_TOKEN,
   PROJECT_ID,
@@ -140,11 +140,59 @@ function binaryRead(mediaType: string, path: string) {
 }
 
 describe('the agent interface', () => {
+  describe('to anyone but the MCP server', () => {
+    const wrong = { ...AGENT_HEADERS, 'x-agent-internal-secret': `${INTERNAL_SECRET.slice(1)}x` };
+    const missing = { authorization: AGENT_HEADERS.authorization };
+
+    it.each([
+      ['a route, without the secret', PROJECTS_URL, missing],
+      ['a route, with a wrong secret', PROJECTS_URL, wrong],
+      ['the OpenAPI document', '/agent/v1/openapi.json', missing],
+      ['a path that does not exist', '/agent/v1/nothing', missing],
+      ['a request a browser session or page would be refused for', PROJECTS_URL, { ...missing, cookie: 'sessionId=abc', origin: 'https://evil.example' }],
+    ])('answers %s exactly as an unknown route', async (_case, url, headers) => {
+      const unknown = await server.app.inject({ method: 'GET', url: '/nothing-here', headers });
+      const answer = await server.app.inject({ method: 'GET', url, headers });
+      expect(answer.statusCode).toBe(404);
+      expect(answer.body).toBe(unknown.body);
+      expect({ ...answer.headers, date: '' }).toEqual({ ...unknown.headers, date: '' });
+      expect(server.stubs.listProjects).not.toHaveBeenCalled();
+    });
+
+    it('answers a write the same way before it reads the body', async () => {
+      const answer = await server.app.inject({
+        method: 'POST',
+        url: `${PROJECT_URL}/proposals`,
+        headers: { ...missing, 'content-type': 'application/json' },
+        payload: '{ not json',
+      });
+      expect(answer.statusCode).toBe(404);
+      expect(answer.json()).toEqual({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
+    });
+
+    it('answers nobody while no secret is configured, not even an empty one', async () => {
+      const unconfigured = await buildAgentV1Server({ internalSecret: '' });
+      const answers = await Promise.all(
+        [AGENT_HEADERS, { ...missing, 'x-agent-internal-secret': '' }].map((headers) =>
+          unconfigured.app.inject({ method: 'GET', url: PROJECTS_URL, headers }),
+        ),
+      );
+      await unconfigured.app.close();
+      expect(answers.map(({ statusCode }) => statusCode)).toEqual([404, 404]);
+    });
+
+    it('answers the MCP server a problem for a path that does not exist', async () => {
+      const answer = await get(server.app, '/agent/v1/nothing');
+      expect(answer.statusCode).toBe(404);
+      expect(answer.headers['content-type']).toContain('application/problem+json');
+    });
+  });
+
   describe('authentication', () => {
-    it('answers a request without a token with 401 and a DPoP challenge', async () => {
-      const response = await server.app.inject({ method: 'GET', url: PROJECTS_URL });
+    it('answers a request without a token with 401 and a Bearer challenge', async () => {
+      const response = await server.app.inject({ method: 'GET', url: PROJECTS_URL, headers: MCP_SERVER_HEADERS });
       expect(response.statusCode).toBe(401);
-      expect(response.headers['www-authenticate']).toContain('DPoP');
+      expect(response.headers['www-authenticate']).toBe('Bearer');
       expect(server.stubs.listProjects).not.toHaveBeenCalled();
     });
 
@@ -152,35 +200,29 @@ describe('the agent interface', () => {
       const response = await server.app.inject({
         method: 'GET',
         url: PROJECT_URL,
-        headers: { authorization: 'DPoP stolen', dpop: 'proof' },
+        headers: { ...MCP_SERVER_HEADERS, authorization: 'Bearer stolen' },
       });
       expect(response.statusCode).toBe(401);
+      expect(response.headers['www-authenticate']).toBe('Bearer error="invalid_token"');
       expect(server.stubs.getProject).not.toHaveBeenCalled();
     });
 
-    it('gives the nonce for the next request with every answer to good credentials', async () => {
-      server.stubs.listProjects.mockResolvedValue({ success: true, value: { items: [], next: null } });
-      const answered = await get(server.app, PROJECTS_URL);
-      expect(answered.statusCode).toBe(200);
-      expect(answered.headers['dpop-nonce']).toBe(NEXT_NONCE);
-    });
-
-    it('never locks an address out for being asked for a nonce, but does for bad tokens', async () => {
+    it('locks an address out for bad tokens', async () => {
       const strict = await buildAgentV1Server({ failedAuthentication: 2 });
       const statuses: number[] = [];
-      for (const token of [NONCELESS_TOKEN, NONCELESS_TOKEN, NONCELESS_TOKEN, 'wrong', 'wrong', 'wrong']) {
-        const response = await get(strict.app, PROJECTS_URL, { authorization: `DPoP ${token}` });
+      for (const token of ['wrong', 'wrong', 'wrong']) {
+        const response = await get(strict.app, PROJECTS_URL, { authorization: `Bearer ${token}` });
         statuses.push(response.statusCode);
       }
       await strict.app.close();
-      expect(statuses).toEqual([401, 401, 401, 401, 401, 429]);
+      expect(statuses).toEqual([401, 401, 429]);
     });
 
     it('counts a request of a paused grant against its limits', async () => {
       const strict = await buildAgentV1Server({ perGrant: 2 });
       const answers = [];
       for (let index = 0; index < 3; index += 1) {
-        answers.push(await get(strict.app, PROJECTS_URL, { authorization: `DPoP ${PAUSED_TOKEN}` }));
+        answers.push(await get(strict.app, PROJECTS_URL, { authorization: `Bearer ${PAUSED_TOKEN}` }));
       }
       await strict.app.close();
       expect(answers.map((answer) => answer.statusCode)).toEqual([403, 403, 429]);
@@ -504,8 +546,8 @@ describe('the agent interface', () => {
   });
 
   describe('GET /openapi.json', () => {
-    it('is public and documents every agent route', async () => {
-      const response = await server.app.inject({ method: 'GET', url: '/agent/v1/openapi.json' });
+    it('documents every agent route to the MCP server, with both credentials', async () => {
+      const response = await server.app.inject({ method: 'GET', url: '/agent/v1/openapi.json', headers: MCP_SERVER_HEADERS });
       expect(response.statusCode).toBe(200);
       const document = response.json();
       expect(document.openapi).toBe('3.1.0');
@@ -519,6 +561,8 @@ describe('the agent interface', () => {
         }
       }
       expect(document.paths['/openapi.json']).toBeUndefined();
+      expect(document.security).toEqual([{ service: [], bearer: [] }]);
+      expect(response.body).not.toMatch(/dpop/i);
     });
   });
 });

@@ -173,19 +173,23 @@ convict.addFormat({
 });
 
 /**
- * Custom convict format for the DPoP nonce secret: empty (unset), or at least 32 characters.
+ * Custom convict format for the secret the MCP server proves itself with: empty (unset), or at least 32
+ * characters an HTTP header can carry.
  *
  * Whether it may be empty depends on the environment, which a per-field format cannot see; loading the
  * config refuses an empty one in production.
  */
 convict.addFormat({
-  name: 'agent-nonce-secret',
+  name: 'agent-internal-secret',
   validate: (value: unknown) => {
     if (typeof value !== 'string') {
       throw new TypeError('must be a string');
     }
     if (value.length > 0 && value.length < 32) {
       throw new Error('must be at least 32 characters (e.g. openssl rand -base64 32)');
+    }
+    if (!/^[\u0021-\u007E]*$/.test(value)) {
+      throw new Error('must be printable ASCII characters without spaces (e.g. openssl rand -base64 32)');
     }
   },
 });

@@ -5,13 +5,14 @@ import {
   AgentClientNotFoundError,
   AgentOAuthError,
   AgentStateTransitionError,
+  ClientPageRefusedError,
   UserId,
   ValidationError,
 } from '@asciidocollab/domain';
-import type { AgentClient, AgentClientAction, DomainError, InstanceAgentSettingsView } from '@asciidocollab/domain';
-import { AGENT_CLIENT_STATES, isAgentClientState } from '@asciidocollab/primitives';
-import { updateInstanceAgentSettingsSchema } from '@asciidocollab/shared';
-import type { InstanceAgentSettingsDto } from '@asciidocollab/shared';
+import type { AgentClient, AgentClientAction, AgentClientListItem, DomainError, InstanceAgentSettingsView, Result } from '@asciidocollab/domain';
+import { AGENT_CLIENT_GRANT_TYPES, AGENT_CLIENT_STATES, isAgentClientState } from '@asciidocollab/primitives';
+import { CLIENT_PAGE_REFUSED_CODE, updateInstanceAgentSettingsSchema } from '@asciidocollab/shared';
+import type { AgentClientDto, AgentClientPageDto, InstanceAgentSettingsDto } from '@asciidocollab/shared';
 import { requireAuth, getAuthenticatedUserId } from '../../plugins/require-auth';
 import { requireAdmin } from '../../plugins/require-admin';
 import { PAGE_CURSOR } from '../../lib/page-cursor';
@@ -22,23 +23,25 @@ import '../../types/session';
 /**
  * Shapes a client for the administration page; the secret hash never leaves the server.
  *
- * @param client - The stored client.
- * @param grantCount - Its grants that are not revoked, when known.
+ * @param item - The client with its live grant count and who asked for it.
  * @returns The wire shape.
  */
-function clientDto(client: AgentClient, grantCount?: number) {
+function clientDto({ client, grantCount, requestedBy }: AgentClientListItem): AgentClientDto {
   return {
     id: client.id.value,
     clientId: client.clientId,
     name: client.name,
     state: client.state,
-    redirectUris: client.redirectUris,
-    grantTypes: client.grantTypes,
-    confidential: client.isConfidential(),
     createdVia: client.createdVia,
+    identity: client.identity,
+    idPageHost: client.idPage?.host ?? null,
+    redirectUris: [...client.redirectUris],
+    reviewedAt: client.reviewedAt?.toISOString() ?? null,
+    changedSinceReview: client.changedSinceReview,
+    requestedBy: requestedBy === null ? null : { id: requestedBy.id.value, displayName: requestedBy.displayName },
+    grantCount,
     createdAt: client.createdAt.toISOString(),
     updatedAt: client.updatedAt.toISOString(),
-    ...(grantCount === undefined ? {} : { grantCount }),
   };
 }
 
@@ -53,8 +56,22 @@ function sendClientError(reply: FastifyReply, error: DomainError): FastifyReply 
   if (error instanceof AgentClientNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: error.message } });
   if (error instanceof AgentClientChangedError) return reply.status(409).send({ error: { code: 'CLIENT_CHANGED', message: error.message } });
   if (error instanceof AgentStateTransitionError) return reply.status(409).send({ error: { code: 'INVALID_STATE', message: error.message } });
+  if (error instanceof ClientPageRefusedError) return reply.status(422).send({ error: { code: CLIENT_PAGE_REFUSED_CODE, message: error.message } });
   if (error instanceof AgentOAuthError) return reply.status(400).send({ error: { code: 'INVALID_CLIENT_METADATA', message: error.description } });
   return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: error.message } });
+}
+
+/**
+ * Answers an action on one client with the client as the list now shows it.
+ *
+ * @param request - The administrator's request.
+ * @param reply - Fastify reply the answer is sent on.
+ * @param result - What the use case answered.
+ * @returns The sent reply.
+ */
+async function sendChanged(request: FastifyRequest, reply: FastifyReply, result: Result<AgentClient, DomainError>): Promise<FastifyReply> {
+  if (!result.success) return sendClientError(reply, result.error);
+  return reply.send({ client: clientDto(await request.server.agent.listClients.describe(result.value)) });
 }
 
 /**
@@ -92,9 +109,9 @@ const NOT_ADMIN = { error: { code: 'FORBIDDEN', message: 'Administrator access r
 
 /**
  * Registers the instance administrators' agent routes: the instance settings (mode, client
- * self-registration, default limits), and the clients' list, register, approve, suspend and remove.
- * Removal carries the `updatedAt` and grant count the administrator was shown and is refused when either
- * changed.
+ * self-registration, default limits), and the clients' list, register, review, approve, suspend, reinstate and
+ * remove. Approval carries the `updatedAt` the administrator was shown and removal the grant count too, and each is
+ * refused when what was shown changed. A review reads the program's ID page.
  *
  * @param app - The Fastify instance.
  */
@@ -160,26 +177,23 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
         ...(cursor === undefined ? {} : { cursor }),
         ...(limit === undefined ? {} : { limit }),
       });
-      return reply.send({
-        items: page.items.map((item) => clientDto(item.client, item.grantCount)),
-        nextCursor: page.nextCursor,
-      });
+      const body: AgentClientPageDto = { data: page.items.map((item) => clientDto(item)), total: page.total, nextCursor: page.nextCursor };
+      return reply.header('cache-control', 'no-store').send(body);
     },
   );
 
-  app.post<{ Body: { name: string; redirectUris: string[]; grantTypes: string[]; confidential: boolean } }>(
+  app.post<{ Body: { name: string; redirectUris: string[]; confidential: boolean } }>(
     '/admin/agents/clients',
     {
       preHandler,
       schema: {
         body: {
           type: 'object',
-          required: ['name', 'redirectUris', 'grantTypes', 'confidential'],
+          required: ['name', 'redirectUris', 'confidential'],
           additionalProperties: false,
           properties: {
             name: { type: 'string', maxLength: 200 },
             redirectUris: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 2048 } },
-            grantTypes: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string', maxLength: 64 } },
             confidential: { type: 'boolean' },
           },
         },
@@ -191,32 +205,55 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
         actorId: UserId.create(getAuthenticatedUserId(request)),
         via: 'ADMIN',
         ...request.body,
+        grantTypes: [...AGENT_CLIENT_GRANT_TYPES],
         context: requestContextFrom(request),
       });
       if (!result.success) return sendClientError(reply, result.error);
+      const client = clientDto(await request.server.agent.listClients.describe(result.value.client));
       return reply
         .status(201)
         .header('cache-control', 'no-store')
-        .send({ client: clientDto(result.value.client, 0), clientSecret: result.value.clientSecret });
+        .send({ client, clientSecret: result.value.clientSecret });
     },
   );
 
   app.post<{ Params: { id: string } }>(
+    '/admin/agents/clients/:id/review',
+    { preHandler, schema: { params: idParameters }, config: { rateLimit: routeRateLimit(limits.adminClientReview) } },
+    async (request, reply) => sendChanged(request, reply, await request.server.agent.reviewClient.execute(clientAction(request))),
+  );
+
+  app.post<{ Params: { id: string }; Body: { updatedAt: string } }>(
     '/admin/agents/clients/:id/approve',
-    { preHandler, schema: { params: idParameters }, config: { rateLimit: routeRateLimit(limits.adminClientApprove) } },
+    {
+      preHandler,
+      schema: {
+        params: idParameters,
+        body: {
+          type: 'object',
+          required: ['updatedAt'],
+          additionalProperties: false,
+          properties: { updatedAt: { type: 'string', format: 'date-time' } },
+        },
+      },
+      config: { rateLimit: routeRateLimit(limits.adminClientApprove) },
+    },
     async (request, reply) => {
-      const result = await request.server.agent.approveClient.execute(clientAction(request));
-      return result.success ? reply.send({ client: clientDto(result.value) }) : sendClientError(reply, result.error);
+      const command = { ...clientAction(request), updatedAt: new Date(request.body.updatedAt) };
+      return sendChanged(request, reply, await request.server.agent.approveClient.execute(command));
     },
   );
 
   app.post<{ Params: { id: string } }>(
     '/admin/agents/clients/:id/suspend',
     { preHandler, schema: { params: idParameters }, config: { rateLimit: routeRateLimit(limits.adminClientSuspend) } },
-    async (request, reply) => {
-      const result = await request.server.agent.suspendClient.execute(clientAction(request));
-      return result.success ? reply.send({ client: clientDto(result.value) }) : sendClientError(reply, result.error);
-    },
+    async (request, reply) => sendChanged(request, reply, await request.server.agent.suspendClient.execute(clientAction(request))),
+  );
+
+  app.post<{ Params: { id: string } }>(
+    '/admin/agents/clients/:id/reinstate',
+    { preHandler, schema: { params: idParameters }, config: { rateLimit: routeRateLimit(limits.adminClientReinstate) } },
+    async (request, reply) => sendChanged(request, reply, await request.server.agent.reinstateClient.execute(clientAction(request))),
   );
 
   app.post<{ Params: { id: string }; Body: { updatedAt: string; grantCount: number } }>(
@@ -240,7 +277,7 @@ export async function adminAgentsRoute(app: FastifyInstance): Promise<void> {
         updatedAt: new Date(request.body.updatedAt),
         grantCount: request.body.grantCount,
       });
-      return result.success ? reply.send({ client: clientDto(result.value) }) : sendClientError(reply, result.error);
+      return sendChanged(request, reply, result);
     },
   );
 }

@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
-import { AgentRefusedError } from '@asciidocollab/domain';
+import { AgentRefusedError, isRegistrableReturnAddress } from '@asciidocollab/domain';
+import { AGENT_CLIENT_GRANT_TYPES } from '@asciidocollab/primitives';
 import { sendOAuthError } from '../../plugins/agent-problem-details';
 import { requestContextFrom } from '../../lib/request-context';
-import { DEVICE_CODE_GRANT } from './well-known';
 import { routeRateLimit, sendOAuthFailure } from './oauth-http';
 
 /** An RFC 7591 registration request, as far as this server reads it. */
@@ -13,24 +13,12 @@ interface RegistrationBody {
   token_endpoint_auth_method?: 'none' | 'client_secret_basic' | 'client_secret_post';
 }
 
-/** RFC grant type names mapped to the stored ones. */
-const GRANT_TYPES: Readonly<Record<string, string>> = {
-  authorization_code: 'authorization_code',
-  refresh_token: 'refresh_token',
-  [DEVICE_CODE_GRANT]: 'device_code',
-};
-
-/** Stored grant type names mapped back to RFC ones. */
-const RFC_GRANT_TYPES: Readonly<Record<string, string>> = {
-  authorization_code: 'authorization_code',
-  refresh_token: 'refresh_token',
-  device_code: DEVICE_CODE_GRANT,
-};
-
 /**
  * Registers `POST /oauth/register` (RFC 7591). It exists only while self-registration is on and agents
  * are not off (otherwise 404). A new client starts pending and cannot be granted anything until an
- * administrator approves it; a confidential client's secret is returned in this response only.
+ * administrator approves it; a confidential client's secret is returned in this response only. Return addresses
+ * and grant types this server cannot use are left out, and the answer lists what was kept (RFC 7591 §3.2.1); a
+ * registration left without a return address is refused.
  *
  * @param app - The OAuth scope.
  */
@@ -55,13 +43,12 @@ export async function oauthRegisterRoute(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const { body } = request;
       const method = body.token_endpoint_auth_method ?? 'client_secret_basic';
-      const grantTypes = (body.grant_types ?? ['authorization_code', 'refresh_token']).map((name) => GRANT_TYPES[name] ?? name);
       const result = await request.server.agent.registerClient.execute({
         actorId: null,
         via: 'DYNAMIC_REGISTRATION',
         name: body.client_name,
-        redirectUris: body.redirect_uris ?? [],
-        grantTypes,
+        redirectUris: (body.redirect_uris ?? []).filter((uri) => isRegistrableReturnAddress(uri)),
+        grantTypes: [...AGENT_CLIENT_GRANT_TYPES],
         confidential: method !== 'none',
         context: requestContextFrom(request),
       });
@@ -81,7 +68,7 @@ export async function oauthRegisterRoute(app: FastifyInstance): Promise<void> {
           client_id_issued_at: Math.floor(client.createdAt.getTime() / 1000),
           client_name: client.name,
           redirect_uris: client.redirectUris,
-          grant_types: client.grantTypes.map((grantType) => RFC_GRANT_TYPES[grantType] ?? grantType),
+          grant_types: client.grantTypes,
           token_endpoint_auth_method: clientSecret === null ? 'none' : method,
         });
     },
