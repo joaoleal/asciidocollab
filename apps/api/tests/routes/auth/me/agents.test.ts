@@ -410,9 +410,12 @@ describe('GET /auth/me/agents/:grantId/activity', () => {
       now: [],
       mostOpenSuggestions: { projectName: 'Book', count: 3 },
     });
-    expect(listActivity).toHaveBeenLastCalledWith(expect.objectContaining({ after: null, limit: 50 }));
+    expect(listActivity).toHaveBeenLastCalledWith(expect.objectContaining({ after: null, limit: 50, changesOnly: false }));
     expect(await statusOf(app, { method: 'GET', url: `${url}?cursor=${body.nextCursor}` })).toBe(200);
     expect(listActivity).toHaveBeenLastCalledWith(expect.objectContaining({ after: { page: 2, until } }));
+    expect(await statusOf(app, { method: 'GET', url: `${url}?show=changes` })).toBe(200);
+    expect(listActivity).toHaveBeenLastCalledWith(expect.objectContaining({ changesOnly: true }));
+    expect(await statusOf(app, { method: 'GET', url: `${url}?show=some` })).toBe(400);
     await app.close();
   });
 

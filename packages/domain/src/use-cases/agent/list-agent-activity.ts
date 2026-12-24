@@ -1,4 +1,11 @@
-import { AUDIT_AGENT_READ } from '../../audit-actions';
+import {
+  AUDIT_AGENT_EDIT_SESSION_CHANGED,
+  AUDIT_AGENT_EDIT_SESSION_CLOSED,
+  AUDIT_AGENT_EDIT_SESSION_OPENED,
+  AUDIT_AGENT_READ,
+  AUDIT_AGENT_TOKEN_ISSUED,
+  AUDIT_AGENT_TOKEN_REFRESHED,
+} from '../../audit-actions';
 import type { AuditLog } from '../../entities/audit-log';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { AgentGrantNotFoundError } from '../../errors/agent/agent-grant-not-found';
@@ -18,6 +25,16 @@ import { AGENT_PAGE_MAX } from './list-granted-projects';
 
 /** The most projects the current activity is read for. */
 export const AGENT_NOW_PROJECTS_MAX = 10;
+
+/** What an agent at work records all the time and that changes nothing, so it would bury the rest. */
+const ROUTINE_ACTIONS: readonly string[] = [
+  AUDIT_AGENT_READ,
+  AUDIT_AGENT_TOKEN_ISSUED,
+  AUDIT_AGENT_TOKEN_REFRESHED,
+  AUDIT_AGENT_EDIT_SESSION_OPENED,
+  AUDIT_AGENT_EDIT_SESSION_CHANGED,
+  AUDIT_AGENT_EDIT_SESSION_CLOSED,
+];
 
 /** The stores an agent's activity is read from. */
 export interface ListAgentActivityDependencies {
@@ -51,6 +68,8 @@ export interface ListAgentActivityInput {
   readonly userId: UserId;
   /** One of the user's grants. */
   readonly grantId: AgentGrantId;
+  /** Leaves out reads, sign-ins and starting or stopping work. */
+  readonly changesOnly: boolean;
   /** The next-page cursor of the previous page, or null for the first. */
   readonly after: AgentActivityCursor | null;
   /** Page size, capped at the listing maximum. */
@@ -160,8 +179,9 @@ export class ListAgentActivityUseCase {
     if (grant === null || !grant.userId.equals(input.userId)) return { success: false, error: new AgentGrantNotFoundError() };
     const { page, until } = input.after ?? { page: 1, until: clock.now() };
     const limit = Math.max(1, Math.min(input.limit, AGENT_PAGE_MAX));
+    const recorded = { userId: input.userId.value, includeSystem: true, agentGrantId: grant.id.value, toDate: until };
     const found = await auditLogs.findWithFilters(
-      { userId: input.userId.value, includeSystem: true, agentGrantId: grant.id.value, toDate: until },
+      input.changesOnly ? { ...recorded, excludedActionTypes: ROUTINE_ACTIONS } : recorded,
       { page, limit },
     );
     const names = new Map<string, string | null>();
@@ -185,7 +205,7 @@ export class ListAgentActivityUseCase {
         items,
         total: found.total,
         next: page * limit < found.total ? { page: page + 1, until } : null,
-        now: input.after === null ? await this.nowOf(grant, items, names) : [],
+        now: input.after === null ? await this.nowOf(grant, names) : [],
         mostOpenSuggestions: input.after === null ? await this.mostOpen(grant, names) : null,
       },
     };
@@ -195,15 +215,19 @@ export class ListAgentActivityUseCase {
    * Reads what the agent is doing now, in the projects it listens to or was active in a moment ago.
    *
    * @param grant - Whose live projects are looked at.
-   * @param recent - Its newest recorded actions.
    * @param names - Project names already read.
    * @returns One entry per project it is active in and its user can see.
    */
-  private async nowOf(grant: AgentGrant, recent: readonly AgentActivityEntry[], names: Map<string, string | null>): Promise<AgentNow[]> {
-    const since = this.dependencies.clock.now().getTime() - AGENT_ACTIVITY_WINDOW_MS;
+  private async nowOf(grant: AgentGrant, names: Map<string, string | null>): Promise<AgentNow[]> {
+    const now = this.dependencies.clock.now();
+    // Read apart from the listing, which may leave out the reads that show an agent is at work.
+    const recent = await this.dependencies.auditLogs.findWithFilters(
+      { userId: grant.userId.value, agentGrantId: grant.id.value, fromDate: new Date(now.getTime() - AGENT_ACTIVITY_WINDOW_MS), toDate: now },
+      { page: 1, limit: AGENT_PAGE_MAX },
+    );
     const active = new Set<string>();
-    for (const { projectId, by, at } of recent) {
-      if (projectId !== null && by === 'agent' && at.getTime() >= since) active.add(projectId.value);
+    for (const entry of recent.items) {
+      if (entry.projectId !== null && actorOf(entry) === 'agent') active.add(entry.projectId.value);
     }
     const projectIds = grant
       .liveProjectIds()
@@ -211,13 +235,13 @@ export class ListAgentActivityUseCase {
         (projectId) =>
           active.has(projectId.value) || this.dependencies.streams.grantsStreaming(projectId).some((grantId) => grantId.equals(grant.id)),
       );
-    const now: AgentNow[] = [];
+    const working: AgentNow[] = [];
     for (const projectId of projectIds.slice(0, AGENT_NOW_PROJECTS_MAX)) {
       const listed = await this.dependencies.activeAgents.execute({ actorId: grant.userId, projectId });
       const agent = listed.success ? listed.value.items.find((row) => row.grantId.equals(grant.id)) : undefined;
-      if (agent !== undefined) now.push({ projectId, projectName: (await this.nameOf(projectId, names)) ?? '', agent });
+      if (agent !== undefined) working.push({ projectId, projectName: (await this.nameOf(projectId, names)) ?? '', agent });
     }
-    return now;
+    return working;
   }
 
   /**

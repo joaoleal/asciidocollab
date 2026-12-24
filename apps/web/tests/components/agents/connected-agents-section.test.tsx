@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConnectedAgentsSection } from '@/components/agents/connected-agents-section';
 import { tooltipOf } from '../../helpers/tooltip';
+import { pickOption } from '../../helpers/select';
 
 const GRANT = {
   id: 'g1',
@@ -493,12 +494,39 @@ describe('an agent’s activity', () => {
     expect(await within(writer).findByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
     expect(within(writer).getByText('12 of 500 (Book)')).toBeInTheDocument();
     expect(within(writer).getByText('at most 200')).toBeInTheDocument();
-    const list = within(writer).getByRole('list', { name: 'What it did' });
-    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('Agent Proposed Changes');
-    expect(within(list).getAllByRole('listitem')[1]).toHaveTextContent('by you');
-    fireEvent.click(within(writer).getByRole('button', { name: 'Show more of its activity' }));
-    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(3));
+    const table = within(writer).getByRole('table', { name: 'What it did' });
+    const cells = (row: number) => within(within(table).getAllByRole('row')[row]).getAllByRole('cell').map(({ textContent }) => textContent);
+    expect(within(table).getAllByRole('columnheader').map(({ textContent }) => textContent)).toEqual(['When', 'What', 'File', 'Project', 'By']);
+    expect(cells(1).slice(1)).toEqual(['Proposed changes', 'docs/intro.adoc', 'Book', 'Agent']);
+    expect(cells(2).slice(1)).toEqual(['Pauseduser', '—', '—', 'You']);
+    expect(within(writer).getByText('Newest 2 of 3')).toBeInTheDocument();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Show older activity' }));
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(4));
+    expect(cells(3)[1]).toBe('Searched');
+    expect(within(writer).getByText('3 recorded')).toBeInTheDocument();
     expect(within(writer).getByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
+  });
+
+  const only = (more: object) => json({ ...PAGE, data: [entry('e9', more)], total: 1, nextCursor: null });
+
+  it('starts with changes and decisions, and shows reads and sign-ins on request', async () => {
+    const shown: (string | null)[] = [];
+    serve({
+      [PATH]: async (url) => {
+        shown.push(url.searchParams.get('show'));
+        return url.searchParams.get('show') === 'all'
+          ? only({ action: 'agent.read', operation: 'file' })
+          : only({ action: 'agent.suggestion_rejected', by: 'user', operation: 'REPLACE', reason: 'It depends on Ada.' });
+      },
+    });
+    const writer = await writerRow();
+    openTab(writer, 'Activity');
+    expect(await within(writer).findByText('Suggestion rejected')).toBeInTheDocument();
+    expect(within(writer).getByText('It depends on Ada.')).toBeInTheDocument();
+    expect(within(writer).queryByText(/REPLACE/)).toBeNull();
+    pickOption(within(writer).getByRole('combobox', { name: 'What to show' }), 'Everything, also reads and sign-ins');
+    expect(await within(writer).findByText('Read file')).toBeInTheDocument();
+    expect(shown).toEqual(['changes', 'all']);
   });
 
   it.each<[string, Route]>([

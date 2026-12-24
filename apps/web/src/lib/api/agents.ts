@@ -222,12 +222,13 @@ export const agentsApi = {
    * Lists one page of what an agent did, with what it is doing now on the first page.
    *
    * @param grantId - One of the user's grants.
+   * @param show - Everything recorded, or only what changed something or was decided.
    * @param cursor - The next-page cursor, or null.
    * @returns The page.
    */
-  async activity(grantId: string, cursor: string | null): Promise<AgentActivityPageDto> {
-    const suffix = cursor === null ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
-    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/activity${suffix}`);
+  async activity(grantId: string, show: 'changes' | 'all', cursor: string | null): Promise<AgentActivityPageDto> {
+    const query = new URLSearchParams(cursor === null ? { show } : { show, cursor });
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/activity?${query.toString()}`);
   },
 
   /**

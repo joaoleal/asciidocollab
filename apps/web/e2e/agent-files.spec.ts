@@ -77,7 +77,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
       const card = list.getByTestId('pending-action-card');
       await expect(card).toContainText('notes.adoc');
       await card.getByTestId('pending-action-approve').click();
-      await expect(list.getByRole('status').filter({ hasText: 'Approved. The change is made.' })).toBeVisible();
+      await expect(list.getByRole('status').filter({ hasText: 'Accepted. The change is made.' })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(tree('notes.adoc')).toHaveCount(0, { timeout: 15_000 });
     });
@@ -90,7 +90,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
       await page.goto('/dashboard/account?section=agents');
       const card = page.getByRole('listitem', { name: clientName });
       await openAgentRow(card, 'Activity');
-      await expect(card.getByRole('list', { name: 'What it did' }).getByText('Agent Deleted File').first()).toBeVisible();
+      await expect(card.getByRole('table', { name: 'What it did' }).getByText('Deleted file').first()).toBeVisible();
     });
 
     await test.step('an HTML page named .png and an SVG with a script are refused, saying why', async () => {
@@ -133,7 +133,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
       const password = page.getByRole('dialog', { name: 'Enter your password again' });
       await password.getByLabel('Password').fill(TEST_USER.password);
       await password.getByRole('button', { name: 'Confirm password' }).click();
-      await expect(list.getByRole('status').filter({ hasText: 'Approved. The change is made.' })).toBeVisible({ timeout: 15_000 });
+      await expect(list.getByRole('status').filter({ hasText: 'Accepted. The change is made.' })).toBeVisible({ timeout: 15_000 });
       const answer = await agentRequest(agentContext, 'GET', `${base}/pending-actions/${stringAt(asked.body, 'pendingActionId')}`, { accessToken });
       expect(stringAt(answer.body, 'state')).toBe('APPLIED');
     });

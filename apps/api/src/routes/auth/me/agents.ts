@@ -188,14 +188,18 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.get<{ Params: { grantId: string }; Querystring: { cursor?: string; limit?: number } }>(
+  app.get<{ Params: { grantId: string }; Querystring: { show?: 'changes' | 'all'; cursor?: string; limit?: number } }>(
     '/auth/me/agents/:grantId/activity',
     {
       schema: {
         params: grantParameters,
         querystring: {
           type: 'object',
-          properties: { cursor: { type: 'string', pattern: ACTIVITY_CURSOR }, limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX } },
+          properties: {
+            show: { type: 'string', enum: ['changes', 'all'] },
+            cursor: { type: 'string', pattern: ACTIVITY_CURSOR },
+            limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
+          },
         },
       },
     },
@@ -203,6 +207,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
       const result = await request.server.agent.listAgentActivity.execute({
         userId: UserId.create(getAuthenticatedUserId(request)),
         grantId: AgentGrantId.create(request.params.grantId),
+        changesOnly: request.query.show === 'changes',
         after: activityCursor(request.query.cursor),
         limit: request.query.limit ?? PAGE_DEFAULT,
       });

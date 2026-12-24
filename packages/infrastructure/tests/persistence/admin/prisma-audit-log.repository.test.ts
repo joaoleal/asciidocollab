@@ -195,6 +195,16 @@ describe('PrismaAuditLogRepository', () => {
       expect(found.items.map(({ action }) => action).toSorted()).toEqual(['accepted', 'rejected']);
     });
 
+    it('leaves out several actions', async () => {
+      const user = createTestUser();
+      await userRepo.save(user);
+      for (const action of ['read', 'signed_in', 'edited']) await repo.save(createTestAuditLog(user.id, { action }));
+
+      const found = await repo.findWithFilters({ userId: user.id.value, excludedActionTypes: ['read', 'signed_in'] }, { page: 1, limit: 10 });
+      expect(found.total).toBe(1);
+      expect(found.items.map(({ action }) => action)).toEqual(['edited']);
+    });
+
     it('adds entries no person made to those of a user, only when asked', async () => {
       const user = createTestUser();
       const other = createTestUser();

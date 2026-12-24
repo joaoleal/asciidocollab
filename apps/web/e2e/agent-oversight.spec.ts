@@ -65,9 +65,9 @@ test('an agent past its limit is paused, everything it proposed is declined at o
     await test.step('the account shows its use of the limit and what it did', async () => {
       await openAgentRow(card, 'Activity');
       await expect(card).toContainText(`${LIMIT} of ${LIMIT} (${bookName})`);
-      const activity = card.getByRole('list', { name: 'What it did' });
-      await expect(activity.getByText('Agent Proposed Changes').first()).toBeVisible();
-      await expect(activity.getByText('Agent Paused')).toBeVisible();
+      const activity = card.getByRole('table', { name: 'What it did' });
+      await expect(activity.getByText('Proposed changes').first()).toBeVisible();
+      await expect(activity.getByText('Paused')).toBeVisible();
     });
 
     await test.step('the review list declines everything of that agent, and the document stays as it was', async () => {

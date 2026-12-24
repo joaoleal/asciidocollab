@@ -16,6 +16,8 @@ export interface AuditLogFilters {
   actionType?: string;
   /** Filter by several action type strings. */
   actionTypes?: readonly string[];
+  /** Leave out several action type strings. */
+  excludedActionTypes?: readonly string[];
   /** Filter by the project the action was in. */
   projectId?: string;
   /** Only what one agent did or had done to it: entries recorded on this grant, or naming it as their origin. */

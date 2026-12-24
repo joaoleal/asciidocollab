@@ -56,7 +56,8 @@ async function setUp() {
     active,
     asked,
     waiting,
-    list: (after: AgentActivityCursor | null = null, limit = 50, userId = USER) => useCase.execute({ userId, grantId: grant.id, after, limit }),
+    list: (after: AgentActivityCursor | null = null, limit = 50, userId = USER, changesOnly = false) =>
+      useCase.execute({ userId, grantId: grant.id, changesOnly, after, limit }),
   };
 }
 
@@ -118,6 +119,17 @@ describe('ListAgentActivityUseCase', () => {
     const busy = await world.list();
     expect(busy).toMatchObject({ value: { now: [{ projectId: PROJECT, projectName: 'Book', agent: row }] } });
     expect(world.asked).toEqual([PROJECT.value]);
+  });
+
+  it('leaves out reads and sign-ins when only changes are asked for, and still sees the agent at work', async () => {
+    const world = await setUp();
+    const grantId = world.grant.id.value;
+    await world.record('agent.edited', { via: 'agent', grantId }, { minutesAgo: 30 });
+    const routine = ['agent.read', 'agent.token_issued', 'agent.token_refreshed', 'agent.edit_session_opened', 'agent.edit_session_changed', 'agent.edit_session_closed'];
+    for (const action of routine) await world.record(action, { grantId });
+    expect(await world.list(null, 50, USER, true)).toMatchObject({ value: { total: 1, items: [{ action: 'agent.edited' }] } });
+    expect(world.asked).toEqual([PROJECT.value]);
+    expect(await world.list()).toMatchObject({ value: { total: 7 } });
   });
 
   it('counts a project the agent only listens to, and leaves out one the user can no longer see', async () => {
