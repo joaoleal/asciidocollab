@@ -52,9 +52,15 @@ describe('PendingActionCard', () => {
     const card = screen.getByRole('group', { name: 'Request of Writer' });
     expect(card).toHaveTextContent('Writer for Eddie');
     expect(card).toHaveTextContent('asked by Vera');
-    expect(card).toHaveTextContent(`Expires ${new Date('2026-12-21T12:00:00.000Z').toLocaleString()}`);
+    expect(card).toHaveTextContent(`Expires ${new Date('2026-12-21T12:00:00.000Z').toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`);
     const effects = within(card).getAllByRole('listitem').map(({ textContent }) => textContent);
     expect(effects).toEqual(['Changes docs/a.adoc in 1 place and removes 900 of its 1000 characters.', 'Line 3: removes “Old\ntext”']);
+  });
+
+  it('shows the words Accept and Reject, as the editor does', () => {
+    renderCard();
+    expect(screen.getByRole('button', { name: 'Accept request' })).toHaveTextContent('Accept');
+    expect(screen.getByRole('button', { name: 'Reject request' })).toHaveTextContent('Reject');
   });
 
   it('draws characters nobody can see, so that text cannot pose as other text', () => {
@@ -63,7 +69,7 @@ describe('PendingActionCard', () => {
   });
 
   it.each([
-    ['Approve request', '/projects/p1/pending-actions/a1/approve', 'APPLIED', { text: 'Approved. The change is made.', failed: false }],
+    ['Accept request', '/projects/p1/pending-actions/a1/approve', 'APPLIED', { text: 'Accepted. The change is made.', failed: false }],
     ['Reject request', '/projects/p1/pending-actions/a1/reject', 'REJECTED', { text: 'Rejected. Nothing was changed.', failed: false }],
   ])('decides with "%s"', async (name, url, state, notice) => {
     const fetchMock = renderCard({}, answered(state));
@@ -75,9 +81,9 @@ describe('PendingActionCard', () => {
 
   it('says why an approved change was not made', async () => {
     renderCard({}, answered('FAILED', 'The text was changed after the agent asked.'));
-    fireEvent.click(screen.getByRole('button', { name: 'Approve request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Accept request' }));
     await waitFor(() =>
-      expect(onDecided).toHaveBeenCalledWith({ text: 'Approved, but it was not made: The text was changed after the agent asked.', failed: true }),
+      expect(onDecided).toHaveBeenCalledWith({ text: 'Accepted, but it was not made: The text was changed after the agent asked.', failed: true }),
     );
   });
 
@@ -86,7 +92,7 @@ describe('PendingActionCard', () => {
     ['the network fails', new Error('offline'), /offline/],
   ])('says so when %s, and can be tried again', async (_case, answer, message) => {
     renderCard({}, answer);
-    const approve = screen.getByRole('button', { name: 'Approve request' });
+    const approve = screen.getByRole('button', { name: 'Accept request' });
     fireEvent.click(approve);
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: expect.stringMatching(message), failed: true }));
     await waitFor(() => expect(approve).not.toHaveAttribute('aria-disabled', 'true'));
@@ -104,8 +110,8 @@ describe('PendingActionCard', () => {
 
   it('sends one decision however often it is pressed', async () => {
     const fetchMock = renderCard({}, answered('APPLIED'));
-    fireEvent.click(screen.getByRole('button', { name: 'Approve request' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Approve request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Accept request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Accept request' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reject request' }));
     await waitFor(() => expect(onDecided).toHaveBeenCalled());
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -113,8 +119,8 @@ describe('PendingActionCard', () => {
 
   it('lets another editor turn it down only, and says who can approve', async () => {
     const fetchMock = renderCard({ mayApprove: false }, answered('REJECTED'));
-    expect(screen.queryByRole('button', { name: 'Approve request' })).not.toBeInTheDocument();
-    expect(screen.getByText('Eddie or a project owner can approve this.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept request' })).not.toBeInTheDocument();
+    expect(screen.getByText('Eddie or a project owner can accept this.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reject request' }));
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: 'Rejected. Nothing was changed.', failed: false }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -142,12 +148,12 @@ describe('PendingActionCard', () => {
   it('asks for the password again when approving needs it, then approves', async () => {
     const needed = { ok: false, status: 401, json: async () => ({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } }) };
     const fetchMock = renderCard({ kind: 'PUSH' }, needed, { ok: true, status: 200, json: async () => ({ reauthenticatedAt: '2026-12-20T12:00:00.000Z' }) }, answered('APPLIED'));
-    fireEvent.click(screen.getByRole('button', { name: 'Approve request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Accept request' }));
     const password = await screen.findByLabelText('Password');
     expect(onDecided).not.toHaveBeenCalled();
     fireEvent.change(password, { target: { value: 'secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm password' }));
-    await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: 'Approved. The change is made.', failed: false }));
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith({ text: 'Accepted. The change is made.', failed: false }));
     expect(fetchMock.mock.calls.map(([url]) => String(url).replace(API_BASE_URL, ''))).toEqual([
       '/projects/p1/pending-actions/a1/approve',
       '/auth/reauthenticate',
@@ -158,7 +164,7 @@ describe('PendingActionCard', () => {
   it('decides nothing when the password is not entered again', async () => {
     const needed = { ok: false, status: 401, json: async () => ({ error: { code: 'reauth_required', message: 'Enter your password again to approve this' } }) };
     const fetchMock = renderCard({ kind: 'PUSH' }, needed);
-    const approve = screen.getByRole('button', { name: 'Approve request' });
+    const approve = screen.getByRole('button', { name: 'Accept request' });
     fireEvent.click(approve);
     await screen.findByLabelText('Password');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

@@ -165,6 +165,8 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
 
   const failure = decided?.failed === true ? decided.text : null;
   const filtered = agent !== ANY || file !== ANY;
+  // One item leaves nothing to filter; under a filter they stay, or it could not be taken off.
+  const filterable = filtered || (queue.kind === "ready" && queue.total > 1);
   const suggestions = queue.kind === "ready" ? queue.entries.flatMap((entry) => (entry.kind === "suggestion" ? [entry.suggestion] : [])) : [];
 
   return (
@@ -190,7 +192,7 @@ export function ReviewQueueDialog({ projectId, onClose }: ReviewQueueDialogPrope
       <p role="status" className="text-sm empty:hidden">
         {decided?.failed === false && decided.text}
       </p>
-      {(choices.agents.size > 0 || choices.files.size > 0) && (
+      {filterable && (choices.agents.size > 0 || choices.files.size > 0) && (
         <div className="grid grid-cols-2 gap-2">
           <Select size="toolbar" aria-label="Filter by agent" value={agent} options={toOptions("All agents and people", choices.agents)} onChange={setAgent} />
           <Select size="toolbar" aria-label="Filter by file" value={file} options={toOptions("All files", choices.files)} onChange={setFile} />

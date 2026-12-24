@@ -1,15 +1,14 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Check, X } from 'lucide-react';
 import type { PendingActionDecisionDto, PendingActionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { agentFailureMessage } from '@/components/agents/agent-failure-message';
 import { needsPassword, ReauthenticateDialog } from '@/components/agents/reauthenticate-dialog';
-import { IconButton } from '@/components/ui/button';
 import { pendingActionsApi } from '@/lib/api/pending-actions';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { AskedBy } from './asked-by';
+import { DecisionButtons } from './decision-buttons';
 import { focusNeighbour } from './focus-neighbour';
 import { ReviewImages } from './review-images';
 import { VisibleText } from './suggestion-diff-view';
@@ -18,7 +17,7 @@ import { VisibleText } from './suggestion-diff-view';
 export interface PendingActionNotice {
   /** The sentence to show. */
   text: string;
-  /** Whether nothing was decided, or an approved change was not made. */
+  /** Whether nothing was decided, or an accepted change was not made. */
   failed: boolean;
 }
 
@@ -37,13 +36,13 @@ export interface PendingActionCardProperties {
 /** Says what a decision came to. */
 function noticeOf({ state, failureReason }: PendingActionDecisionDto): PendingActionNotice {
   if (state === 'REJECTED') return { text: 'Rejected. Nothing was changed.', failed: false };
-  if (state === 'APPLIED') return { text: 'Approved. The change is made.', failed: false };
-  return { text: `Approved, but it was not made: ${failureReason ?? 'nobody knows why.'}`, failed: true };
+  if (state === 'APPLIED') return { text: 'Accepted. The change is made.', failed: false };
+  return { text: `Accepted, but it was not made: ${failureReason ?? 'nobody knows why.'}`, failed: true };
 }
 
 /**
  * What an agent asks a person to approve, in the project's review list: who asks and for whom, every
- * effect with its whole text, a tick for the agent's user and project owners, and a cross for every editor.
+ * effect with its whole text, Accept for the agent's user and project owners, and Reject for every editor.
  * Names and text come from agents and are shown as plain text.
  *
  * @param props - The request and what to do once it was decided.
@@ -67,7 +66,7 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
         setAskingPassword(true);
         return;
       }
-      notice = { text: agentFailureMessage(error, `${decision} the request`), failed: true };
+      notice = { text: agentFailureMessage(error, `${decision === 'approve' ? 'accept' : 'reject'} the request`), failed: true };
     }
     focusNeighbour(card.current);
     setSending(null);
@@ -92,8 +91,20 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
           {formatRelativeTime(createdAt)}
         </time>
         {askedBy !== null && <AskedBy name={askedBy} />}
+        <time className="text-[11px] text-muted-foreground" dateTime={expiresAt}>
+          Expires {new Date(expiresAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+        </time>
+        {mayReject && (
+          <div className="ml-auto flex items-center gap-1">
+            <DecisionButtons
+              accept={mayApprove ? { label: 'Accept request', testId: 'pending-action-approve', busy: sending === 'approve', onClick: () => void decide('approve') } : null}
+              reject={{ label: 'Reject request', testId: 'pending-action-reject', busy: sending === 'reject', onClick: () => void decide('reject') }}
+              wait={wait}
+            />
+          </div>
+        )}
       </div>
-      <ul className="list-disc pl-5">
+      <ul className={effects.length > 1 ? 'list-disc pl-5' : undefined}>
         {effects.map((effect, index) => (
           <li key={index} className="whitespace-pre-wrap break-words">
             <VisibleText text={effect} />
@@ -103,42 +114,15 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
       {action.image !== null && (
         <ReviewImages projectId={projectId} replacedFileId={action.image.replacedFileId} newImagePath={`pending-actions/${encodeURIComponent(id)}/image`} />
       )}
-      <span className="text-xs text-muted-foreground">Expires {new Date(expiresAt).toLocaleString()}</span>
-      {mayReject && (
-        <div className="flex items-center gap-1">
-          {mayApprove && (
-            <IconButton
-              size="compact"
-              variant="outline"
-              label="Approve request"
-              icon={<Check />}
-              busy={sending === 'approve'}
-              disabledReason={sending === 'approve' ? false : wait}
-              data-testid="pending-action-approve"
-              onClick={() => void decide('approve')}
-            />
-          )}
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Reject request"
-            icon={<X />}
-            busy={sending === 'reject'}
-            disabledReason={sending === 'reject' ? false : wait}
-            data-testid="pending-action-reject"
-            onClick={() => void decide('reject')}
-          />
-        </div>
-      )}
       {!mayApprove && (
         <span className="text-xs text-muted-foreground">
-          {actsFor} or a project owner {mayReject ? 'can approve' : 'decides'} this.
+          {actsFor} or a project owner {mayReject ? 'can accept' : 'decides'} this.
         </span>
       )}
       <ReauthenticateDialog
         open={askingPassword}
         onOpenChange={setAskingPassword}
-        reason="Approving this sends commits to the remote repository, so it needs your password from the last few minutes."
+        reason="Accepting this sends commits to the remote repository, so it needs your password from the last few minutes."
         onReauthenticated={() => void decide('approve')}
       />
     </div>

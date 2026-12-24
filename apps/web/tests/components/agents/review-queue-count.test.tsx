@@ -135,7 +135,7 @@ describe('ReviewQueueCount', () => {
     const fetchMock = serve(count(1), QUEUE, decided, empty);
     renderCount(<ReviewQueueCount projectId="p1" size="toolbar" />);
     fireEvent.click(await screen.findByRole('button', { name: /Waiting for review: 1/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve request' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept request' }));
 
     expect(await screen.findByText(/was not made: The text was changed\./)).toBeInTheDocument();
     expect(await screen.findByText('Nothing waits for a decision.')).toBeInTheDocument();
@@ -263,9 +263,16 @@ describe('the project review list', () => {
   });
 
   it('offers filtering to an agent that only asks for approvals', async () => {
-    await open(QUEUE);
+    const { entries } = await (QUEUE.json?.() ?? { entries: [] });
+    await open({ ok: true, status: 200, json: async () => ({ entries, total: 2, nextCursor: null }) });
     await screen.findByRole('listitem', { name: /Deletes install.adoc/ });
     pickOption(screen.getByRole('combobox', { name: 'Filter by agent' }), 'Writer for Eddie');
+  });
+
+  it('offers no filters for a single item', async () => {
+    await open(page([FIRST]));
+    await screen.findByRole('group', { name: 'Suggestion of Writer' });
+    expect(screen.queryByRole('combobox', { name: 'Filter by agent' })).toBeNull();
   });
 
   it('says so when a further page cannot be read', async () => {

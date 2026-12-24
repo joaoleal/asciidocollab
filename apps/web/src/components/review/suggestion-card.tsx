@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, FilePlus, FileText, X } from 'lucide-react';
+import { AlertTriangle, FilePlus, FileText, MessageSquareX } from 'lucide-react';
 import type { ReviewItemDto, SuggestionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { Button, IconButton } from '@/components/ui/button';
@@ -11,6 +11,7 @@ import { formatRelativeTime } from '@/lib/format-relative-time';
 import { changeOf } from '@/lib/review/suggestion-diff';
 import { cn } from '@/lib/utilities';
 import { AskedBy } from './asked-by';
+import { DecisionButtons } from './decision-buttons';
 import { focusNeighbour } from './focus-neighbour';
 import { ReviewImages } from './review-images';
 import { AgentRequests, ItemHeader } from './thread-card';
@@ -141,7 +142,7 @@ function FileChange({ suggestion, projectId, change }: { suggestion: SuggestionD
 
 /**
  * A suggested change on the comment rail, in the detached tray and in the project's review list: who
- * suggests it and why, the change itself, and a tick and a cross for people who may edit. Names, reasons
+ * suggests it and why, the change itself, and Accept and Reject for people who may edit. Names, reasons
  * and text come from agents and people alike and are shown as plain text.
  *
  * @param props - The suggestion and what is known about its place.
@@ -173,6 +174,28 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, answer
     void run();
   };
 
+  // A list across files is wide enough for the buttons beside the author; the narrow rail keeps them last.
+  const decisions = canDecide && (
+    <div className={cn('flex items-center gap-1', showFile && 'ml-auto')} onClick={(event) => event.stopPropagation()}>
+      <DecisionButtons
+        accept={canAccept || accepting ? { label: 'Accept suggestion', testId: 'suggestion-accept', onClick: () => decide(() => accept([suggestion])) } : null}
+        reject={{ label: 'Reject suggestion', testId: 'suggestion-reject', onClick: () => decide(() => reject([suggestion])) }}
+        wait={wait}
+      />
+      {author.kind === 'agent' && (
+        <IconButton
+          size="compact"
+          variant="outline"
+          label="Reject with a reason"
+          icon={<MessageSquareX />}
+          aria-expanded={reason !== null}
+          data-testid="suggestion-reject-why"
+          onClick={() => setReason((written) => (written === null ? '' : null))}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={card}
@@ -193,7 +216,10 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, answer
         active && 'border-primary ring-1 ring-primary/40',
       )}
     >
-      <Origin suggestion={suggestion} />
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <Origin suggestion={suggestion} />
+        {showFile && decisions}
+      </div>
       {answers !== undefined && (
         <Pressable
           className="truncate rounded-sm text-left text-xs text-muted-foreground underline-offset-2 hover:underline"
@@ -237,61 +263,34 @@ export function SuggestionCard({ suggestion, currentText: textInDocument, answer
           ))}
         </ul>
       )}
-      {canDecide && (
-        <div className="flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>
-          {canAccept || accepting ? (
-            <IconButton
-              size="compact"
-              variant="outline"
-              label="Accept suggestion"
-              icon={<Check />}
-              disabledReason={wait}
-              data-testid="suggestion-accept"
-              onClick={() => decide(() => accept([suggestion]))}
-            />
-          ) : null}
-          <IconButton
-            size="compact"
-            variant="outline"
-            label="Reject suggestion"
-            icon={<X />}
-            disabledReason={wait}
-            data-testid="suggestion-reject"
-            onClick={() => decide(() => reject([suggestion]))}
+      {!showFile && decisions}
+      {reason !== null && (
+        <form
+          className="flex w-full items-center gap-1"
+          onClick={(event) => event.stopPropagation()}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (wait === false) decide(() => reject([suggestion], reason));
+          }}
+        >
+          <Input
+            autoFocus
+            aria-label="Reason for the agent"
+            placeholder="Why not? The agent reads this."
+            className="h-6 px-2 text-xs"
+            maxLength={REASON_MAX_LEN}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape') return;
+              event.stopPropagation();
+              setReason(null);
+            }}
           />
-          {author.kind === 'agent' && reason === null && (
-            <Button size="compact" variant="ghost" data-testid="suggestion-reject-why" onClick={() => setReason('')}>
-              Reject with a reason
-            </Button>
-          )}
-          {reason !== null && (
-            <form
-              className="flex w-full items-center gap-1"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (wait === false) decide(() => reject([suggestion], reason));
-              }}
-            >
-              <Input
-                autoFocus
-                aria-label="Reason for the agent"
-                placeholder="Why not? The agent reads this."
-                className="h-6 px-2 text-xs"
-                maxLength={REASON_MAX_LEN}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') return;
-                  event.stopPropagation();
-                  setReason(null);
-                }}
-              />
-              <Button size="compact" type="submit" variant="outline" disabledReason={wait}>
-                Reject
-              </Button>
-            </form>
-          )}
-        </div>
+          <Button size="compact" type="submit" variant="outline" disabledReason={wait}>
+            Reject
+          </Button>
+        </form>
       )}
     </div>
   );

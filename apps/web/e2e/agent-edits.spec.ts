@@ -95,7 +95,7 @@ test('an agent edits an open file beside a person, and a person approves what re
       const card = list.getByTestId('pending-action-card');
       await expect(card).toContainText('install.adoc');
       await card.getByTestId('pending-action-approve').click();
-      await expect(list.getByRole('status').filter({ hasText: 'Approved. The change is made.' })).toBeVisible();
+      await expect(list.getByRole('status').filter({ hasText: 'Accepted. The change is made.' })).toBeVisible();
       await expect(card).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(editorContent(page)).toContainText('The releases are listed elsewhere.');
