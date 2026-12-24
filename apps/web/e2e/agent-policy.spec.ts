@@ -79,7 +79,8 @@ test('a project starts with agents off; its owner allows suggestions, and turnin
         const refused = await editorPage.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED' } });
         expect(refused.status()).toBe(403);
         await editorPage.goto(`/dashboard/projects/${bookId}`);
-        await expect(editorPage.getByTestId('project-agents-button')).toHaveAccessibleName('Agents: suggest only');
+        // The agent read the project a moment ago, so every member sees it as active.
+        await expect(editorPage.getByTestId('project-agents-button')).toHaveAccessibleName('Agents: suggest only, 1 active');
       } finally {
         await editorContext.close();
       }
