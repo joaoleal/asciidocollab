@@ -358,3 +358,35 @@ describe('address-list format', () => {
     expect(() => cfg.validate({ allowed: 'strict' })).toThrow('must be addresses and CIDR ranges separated by commas');
   });
 });
+
+/** Validates a value under a format. */
+const validating = (format: string, value: unknown) => () => {
+  const cfg = convict<{ value: unknown }>({ value: { format, default: value, env: `FORMATS_TEST_TYPE_${Math.random()}` } });
+  cfg.validate({ allowed: 'strict' });
+};
+
+describe('values of the wrong type, as a configuration file may hold them', () => {
+  it.each([
+    ['hostname', 5, 'must be a string'],
+    ['required-string', 5, 'must be a string'],
+    ['base64-32byte-key', 5, 'must be a string'],
+    ['optional-base64-32byte-key', 5, 'must be a string'],
+    ['agent-internal-secret', 5, 'must be a string'],
+    ['comma-separated-strings', 5, 'must be an array of strings'],
+    ['comma-separated-strings', ['a.com', ''], 'must be an array of non-empty strings'],
+    ['address-list', 5, 'must be addresses and CIDR ranges'],
+    ['address-list', ['10.0.0.1', 5], 'must be addresses and CIDR ranges'],
+    ['trust-proxy', ['10.0.0.1', 5], 'must be true, false, or addresses'],
+    ['trust-proxy', [], 'must be true, false, or addresses'],
+  ])('%s refuses %j', (format, value, message) => {
+    expect(validating(format, value)).toThrow(message);
+  });
+
+  it.each([0, 101, 1.5])('percent-int refuses %p', (value) => {
+    expect(validating('percent-int', value)).toThrow('must be an integer from 1 to 100');
+  });
+
+  it.each(['short', `${'x'.repeat(32)} with a space`])('agent-internal-secret refuses %p', (value) => {
+    expect(validating('agent-internal-secret', value)).toThrow('must be');
+  });
+});

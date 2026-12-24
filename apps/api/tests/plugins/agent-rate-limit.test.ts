@@ -273,6 +273,16 @@ describe('FailedAuthenticationLimiter behind the MCP server', () => {
     expect(limiter.clientAddressOf(arriving(`::ffff:${MCP_SERVER}`, '203.0.113.9'))).toBe('203.0.113.9');
   });
 
+  it('knows an MCP server by its IPv6 address or range, and believes nothing when the connection has no address', () => {
+    const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => 0, ['fd00::3', 'fd01::/64']);
+    expect(limiter.clientAddressOf(arriving('fd00::3', '203.0.113.9'))).toBe('203.0.113.9');
+    expect(limiter.clientAddressOf(arriving('fd01::7', '203.0.113.9'))).toBe('203.0.113.9');
+    expect(limiter.clientAddressOf(arriving('fd02::7', '203.0.113.9'))).toBe('fd02::7');
+    const unknown = { ip: '198.51.100.4', headers: { 'x-forwarded-for': '203.0.113.9' } };
+    expect(limiter.clientAddressOf({ ...unknown, socket: {} })).toBe('198.51.100.4');
+    expect(limiter.clientAddressOf({ ...unknown, socket: { remoteAddress: 'a pipe' } })).toBe('198.51.100.4');
+  });
+
   it('believes a forwarded address from nobody but the MCP server', () => {
     const limiter = new FailedAuthenticationLimiter({ rateLimitMax: 1, rateLimitWindow: MINUTE }, () => 0, [MCP_SERVER]);
     expect(limiter.clientAddressOf(arriving('172.16.103.9', '203.0.113.9'))).toBe('172.16.103.9');

@@ -156,12 +156,13 @@ describe('accepting', () => {
   });
 
   it.each([
-    ['plain letters', 'a', 14],
-    ['letters of three bytes', '語', 40],
-    ['characters JSON writes with six', '\u0001', 100],
-  ])('splits an undo of the longest texts of %s to fit what the server takes, losing none', async (_what, character, requests) => {
+    ['plain letters', 'a', DECIDED_SUGGESTIONS_MAX, 14],
+    ['letters of three bytes', '語', DECIDED_SUGGESTIONS_MAX, 40],
+    // Two changes fill a request. A full undo of these is half a gigabyte of JSON, so this one is shorter.
+    ['characters JSON writes with six', '\u0001', 40, 20],
+  ])('splits an undo of the longest texts of %s to fit what the server takes, losing none', async (_what, character, count, requests) => {
     const long = character.repeat(AGENT_CHANGE_TEXT_MAX_LEN);
-    const ids = Array.from({ length: DECIDED_SUGGESTIONS_MAX }, (_, index) => `s${index}`);
+    const ids = Array.from({ length: count }, (_, index) => `s${index}`);
     const landed = ids.map((id) => ({ id, fileId: 'f1', range: id, text: long, replaced: long }));
     // Read as they are sent: together these bodies are too large to keep.
     const sent: { bytes: number; ranges: string[] }[] = [];
