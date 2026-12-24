@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bot, ShieldAlert } from "lucide-react";
+import { Bot, ShieldAlert, TriangleAlert } from "lucide-react";
 import type { AgentConsentDto } from "@asciidocollab/shared";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { settingsSection } from "@/components/settings/sections";
 import { agentsApi } from "@/lib/api/agents";
 import type { ConsentableProject } from "@/lib/api/agents";
 import { navigateTo } from "@/lib/navigate";
@@ -35,6 +35,9 @@ const UNAVAILABLE_WORDS: Readonly<Record<string, string>> = {
   project_policy: "The owner has turned agents off",
   client_not_allowed: "The owner allows only other agents",
 };
+
+/** The project settings section that turns agents on, by the name its navigation shows. */
+const AGENTS_SECTION_NAME = settingsSection("agents").label;
 
 type PolicyFilter = "allowing" | "all";
 
@@ -125,17 +128,18 @@ function AgentIdentity({ details: { agent, returnsTo } }: AgentIdentityPropertie
     <dl className="space-y-3 rounded-md border p-3 text-sm">
       <div>
         <dt className="font-medium">Who it is</dt>
-        <dd>
-          {agent.identity === "verified" ? (
-            <>
-              Verified: this program is published by <strong>{agent.idPageHost}</strong>.
-            </>
-          ) : (
-            <>
-              Name not verified. The program calls itself {agent.name}, and this server cannot check that.
-            </>
-          )}
-        </dd>
+        {agent.identity === "verified" ? (
+          <dd>
+            Verified: this program is published by <strong>{agent.idPageHost}</strong>.
+          </dd>
+        ) : (
+          <dd className="mt-1 flex items-start gap-2 rounded-md border p-2 border-[hsl(var(--warning-border))] bg-[hsl(var(--warning-bg))] text-[hsl(var(--warning))]">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="min-w-0">
+              <strong>Name not verified.</strong> The program calls itself {agent.name}, and this server cannot check that.
+            </span>
+          </dd>
+        )}
       </div>
       <div>
         <dt className="font-medium">Where access is sent</dt>
@@ -273,6 +277,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
     );
   }
 
+  const noneAllowing = policy === "allowing" && query.trim() === "";
   const nameClaimed = details.agent.identity === "claimed";
   let allowReason: string | null = null;
   if (scopes.size === 0) allowReason = "Choose at least one permission";
@@ -282,12 +287,14 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Bot aria-hidden="true" className="h-5 w-5" />
-          {nameClaimed ? `A program calling itself ${details.agent.name}` : details.agent.name} wants to work in your projects
+        <CardTitle className="flex items-start gap-2 leading-tight">
+          <Bot aria-hidden="true" className="mt-1 h-5 w-5 shrink-0" />
+          <span className="min-w-0 break-words">
+            {nameClaimed ? `A program calling itself ${details.agent.name}` : details.agent.name} wants to work in your projects
+          </span>
         </CardTitle>
         <CardDescription>
-          It will act as {details.account.displayName} ({details.account.email}). <Badge variant="secondary">Allowed on this server</Badge>
+          It will act as {details.account.displayName} ({details.account.email}).
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -372,12 +379,36 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
                 {project.unavailable !== null && (
                   <span className="text-xs text-muted-foreground">{UNAVAILABLE_WORDS[project.unavailable]}</span>
                 )}
+                {project.unavailable !== null && project.role === "owner" && (
+                  <a
+                    href={`/dashboard/projects/${encodeURIComponent(project.id)}/settings?section=agents`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Settings of ${project.name}, opens in a new tab`}
+                    className="text-xs underline underline-offset-2"
+                  >
+                    Settings
+                  </a>
+                )}
               </li>
             ))}
           </ul>
           {projectsLoading && <p className="text-sm text-muted-foreground">Loading projects…</p>}
           {!projectsLoading && projects.length === 0 && projectsError === null && (
-            <p className="text-sm text-muted-foreground">No project matches.</p>
+            noneAllowing ? (
+              <div className="space-y-2 text-sm">
+                <p className="font-medium">None of your projects allows agents yet.</p>
+                <p>
+                  A project&apos;s owner turns them on in that project&apos;s settings, under {AGENTS_SECTION_NAME}. Show all your projects to
+                  find the ones you own.
+                </p>
+                <Button size="compact" variant="outline" onClick={() => setPolicy("all")}>
+                  Show all projects
+                </Button>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No project matches.</p>
+            )
           )}
           {hasMore && (
             <Button size="compact" variant="outline" busy={projectsLoading} onClick={showMore}>

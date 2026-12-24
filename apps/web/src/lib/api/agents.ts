@@ -5,11 +5,13 @@
 import type {
   AgentActivityPageDto,
   AgentConsentDto,
+  AgentRequestDto,
   AgentWaitingItemsDto,
   ConnectAgentDto,
   DeclineAllForAgentBody,
   DeclineAllForAgentResultDto,
   NarrowAgentGrantInput,
+  RequestAgentClientInput,
 } from '@asciidocollab/shared';
 import { apiRequest } from '@/lib/api/transport';
 
@@ -246,6 +248,29 @@ export const agentsApi = {
    */
   async connectOptions(): Promise<ConnectAgentDto> {
     return apiRequest('/auth/me/agents/connect');
+  },
+
+  /**
+   * Looks up where a program stands that could not connect; it asks nobody for anything.
+   *
+   * @param clientId - What the program sent as its `client_id`.
+   * @returns The program and its standing.
+   */
+  async programRequest(clientId: string): Promise<AgentRequestDto> {
+    const response = await apiRequest<{ data: AgentRequestDto }>(`/auth/me/agent-request?${new URLSearchParams({ clientId }).toString()}`);
+    return response.data;
+  },
+
+  /**
+   * Asks the administrators to allow a program.
+   *
+   * @param clientId - The address of its ID page.
+   * @returns The program and its standing after the request.
+   */
+  async requestProgram(clientId: string): Promise<AgentRequestDto> {
+    const body: RequestAgentClientInput = { clientId };
+    const response = await apiRequest<{ data: AgentRequestDto }>('/auth/me/agent-request', { method: 'POST', body: JSON.stringify(body) });
+    return response.data;
   },
 
   /**

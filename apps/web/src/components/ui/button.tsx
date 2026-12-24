@@ -235,10 +235,13 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProperties>(
                 {shownIcon}
               </span>
             )}
-            <span className={collapses ? "hidden min-w-0 truncate 2xl:inline" : "min-w-0 truncate"}>
-              {slotted}
-              {mark !== "" && <span aria-hidden="true">{mark}</span>}
-            </span>
+            {/* The mark belongs to the visible text, so a button that shows none has no lone "…". */}
+            {slotted !== null && slotted !== undefined && slotted !== "" && (
+              <span className={collapses ? "hidden min-w-0 truncate 2xl:inline" : "min-w-0 truncate"}>
+                {slotted}
+                {mark !== "" && <span aria-hidden="true">{mark}</span>}
+              </span>
+            )}
             {opens === "menu" && <ChevronDown aria-hidden="true" data-opens-menu="" />}
           </>
         )}

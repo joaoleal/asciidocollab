@@ -62,14 +62,14 @@ describe('isAgentAuthorizationPath', () => {
 });
 
 describe('isAgentRequestPath', () => {
-  test.each(['/oauth/authorize?client_id=a', '/agent-consent?requestId=r1', '/agent-consent'])(
+  test.each(['/oauth/authorize?client_id=a', '/agent-consent?requestId=r1', '/agent-consent', '/agent-request?client_id=https%3A%2F%2Ftool.example.org%2Fid.json'])(
     'accepts %s',
     (path) => {
       expect(isAgentRequestPath(path)).toBe(true);
     },
   );
 
-  test.each(['/dashboard', '/device', '/agent-consents', '/agent-consent/x', '/agent-consent/../dashboard', '//evil.example/agent-consent', 'https://evil.example/agent-consent', String.raw`/\evil.example/agent-consent`])(
+  test.each(['/dashboard', '/device', '/agent-consents', '/agent-request/x', '//evil.example/agent-request', '/agent-consent/x', '/agent-consent/../dashboard', '//evil.example/agent-consent', 'https://evil.example/agent-consent', String.raw`/\evil.example/agent-consent`])(
     'refuses %s',
     (path) => {
       expect(isAgentRequestPath(path)).toBe(false);

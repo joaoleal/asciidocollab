@@ -85,6 +85,11 @@ describe('Button', () => {
     expect(button).toHaveTextContent('Commit…');
   });
 
+  test('draws no ellipsis on a button that shows no text', () => {
+    render(<Button opens="dialog" icon={<svg />} aria-label="Notices">{null}</Button>);
+    expect(screen.getByRole('button', { name: 'Notices' }).textContent).toBe('');
+  });
+
   test('leaves a plain action without either mark', () => {
     render(<Button>Undo</Button>);
     const button = screen.getByRole('button', { name: 'Undo' });

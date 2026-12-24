@@ -65,7 +65,8 @@ export function NotificationCentre() {
   const projectId = PROJECT_PATH.exec(pathname ?? "")?.[1] ?? null;
   const [open, setOpen] = useState(false);
   const [notices, setNotices] = useState<NotificationDto[]>([]);
-  const [unread, setUnread] = useState(0);
+  // Null until the server has said how many, and after it failed to.
+  const [unread, setUnread] = useState<number | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -85,7 +86,9 @@ export function NotificationCentre() {
       setUnread(page.unreadCount);
       setNextCursor(page.nextCursor);
     } catch (error_) {
-      if (request === latestRequest.current) setError(failureMessage(error_, "load your notifications"));
+      if (request !== latestRequest.current) return;
+      setError(failureMessage(error_, "load your notifications"));
+      if (cursor === null) setUnread(null);
     } finally {
       if (request === latestRequest.current) setLoading(false);
     }
@@ -116,20 +119,36 @@ export function NotificationCentre() {
     }
   }
 
-  const label = unread === 0 ? "Notifications, no unread" : `Notifications, ${unread} unread`;
+  let label = "Notifications";
+  let summary = "What happened with your agents and projects.";
+  let markAllReason: string | null = "Your notifications are not loaded";
+  if (unread !== null) {
+    label = unread === 0 ? "Notifications, no unread" : `Notifications, ${unread} unread`;
+    summary = unread === 0 ? "Nothing unread." : `${unread} unread.`;
+    markAllReason = unread === 0 ? "Nothing is unread" : null;
+  }
+  const bell =
+    unread === null || unread === 0 ? (
+      <Bell />
+    ) : (
+      <span className="inline-flex items-center gap-1.5">
+        <Bell />
+        {unread}
+      </span>
+    );
 
   return (
     <>
       {projectId !== null && <ProjectEventsFollower projectId={projectId} onChange={reload} />}
-      <Button variant="ghost" size="toolbar" icon={<Bell />} opens="dialog" aria-label={label} tooltip={label} onClick={() => setOpen(true)}>
-        {unread === 0 ? null : String(unread)}
+      <Button variant="ghost" size="toolbar" icon={bell} opens="dialog" aria-label={label} tooltip={label} onClick={() => setOpen(true)}>
+        {null}
       </Button>
       <AppDialog
         open={open}
         onOpenChange={setOpen}
         icon={Bell}
         title="Notifications"
-        description={unread === 0 ? "Nothing unread." : `${unread} unread.`}
+        description={summary}
         size="md"
         dismissal="escape-or-outside"
         error={error}
@@ -143,7 +162,7 @@ export function NotificationCentre() {
             <Button
               variant="outline"
               busy={marking}
-              disabledReason={unread === 0 ? "Nothing is unread" : null}
+              disabledReason={markAllReason}
               onClick={() => void markRead("all")}
             >
               Mark all read

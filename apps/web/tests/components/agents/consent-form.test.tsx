@@ -123,7 +123,8 @@ describe('ConsentForm', () => {
     serve({ '/auth/me/agent-consent': async () => json({ data: claimed }) });
     render(<ConsentForm requestId="req-1" />);
     expect(await screen.findByText('A program calling itself Cursor wants to work in your projects')).toBeInTheDocument();
-    expect(screen.getByText(/^Name not verified/)).toBeInTheDocument();
+    expect(screen.getByText('Name not verified.').parentElement).toHaveTextContent('The program calls itself Cursor, and this server cannot check that.');
+    expect(screen.queryByText(/Allowed on this server/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Verified:/)).not.toBeInTheDocument();
     expect(screen.getByText('www.cursor.com').parentElement).toHaveTextContent('To the website www.cursor.com.');
   });
@@ -134,6 +135,42 @@ describe('ConsentForm', () => {
     render(<ConsentForm requestId="req-1" />);
     expect(await screen.findByText('An administrator must approve this program')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument();
+  });
+
+  it('says what to do when no project allows agents, and shows them all on request', async () => {
+    const fetchMock = serve({
+      '/auth/me/agent-consent/projects': async (url) =>
+        json(new URL(url, 'http://localhost').searchParams.get('policy') === 'all' ? { ...PROJECTS, data: [PROJECTS.data[1]] } : { data: [], total: 0, nextCursor: null }),
+    });
+    render(<ConsentForm requestId="req-1" />);
+    expect(await screen.findByText('None of your projects allows agents yet.')).toBeInTheDocument();
+    expect(screen.getByText(/settings, under AI agents\./i)).toBeInTheDocument();
+    expect(screen.queryByText('No project matches.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all projects' }));
+    expect(await screen.findByLabelText('Diary')).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'Settings of Diary, opens in a new tab' })).toHaveAttribute(
+      'href',
+      '/dashboard/projects/p2/settings?section=agents',
+    );
+    expect(new URL(String(fetchMock.mock.lastCall?.[0]), 'http://localhost').searchParams.get('policy')).toBe('all');
+  });
+
+  it('still says that a search found nothing', async () => {
+    serve({
+      '/auth/me/agent-consent/projects': async (url) => json(url.includes('q=zzz') ? { data: [], total: 0, nextCursor: null } : PROJECTS),
+    });
+    render(<ConsentForm requestId="req-1" />);
+    fireEvent.change(await screen.findByLabelText('Search projects'), { target: { value: 'zzz' } });
+    expect(await screen.findByText('No project matches.')).toBeInTheDocument();
+    expect(screen.queryByText(/None of your projects/)).not.toBeInTheDocument();
+  });
+
+  it('links to the settings only of a blocked project the person owns', async () => {
+    const editor = { ...PROJECTS.data[1], id: 'p3', name: 'Notes', role: 'editor' };
+    serve({ '/auth/me/agent-consent/projects': async () => json({ ...PROJECTS, data: [...PROJECTS.data, editor] }) });
+    render(<ConsentForm requestId="req-1" />);
+    await screen.findByLabelText('Notes');
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/dashboard/projects/p2/settings?section=agents']);
   });
 
   it('lists projects with role and policy, and shows an unavailable one disabled with why', async () => {

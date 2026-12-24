@@ -108,7 +108,22 @@ describe('NotificationCentre', () => {
   it('shows the unread count in the header button', async () => {
     serve();
     render(<NotificationCentre />);
-    expect(await screen.findByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
+    const button = await screen.findByRole('button', { name: 'Notifications, 1 unread' });
+    expect(button.textContent).toBe('1');
+  });
+
+  it('shows only the bell while the count is unknown, after a failure, and when nothing is unread', async () => {
+    const answer = Promise.withResolvers<Partial<Response>>();
+    serve({ 'GET /auth/me/notifications': () => answer.promise });
+    render(<NotificationCentre />);
+    expect(screen.getByRole('button', { name: 'Notifications' }).textContent).toBe('');
+    await act(async () => answer.resolve(json({}, 500)));
+    expect(screen.getByRole('button', { name: 'Notifications' }).textContent).toBe('');
+
+    serve({ 'GET /auth/me/notifications': async () => json({ notifications: [], unreadCount: 0, nextCursor: null }) });
+    fireEvent(globalThis.window, new Event('focus'));
+    const read = await screen.findByRole('button', { name: 'Notifications, no unread' });
+    expect(read.textContent).toBe('');
   });
 
   it('lists the notices with links, newest first, marking the unread ones in words', async () => {

@@ -125,6 +125,16 @@ export const CONNECT_GUIDES: Readonly<Partial<Record<string, ConnectGuide>>> = {
   },
 };
 
+/**
+ * Whether an ID is only a program's second way in, for people whose program cannot sign in by itself.
+ *
+ * @param clientId - The `client_id` asked about.
+ * @returns True when some guide offers it as its fallback.
+ */
+export function isFallbackClientId(clientId: string): boolean {
+  return Object.values(CONNECT_GUIDES).some((guide) => guide?.fallbackClientId === clientId);
+}
+
 /** What a shell reads as one plain word, with nothing to expand. */
 const PLAIN_WORD = /^[\w@%+=:,./-]+$/;
 

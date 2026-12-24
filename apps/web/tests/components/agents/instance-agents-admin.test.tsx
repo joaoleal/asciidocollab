@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickOption } from '../../helpers/select';
 import { InstanceAgentsAdmin } from '@/components/agents/instance-agents-admin';
 
 const DEFAULTS = {
@@ -253,14 +254,50 @@ describe('InstanceAgentsAdmin', () => {
     await waitFor(() => expect(within(writer).queryByText(/Changed since its last review/)).not.toBeInTheDocument());
   });
 
-  it('suspends an approved program and reinstates it', async () => {
-    serve({ 'POST /admin/agents/clients/c1/reinstate': async () => json({ client: WRITER }) });
+  it('hides removed programs until they are asked for, and offers nothing on them', async () => {
+    const removed = { ...REQUESTED, id: 'c9', name: 'Old tool', state: 'REMOVED', changedSinceReview: true };
+    const fetchMock = serve({
+      'GET /admin/agents/clients': async (url) => json(page(url.searchParams.get('state') === 'REMOVED' ? [removed] : [WRITER, removed])),
+    });
+    render(<InstanceAgentsAdmin />);
+    expect(await screen.findByRole('listitem', { name: 'Writer' })).toBeInTheDocument();
+    expect(screen.queryByRole('listitem', { name: 'Old tool' })).not.toBeInTheDocument();
+    pickOption(screen.getByRole('combobox', { name: 'State' }), 'Removed');
+    const row = within(await within(await screen.findByRole('list', { name: 'Removed' })).findByRole('listitem', { name: 'Old tool' }));
+    expect(row.queryByRole('button')).not.toBeInTheDocument();
+    expect(row.queryByText(/Review it|Changed since/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([input]: [string]) => input.includes('state=REMOVED'))).toBe(true);
+    expect(screen.queryByRole('listitem', { name: 'Writer' })).not.toBeInTheDocument();
+  });
+
+  it('says what the ID of a second way in is for', async () => {
+    const fixed = { ...CHECKER, state: 'APPROVED', createdVia: 'PRECONFIGURED', clientId: 'asciidocollab-copilot-cli', name: 'Copilot' };
+    serve({ 'GET /admin/agents/clients': async () => json(page([fixed])) });
+    render(<InstanceAgentsAdmin />);
+    const row = await screen.findByRole('listitem', { name: 'Copilot' });
+    expect(within(row).getByText(/ID people put in the program's settings when its own way to sign in does not work/)).toBeInTheDocument();
+  });
+
+  it('shows the server’s refusal to reinstate a program that changed since it was listed', async () => {
+    serve({
+      'GET /admin/agents/clients': async () => json(page([{ ...WRITER, state: 'SUSPENDED' }])),
+      'POST /admin/agents/clients/c1/reinstate': async () => json({ error: { code: 'CLIENT_CHANGED', message: 'The program changed' } }, 409),
+    });
+    render(<InstanceAgentsAdmin />);
+    const writer = await screen.findByRole('listitem', { name: 'Writer' });
+    fireEvent.click(within(writer).getByRole('button', { name: 'Reinstate' }));
+    expect(await within(writer).findByRole('alert')).toHaveTextContent('Could not reinstate it; reload the list and check it again: The program changed');
+  });
+
+  it('suspends an approved program and reinstates it, with the version shown', async () => {
+    const fetchMock = serve({ 'POST /admin/agents/clients/c1/reinstate': async () => json({ client: WRITER }) });
     render(<InstanceAgentsAdmin />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
     fireEvent.click(within(writer).getByRole('button', { name: 'Suspend' }));
     expect(await within(writer).findByText('Suspended')).toBeInTheDocument();
     fireEvent.click(within(writer).getByRole('button', { name: 'Reinstate' }));
     expect(await within(writer).findByText('Approved')).toBeInTheDocument();
+    expect(bodiesTo(fetchMock, 'POST', '/admin/agents/clients/c1/reinstate')).toEqual([{ updatedAt: WRITER.updatedAt }]);
   });
 
   it('shows the server’s refusal to approve a program that changed since it was listed', async () => {

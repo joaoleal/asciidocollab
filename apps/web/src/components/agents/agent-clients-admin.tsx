@@ -8,10 +8,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { AddAgentClientDialog } from "@/components/agents/add-agent-client-dialog";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
 import { usePagedList } from "@/hooks/use-paged-list";
+import { isFallbackClientId } from "@/lib/agents/connect-guides";
 import { agentPolicyApi } from "@/lib/api/agent-policy";
 
 const STATE_WORDS: Readonly<Record<AgentClientState, string>> = {
@@ -28,6 +30,17 @@ const ORIGIN_WORDS: Readonly<Record<AgentClientCreationRoute, string>> = {
   METADATA_DOCUMENT: "Requested",
 };
 
+/** The states to choose from; the empty one is every program that was not removed. */
+type StateFilter = AgentClientState | "";
+
+const STATE_OPTIONS: ReadonlyArray<{ value: StateFilter; label: string }> = [
+  { value: "", label: "Any state" },
+  { value: "PENDING", label: STATE_WORDS.PENDING },
+  { value: "APPROVED", label: STATE_WORDS.APPROVED },
+  { value: "SUSPENDED", label: STATE_WORDS.SUSPENDED },
+  { value: "REMOVED", label: STATE_WORDS.REMOVED },
+];
+
 type ClientAction = "review" | "approve" | "suspend" | "reinstate" | "remove";
 
 /** What each action was doing, after "Could not". */
@@ -35,7 +48,7 @@ const ACTION_WORDS: Readonly<Record<ClientAction, string>> = {
   review: "review it",
   approve: "approve it; reload the list and check it again",
   suspend: "suspend it",
-  reinstate: "reinstate it",
+  reinstate: "reinstate it; reload the list and check it again",
   remove: "remove it; reload the list and check it again",
 };
 
@@ -46,9 +59,14 @@ const ACTION_WORDS: Readonly<Record<ClientAction, string>> = {
  * @returns A sentence naming the ID page's host, or saying the name is only claimed.
  */
 function identityWords(client: AgentClientDto): string {
+  if (isFallbackClientId(client.clientId)) {
+    return "The ID people put in the program's settings when its own way to sign in does not work. Its name is not verified.";
+  }
   if (client.identity === "claimed") return "Name not verified: it is only what the program or an administrator says.";
   if (client.createdVia === "METADATA_DOCUMENT" && client.reviewedAt === null) {
-    return `Its ID page on ${client.idPageHost} has not been read yet. Review it to see its name and return addresses.`;
+    return client.state === "REMOVED"
+      ? `Its ID page on ${client.idPageHost} was never read.`
+      : `Its ID page on ${client.idPageHost} has not been read yet. Review it to see its name and return addresses.`;
   }
   return `Verified by its ID page on ${client.idPageHost}.`;
 }
@@ -79,7 +97,7 @@ interface ClientRowProperties {
 
 /**
  * One program: who it is, where it may receive access, and what an administrator can do with it. One with an ID page
- * is approved only after a review has shown what the page says. Approve and remove send the version shown, so the
+ * is approved only after a review has shown what the page says. Approve, reinstate and remove send the version shown, so the
  * server refuses them when the program changed since.
  */
 function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
@@ -103,7 +121,7 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
     }
   }
 
-  const change = (action: "review" | "suspend" | "reinstate") => void run(action, () => agentPolicyApi.changeClient(client.id, action), onChanged);
+  const change = (action: "review" | "suspend") => void run(action, () => agentPolicyApi.changeClient(client.id, action), onChanged);
   const waitFor = (action: ClientAction): string | null => (busy !== null && busy !== action ? "Wait until it is done" : null);
 
   return (
@@ -113,10 +131,10 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
         <span className="font-medium">{client.name}</span>
         <Badge variant={client.state === "APPROVED" ? "default" : "secondary"}>{STATE_WORDS[client.state]}</Badge>
         <Badge variant="outline">{ORIGIN_WORDS[client.createdVia]}</Badge>
-        <span className="text-muted-foreground">{connectionWords(client.grantCount)}</span>
+        {client.state !== "REMOVED" && <span className="text-muted-foreground">{connectionWords(client.grantCount)}</span>}
       </div>
       <p>{identityWords(client)}</p>
-      {client.changedSinceReview && (
+      {client.changedSinceReview && client.state !== "REMOVED" && (
         <p className="font-medium">Changed since its last review. What was approved stays in use until you review it.</p>
       )}
       <dl className="grid gap-x-3 gap-y-1 text-muted-foreground sm:grid-cols-[auto_1fr]">
@@ -179,7 +197,7 @@ function ClientRow({ client, onChanged, onRemoved }: ClientRowProperties) {
             </Button>
           )}
           {client.state === "SUSPENDED" && (
-            <Button size="compact" variant="outline" busy={busy === "reinstate"} disabledReason={waitFor("reinstate")} onClick={() => change("reinstate")}>
+            <Button size="compact" variant="outline" busy={busy === "reinstate"} disabledReason={waitFor("reinstate")} onClick={() => void run("reinstate", () => agentPolicyApi.reinstateClient(client), onChanged)}>
               Reinstate
             </Button>
           )}
@@ -248,14 +266,18 @@ function describeClientsFailure(error: unknown): string {
 
 /**
  * The programs people may connect: how many wait for approval, the waiting ones first, then every other one, with
- * search, paging and adding one by hand.
+ * search, a state filter, paging and adding one by hand. Removed ones show only under their own filter.
  */
 export function AgentClientsAdmin() {
   const [query, setQuery] = useState("");
+  const [state, setState] = useState<StateFilter>("");
   const [adding, setAdding] = useState(false);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
-  const fetchClients = useCallback((cursor: string | null) => agentPolicyApi.clients(query, cursor), [query]);
+  const fetchClients = useCallback((cursor: string | null) => agentPolicyApi.clients(query, state, cursor), [query, state]);
   const { items: clients, hasMore, loading, error, showMore, reload, update } = usePagedList<AgentClientDto>(fetchClients, describeClientsFailure);
+
+  // Removed programs are kept for the record; they show only when asked for.
+  const visible = clients.filter((client) => (client.state === "REMOVED") === (state === "REMOVED"));
 
   const countPending = useCallback(async () => {
     try {
@@ -294,6 +316,7 @@ export function AgentClientsAdmin() {
           <div className="min-w-48 flex-1">
             <Input aria-label="Search programs" placeholder="Search programs" value={query} onChange={(event) => setQuery(event.target.value)} />
           </div>
+          <Select<StateFilter> aria-label="State" layout="hug" value={state} onChange={setState} options={STATE_OPTIONS} />
           <Button variant="outline" opens="dialog" onClick={() => setAdding(true)}>
             Add a program
           </Button>
@@ -303,11 +326,16 @@ export function AgentClientsAdmin() {
             {error}
           </p>
         )}
-        <ClientGroup title="Waiting for approval" clients={clients.filter((client) => client.state === "PENDING")} onChanged={replace} onRemoved={refresh} />
-        <ClientGroup title="Approved and suspended" clients={clients.filter((client) => client.state !== "PENDING")} onChanged={replace} onRemoved={refresh} />
+        <ClientGroup title="Waiting for approval" clients={visible.filter((client) => client.state === "PENDING")} onChanged={replace} onRemoved={refresh} />
+        <ClientGroup
+          title={state === "REMOVED" ? "Removed" : "Approved and suspended"}
+          clients={visible.filter((client) => client.state !== "PENDING")}
+          onChanged={replace}
+          onRemoved={refresh}
+        />
         {loading && <p className="text-sm text-muted-foreground">Loading the programs…</p>}
-        {!loading && clients.length === 0 && error === null && (
-          <p className="text-sm text-muted-foreground">{query === "" ? "No program is registered." : "No program matches."}</p>
+        {!loading && !hasMore && visible.length === 0 && error === null && (
+          <p className="text-sm text-muted-foreground">{query === "" && state === "" ? "No program is registered." : "No program matches."}</p>
         )}
         {hasMore && (
           <Button size="compact" variant="outline" busy={loading} onClick={showMore}>

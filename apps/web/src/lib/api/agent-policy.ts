@@ -15,6 +15,7 @@ import type {
   UpdateInstanceAgentSettingsInput,
   UpdateProjectAgentPolicyInput,
 } from '@asciidocollab/shared';
+import type { AgentClientState } from '@asciidocollab/primitives';
 import { apiRequest } from '@/lib/api/transport';
 
 /** One page of a project's connected agents. */
@@ -147,12 +148,14 @@ export const agentPolicyApi = {
    * Lists one page of the programs, the ones waiting for approval first.
    *
    * @param query - Part of a program's name.
+   * @param state - Only programs in this state, or empty for any.
    * @param cursor - The next-page cursor, or null.
    * @returns The page.
    */
-  async clients(query: string, cursor: string | null): Promise<AgentClientPageDto> {
+  async clients(query: string, state: AgentClientState | '', cursor: string | null): Promise<AgentClientPageDto> {
     const parameters = new URLSearchParams();
     if (query !== '') parameters.set('q', query);
+    if (state !== '') parameters.set('state', state);
     if (cursor !== null) parameters.set('cursor', cursor);
     return apiRequest(`/admin/agents/clients?${parameters.toString()}`);
   },
@@ -178,13 +181,13 @@ export const agentPolicyApi = {
   },
 
   /**
-   * Has the server read a program's ID page and store what it says; suspends a program; or lets a suspended one back.
+   * Has the server read a program's ID page and store what it says, or suspends a program.
    *
    * @param id - The program's internal id.
    * @param action - What to do.
    * @returns The program as changed.
    */
-  async changeClient(id: string, action: 'review' | 'suspend' | 'reinstate'): Promise<{ client: AgentClientDto }> {
+  async changeClient(id: string, action: 'review' | 'suspend'): Promise<{ client: AgentClientDto }> {
     return apiRequest(`/admin/agents/clients/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
   },
 
@@ -197,6 +200,17 @@ export const agentPolicyApi = {
   async approveClient(client: Pick<AgentClientDto, 'id' | 'updatedAt'>): Promise<{ client: AgentClientDto }> {
     const shown: ApproveAgentClientInput = { updatedAt: client.updatedAt };
     return apiRequest(`/admin/agents/clients/${encodeURIComponent(client.id)}/approve`, { method: 'POST', body: JSON.stringify(shown) });
+  },
+
+  /**
+   * Lets a suspended program back exactly as shown; refused when it changed since.
+   *
+   * @param client - The program as shown.
+   * @returns The program as reinstated.
+   */
+  async reinstateClient(client: Pick<AgentClientDto, 'id' | 'updatedAt'>): Promise<{ client: AgentClientDto }> {
+    const shown: ApproveAgentClientInput = { updatedAt: client.updatedAt };
+    return apiRequest(`/admin/agents/clients/${encodeURIComponent(client.id)}/reinstate`, { method: 'POST', body: JSON.stringify(shown) });
   },
 
   /**
