@@ -30,6 +30,15 @@ export interface BodyLimits {
 const SMALL_BODY_LIMIT = 65_536;
 /** Small bodies read at once: many, since all of them together hold no more than 32 MiB. */
 const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
+/** Most values one message may hold; the API takes no more on the routes the tools call. */
+const MAX_VALUES = 100_000;
+/** With more values than this a small body takes many times its bytes once parsed, and needs a place of the large ones. */
+const MAX_SMALL_VALUES = 1000;
+const QUOTE = 34;
+const COMMA = 44;
+const OPEN_BRACKET = 91;
+const BACKSLASH = 92;
+const OPEN_BRACE = 123;
 /** Most requests waiting for such a place, in all, from one address and for one person; none of their bodies is read yet. */
 const MAX_BODY_WAITERS = { total: 512, perAddress: 128, perPerson: 32 };
 
@@ -130,6 +139,46 @@ export async function readBodyAtPace(request: IncomingMessage, limit: number, pa
   } finally {
     clearInterval(timer);
   }
+}
+
+/**
+ * Finds where a JSON string ends.
+ *
+ * @param text - The bytes of the JSON text.
+ * @param start - The position of the opening quote.
+ * @returns The position of the closing quote, or the end of a text that has none.
+ */
+function endOfString(text: Buffer, start: number): number {
+  for (let end = start + 1; end < text.length; end += 1) {
+    const byte = text[end];
+    if (byte === QUOTE) return end;
+    // Whatever a backslash escapes, a quote or another one, ends no string.
+    if (byte === BACKSLASH) end += 1;
+  }
+  return text.length;
+}
+
+/**
+ * Tells whether JSON text may parse into more than a number of values, by the rule the API has for its agent
+ * routes: every value but the first needs a comma or an opening bracket outside strings, so those are counted,
+ * with one for the first, and nothing is built to find out. Many small values take some thirty times their
+ * bytes once parsed, while a long text, such as an upload, takes little more than its own.
+ *
+ * @param text - The bytes of the JSON text, valid or not.
+ * @param most - The most values allowed.
+ * @returns True once there are more.
+ */
+export function mayHoldMoreValuesThan(text: Buffer, most: number): boolean {
+  let marks = 1;
+  for (let index = 0; index < text.length; index += 1) {
+    const byte = text[index];
+    if (byte === QUOTE) index = endOfString(text, index);
+    else if (byte === COMMA || byte === OPEN_BRACKET || byte === OPEN_BRACE) {
+      marks += 1;
+      if (marks > most) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -325,7 +374,7 @@ export class BodyPlaces {
    * @param read - Reads the body, up to the bytes given.
    * @param limit - The most bytes read of a large body.
    * @returns The JSON value it holds, or undefined when it is none.
-   * @throws {Refusal} When it gets no place, or what `read` refuses with.
+   * @throws {Refusal} When it gets no place, 400 when it holds too many values, or what `read` refuses with.
    */
   async read(
     request: IncomingMessage,
@@ -336,7 +385,10 @@ export class BodyPlaces {
   ): Promise<unknown> {
     const small = isSmall(request);
     const release = by.hold.hold(await (small ? this.small : this.large).take(by.owner, response));
-    const message = parsedJson(await read(small ? SMALL_BODY_LIMIT : limit));
+    const body = await read(small ? SMALL_BODY_LIMIT : limit);
+    if (mayHoldMoreValuesThan(body, MAX_VALUES)) throw new Refusal(400);
+    if (small && mayHoldMoreValuesThan(body, MAX_SMALL_VALUES)) by.hold.hold(await this.large.take(by.owner, response));
+    const message = parsedJson(body);
     if (small) release();
     return message;
   }

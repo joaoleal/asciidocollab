@@ -25,7 +25,7 @@ describe('the MCP server configuration', () => {
       failedAuthentication: { max: 30, windowMs: 60_000 },
       maxUploadBytes: 20_971_520,
       trustedProxies: [],
-      maxBodyReads: { total: 8, perAddress: 4, perPerson: 2 },
+      maxBodyReads: { total: 4, perAddress: 3, perPerson: 2 },
     });
     expect(config).toMatchObject({ host: '127.0.0.1', port: 4005, agentApiUrl: 'http://localhost:4000', requestTimeoutMs: 30_000, agentInternalSecret: SECRET });
   });

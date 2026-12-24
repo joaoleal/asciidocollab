@@ -1040,7 +1040,8 @@ production, but then no assistant can connect; `scripts/dev.sh` sets one.
 
 Raising `ASCIIDOCOLLAB_AGENT_DEFAULT_READ_MAX_BYTES`, or the same limit on the **AI Agents** page, raises what the MCP
 server holds in memory for assistants that are slow to read their answers. It holds at most 64 MiB of answers for one
-person, or one answer if that is larger.
+person and 96 MiB in all, as they are sent; past that, further large reads are refused until some have been read. A file
+that alone takes more, such as an image over 48 MiB, cannot be read.
 
 The rate limits, lifetimes and defaults are listed in `.env.example`.
 
@@ -1073,15 +1074,16 @@ nearly all calls are, have fixed places of their own (512 in all, 64 per address
 
 | Variable                                       | Default | Purpose                                                              |
 |------------------------------------------------|---------|----------------------------------------------------------------------|
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `8`     | Bodies read at once, in all                                          |
-| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `4`     | From one client address (for IPv6, one /64)                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS`             | `4`     | Bodies read at once, in all                                          |
+| `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_ADDRESS` | `3`     | From one client address (for IPv6, one /64)                          |
 | `ASCIIDOCOLLAB_MCP_MAX_BODY_READS_PER_PERSON`  | `2`     | For one person, over all their connections; less than one address    |
 | `ASCIIDOCOLLAB_MCP_MAX_SESSIONS_PER_PERSON`    | `50`    | Sessions one person holds open, over all their connections           |
 
 Past a body limit a request waits up to 5 seconds, then gets `503` or `429` with `Retry-After`. Requests that open a
 session have places of their own, as many again. A body over 64 KiB keeps its place until its request is answered. A
-body on a session must bring at least 32 KiB a second, or it gets `408`. With the default 20 MiB uploads this bounds the
-bodies it buffers to about 230 MiB, and 64 MiB more for the small ones.
+body on a session must bring at least 32 KiB a second, or it gets `408`. An upload takes about five times its size in
+memory while it is passed on, so the defaults, with uploads of 20 MiB, suit the 1 GB container of `docker/`. Raise them,
+or the upload limit, together with its memory.
 
 It serves 8 requests at once on a session (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`) and 32 for one
 person (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_PERSON`), each request of a batch counted; past that it answers

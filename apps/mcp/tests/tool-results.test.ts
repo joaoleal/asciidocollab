@@ -1,4 +1,4 @@
-import { toolResultOf } from '../src/tool-results.js';
+import { encodedSize, toolResultOf } from '../src/tool-results.js';
 import type { AgentApiResponse } from '../src/agent-api-client.js';
 
 /**
@@ -163,5 +163,31 @@ describe('tool results from agent-interface answers', () => {
   it('names a status with no body, such as an unchanged file', () => {
     expect(texts(toolResultOf(answer(304, { etag: '"5"' })))).toEqual([JSON.stringify({ status: 304, version: '"5"' })]);
     expect(texts(toolResultOf(answer(204, {})))).toEqual([JSON.stringify({ status: 204 })]);
+  });
+});
+
+describe('the size of an answer as it is sent', () => {
+  const everyByte = Buffer.from(Array.from({ length: 128 }, (_, code) => String.fromCodePoint(code)).join('').repeat(100));
+
+  it.each([
+    ['text with every control character', { 'content-type': 'text/asciidoc' }, everyByte],
+    ['nothing but quotes', { 'content-type': 'text/asciidoc' }, Buffer.alloc(5000, '"')],
+    ['JSON holding quotes and controls', { 'content-type': 'application/json' }, { text: everyByte.toString() }],
+    ['bytes of an image', { 'content-type': 'image/png', etag: '"sha256:0"' }, Buffer.alloc(10_001, 7)],
+  ])('is never below what is sent, nor far above it: %s', (_what, headers, body) => {
+    const response = answer(200, headers, body);
+    const sent = JSON.stringify(toolResultOf(response)).length;
+    const size = encodedSize(response);
+
+    // Around the content there is a small fixed frame.
+    expect(size).toBeGreaterThanOrEqual(sent - 300);
+    expect(size).toBeLessThan(sent * 1.1);
+  });
+
+  it('counts text past Latin-1 twice, since its strings take two bytes a character', () => {
+    const plain = encodedSize(answer(200, { 'content-type': 'text/asciidoc' }, Buffer.from('é'.repeat(1000))));
+    const wide = encodedSize(answer(200, { 'content-type': 'text/asciidoc' }, Buffer.from('ł'.repeat(1000))));
+
+    expect([plain, wide]).toEqual([2000, 4000]);
   });
 });

@@ -279,6 +279,12 @@ function readFile(id: number) {
   return { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'read_file', arguments: { projectId: PROJECT_ID, fileId: FILE_ID } } };
 }
 
+/** The same with two thousand empty objects along, small on the wire and large once parsed. */
+function dense(id: number) {
+  const call = readFile(id);
+  return { ...call, params: { ...call.params, _meta: { many: Array.from({ length: 2000 }, () => ({})) } } };
+}
+
 /** A batch of `read_file` calls, their message ids counted up from `from`. */
 function batchOf(size: number, from = 100) {
   return Array.from({ length: size }, (_, index) => readFile(from + index));
@@ -2069,6 +2075,42 @@ describe('the MCP server over Streamable HTTP', () => {
       await third.text();
     });
 
+    it('refuses a message of too many small values without parsing it, on a session or on none, and takes a long text', async () => {
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const send = async (to: Record<string, string>, body: string) => {
+        const response = await fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...to }, body });
+        await response.text();
+        return response.status;
+      };
+      // No JSON at its end: that would be told as a parse error, had it been parsed.
+      const many = `{"a":[${'{},'.repeat(60_000)}`;
+      const call = readFile(1);
+      const long = JSON.stringify({ ...call, params: { ...call.params, _meta: { text: '[{,'.repeat(300_000) } } });
+
+      expect([await send(headers, many), await send(h.authHeaders(agent), many), await send(headers, long)]).toEqual([400, 400, 200]);
+      const refused = await fetch(h.localUrl, { method: 'POST', headers: { ...MCP_POST, ...headers }, body: many });
+      expect(await refused.text()).toContain('Refused');
+    });
+
+    it('takes a small body of many values from the places of large ones, before parsing it', async () => {
+      await h.stop();
+      h = await startMcpHarness({ maxBodyReads: { total: 1, perAddress: 1, perPerson: 1 }, bodyWaitMs: 100 });
+      meRoute(h);
+      const reads = heldReads(h);
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const first = post(h, headers, dense(1));
+      await until(() => reads.begun === 1);
+      const second = await post(h, headers, dense(2));
+      const plain = await statusOn(h, headers);
+      reads.release();
+      const answer = await first;
+      await answer.text();
+
+      expect([second.status, plain, answer.status]).toEqual([429, 200, 200]);
+    });
+
     it('lets go of the large message of a cancelled call', async () => {
       await h.stop();
       h = await startMcpHarness({ maxUploadBytes: 15 * 1_048_576 });
@@ -2093,6 +2135,19 @@ describe('the MCP server over Streamable HTTP', () => {
 
       expect(typeof collect).toBe('function');
       expect(heap() - before).toBeLessThan(16 * 1_048_576);
+    });
+
+    it('counts an answer by what it takes once escaped, and refuses one that alone takes too much', async () => {
+      const agent = h.agent(GRANT);
+      const headers = { ...h.authHeaders(agent), ...(await openSession(h, agent)) };
+      const readOf = async (bytes: Buffer) => {
+        h.api.route('GET', FILE_ROUTE, () => ({ status: 200, headers: { 'content-type': 'text/asciidoc' }, bytes }));
+        const response = await post(h, headers, readFile(1));
+        const text = await response.text();
+        return text.slice(0, 500).includes('waiting to be read');
+      };
+
+      expect([await readOf(Buffer.alloc(12_000_000, 'a')), await readOf(Buffer.alloc(12_000_000, 1))]).toEqual([false, true]);
     });
 
     it('gives the answer of a call that changed something, however many bytes are waiting, and refuses only reads', async () => {

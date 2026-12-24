@@ -25,6 +25,7 @@ import { Refusal } from './refusal.js';
 import { registerResources } from './resources.js';
 import type { ResourceController, ResourceHost } from './resources.js';
 import { SharedExchanges } from './shared-exchanges.js';
+import { encodedSize } from './tool-results.js';
 import { registerTools } from './tools.js';
 import { WindowCounts } from './window-counts.js';
 
@@ -143,11 +144,11 @@ const BODY_WAIT_MS = 5000;
 /** A client on a poor connection keeps to this; one that stops reading soon does not. */
 const ANSWER_PACE: AnswerPace = { stallMs: 30_000, minBytesPerSecond: 32_768 };
 /**
- * Most bytes of answers in memory, before their encoding: for one person, and over everybody. Past either a
- * large read is refused for now, so that reads left unread stay within the container's 1 GB. The first answer
- * is always taken, whatever its size, and so are small ones and those that tell what a change did.
+ * Most bytes of answers in memory, as they are sent: for one person, and over everybody. Past either a
+ * large read is refused for now, so that reads left unread stay within the container's 1 GB. Small
+ * answers are always taken, and so are those that tell what a change did.
  */
-const MAX_ANSWER_BYTES = { perPerson: 64 * 1_048_576, total: 192 * 1_048_576 };
+const MAX_ANSWER_BYTES = { perPerson: 64 * 1_048_576, total: 96 * 1_048_576 };
 /** An answer up to this size is small. */
 const SMALL_ANSWER_BYTES = 65_536;
 /** Most exchanges one token may cost in a window. Accepted ones are shared; this bounds those refused for now. */
@@ -549,8 +550,8 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   const answerClaim = (personId: string, reads: boolean, hold: RequestHold): AnswerClaim => {
     const claimed: Release[] = [];
     return (more, total) => {
-      const full = (held: number, most: number): boolean => held > 0 && held + more > most;
-      if (reads && total > SMALL_ANSWER_BYTES && (full(answerBytes.of(personId), MAX_ANSWER_BYTES.perPerson) || full(answerBytes.total, MAX_ANSWER_BYTES.total))) {
+      const full = answerBytes.of(personId) + more > MAX_ANSWER_BYTES.perPerson || answerBytes.total + more > MAX_ANSWER_BYTES.total;
+      if (reads && total > SMALL_ANSWER_BYTES && full) {
         // What was read of it is dropped.
         for (const release of claimed) release();
         throw new AnswersFullError();
@@ -572,7 +573,14 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     };
     return {
       call: async (request: AgentApiRequest, auth: AuthInfo | undefined) =>
-        working(auth, async (hold) => session.api.call(request, subjectOf(auth), hold && answerClaim(session.personId, request.method === 'GET', hold)).catch(endOnRefusal)),
+        working(auth, async (hold) => {
+          const claim = hold && answerClaim(session.personId, request.method === 'GET', hold);
+          const response = await session.api.call(request, subjectOf(auth), claim).catch(endOnRefusal);
+          // It is held as it is sent, which may be several times what was read.
+          const size = encodedSize(response);
+          claim?.(size - response.body.length, size);
+          return response;
+        }),
       stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) =>
         working(auth, async () => session.api.stream(path, subjectOf(auth), signal)),
       uploadLimit: () => session.uploadLimit,

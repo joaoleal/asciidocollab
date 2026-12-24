@@ -234,6 +234,24 @@ describe('the MCP server and the agent interface, for the same grant', () => {
     expect(tools.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.name).toSorted()).toEqual(reads.toSorted());
   });
 
+  it('gives every list a tool takes a greatest length, so a long one is refused at once', async () => {
+    const { tools } = await client.listTools();
+    const endless: string[] = [];
+    let lists = 0;
+    const look = (value: unknown, path: string): void => {
+      if (value === null || typeof value !== 'object') return;
+      if (Reflect.get(value, 'type') === 'array') {
+        lists += 1;
+        if (typeof Reflect.get(value, 'maxItems') !== 'number') endless.push(path);
+      }
+      for (const [name, inner] of Object.entries(value)) look(inner, `${path}.${name}`);
+    };
+    for (const tool of tools) look(tool.inputSchema, tool.name);
+
+    expect(endless).toEqual([]);
+    expect(lists).toBeGreaterThan(5);
+  });
+
   it.each(CASES)('makes the direct call of `$tool` and answers what it answered', async (entry) => {
     const answer = { tool: entry.tool, items: [{ id: F }] };
     h.api.route(entry.method, patternOf(entry.url), () => ({ status: 200, json: answer }));

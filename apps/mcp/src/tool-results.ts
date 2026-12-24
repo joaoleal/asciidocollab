@@ -82,6 +82,29 @@ function nextCursor(link: string | null): string | null {
 }
 
 /**
+ * Works out what an answer takes in memory once it is on its way to the assistant: a file's text is escaped
+ * twice, as JSON in a text block of a JSON message, an answer in JSON once more, other bytes are base64.
+ *
+ * @param response - The agent interface's answer.
+ * @returns The bytes, never less than it has now.
+ */
+export function encodedSize({ headers, body }: AgentApiResponse): number {
+  const contentType = headers.get('content-type') ?? '';
+  const json = isJson(contentType);
+  if (!json && !contentType.toLowerCase().startsWith('text/')) return Math.ceil(body.length / 3) * 4;
+  // A quote or backslash becomes four bytes escaped twice, a line break or the like three, another control seven.
+  let size = body.length;
+  let wide = false;
+  for (const byte of body) {
+    // A character past Latin-1 makes a string take two bytes for each of its characters.
+    if (byte >= 0xC4) wide = true;
+    if (byte === 0x22 || byte === 0x5C) size += json ? 1 : 3;
+    else if (byte < 0x20) size += byte >= 0x08 && byte <= 0x0D && byte !== 0x0B ? 2 : 6;
+  }
+  return wide ? size * 2 : size;
+}
+
+/**
  * Maps an agent-interface answer to an MCP tool result, so a tool says exactly what the agent
  * interface said: a JSON answer as it came, a problem (RFC 9457) as a tool error with its refusal and
  * conflicts kept, a text document (a time-based version, not a `sha256:` digest) wrapped as untrusted

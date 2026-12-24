@@ -35,7 +35,7 @@ export interface AgentApiRequest {
   /** A JSON body. */
   readonly json?: unknown;
   /** A raw body and its type. */
-  readonly body?: { readonly bytes: Buffer; readonly contentType: string };
+  readonly body?: { readonly bytes: Buffer<ArrayBuffer>; readonly contentType: string };
   /** Further headers, such as `If-Match`. */
   readonly headers?: Readonly<Record<string, string>>;
 }
@@ -445,7 +445,7 @@ export class AgentApiSession {
       body = JSON.stringify(request.json);
     } else if (request.body !== undefined) {
       headers['content-type'] = request.body.contentType;
-      body = new Uint8Array(request.body.bytes);
+      body = request.body.bytes;
     }
     return fetch(`${this.state.options.apiUrl}/agent/v1${request.path}`, {
       method: request.method,

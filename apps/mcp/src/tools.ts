@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import {
+  AGENT_LIST_MAX_LEN,
   REVIEW_ITEM_KINDS,
   agentProposalSchema,
   claimedRegionSchema,
@@ -110,7 +111,7 @@ export function localError(status: number, detail: string): ToolResult {
  * @param limit - The upload limit, in bytes.
  * @returns The bytes, or the tool error explaining the refusal.
  */
-export function decodedUpload(base64: string, limit: number): Buffer | ToolResult {
+export function decodedUpload(base64: string, limit: number): Buffer<ArrayBuffer> | ToolResult {
   const compact = base64.replaceAll(/\s/g, '');
   if (compact.length % 4 !== 0 || !BASE64.test(compact)) return localError(400, 'The bytes are not valid base64.');
   let padding = 0;
@@ -370,7 +371,7 @@ export function registerTools(server: McpServer, host: ToolHost): void {
     input: {
       ...PROJECT,
       sessionId: z.uuid(),
-      regions: z.array(claimedRegionSchema).optional().describe('Replaces every region the session claims; leave it out to keep them.'),
+      regions: z.array(claimedRegionSchema).max(AGENT_LIST_MAX_LEN).optional().describe('Replaces every region the session claims; leave it out to keep them.'),
       activity: openEditSessionSchema.shape.activity.optional(),
     },
     request: ({ projectId, sessionId, ...body }) => ({ method: 'PATCH', path: projectPath(projectId, 'edit-sessions', sessionId), json: body }),

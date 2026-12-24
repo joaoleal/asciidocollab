@@ -29,11 +29,11 @@ export interface AnswerWatch {
   readonly ended: () => void;
 }
 
-/** A person has as many bytes of answers in memory as they may; nothing more is read for them until they read those. */
+/** An answer that only tells what was read does not fit beside those still held in memory. */
 export class AnswersFullError extends Error {
   /** Words what the assistant can do about it. */
   constructor() {
-    super('Too many large answers are waiting to be read; read those first, then ask again.');
+    super('With the answers still waiting to be read, this one takes too much memory. Read those first, or ask for fewer lines.');
     this.name = 'AnswersFullError';
   }
 }
