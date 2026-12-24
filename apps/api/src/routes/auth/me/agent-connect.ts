@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ConnectAgentDto } from '@asciidocollab/shared';
+import { refuseEmbeddedLoad } from '../../../plugins/refuse-embedded-load';
 import { routeRateLimit } from '../../oauth/oauth-http';
 
 /**
@@ -11,7 +12,7 @@ import { routeRateLimit } from '../../oauth/oauth-http';
 export async function agentConnectRoute(app: FastifyInstance): Promise<void> {
   app.get(
     '/auth/me/agents/connect',
-    { config: { rateLimit: routeRateLimit(app.config.agent.browser.connectPage) } },
+    { onRequest: refuseEmbeddedLoad, config: { rateLimit: routeRateLimit(app.config.agent.browser.connectPage) } },
     async (request, reply) => {
       const { listConnectableClients, addresses } = request.server.agent;
       const { enabled, clients } = await listConnectableClients.execute();

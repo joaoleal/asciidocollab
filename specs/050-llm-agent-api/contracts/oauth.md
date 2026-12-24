@@ -105,7 +105,7 @@ resource; absent means the same), optional `authorization_details` (RFC 9396):
 ```
 
 - A request whose `Sec-Fetch-Dest` header is present and not `document` (an image, frame or script) → `403` error page,
-  before anything else is looked at.
+  before anything else is looked at and without counting against the address's rate limit.
 - Not signed in → redirect to sign-in (`/login?redirect=…`), then back. Signed in with an email address not yet
   confirmed (the session, or else the stored user, decides, so a confirmation in another browser counts) → redirect to
   `/verify-email-required?redirect=…`, which asks for the confirmation and offers to continue to the same authorization

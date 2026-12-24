@@ -520,6 +520,30 @@ describe('agent authorization server', () => {
     expect(await testContext.client.agentClient.count({ where: { clientId: ID_PAGE } })).toBe(0);
   });
 
+  it.each([
+    ['/oauth/authorize?client_id=x', 302],
+    ['/.well-known/oauth-authorization-server', 200],
+    ['/.well-known/oauth-protected-resource/mcp', 200],
+    ['/auth/me/agents/connect', 401],
+    ['/auth/me/agent-request?clientId=x', 401],
+    ['/auth/me/project-agent-events', 401],
+    ['/projects/550e8400-e29b-41d4-a716-446655440099/review-queue/count', 401],
+  ])('refuses images of %s without spending the limit of the address they come from', async (url, normal) => {
+    const load = (remoteAddress: string, headers: Record<string, string>) => app.inject({ method: 'GET', url, remoteAddress, headers });
+    const page = { 'sec-fetch-dest': url.startsWith('/oauth') ? 'document' : 'empty', 'sec-fetch-mode': url.startsWith('/oauth') ? 'navigate' : 'cors' };
+    const fresh = await load('198.51.100.1', page);
+    const images = await Promise.all(
+      Array.from({ length: 40 }, () => load('198.51.100.2', { 'sec-fetch-dest': 'image', 'sec-fetch-mode': 'no-cors' })),
+    );
+    expect(new Set(images.map(({ statusCode }) => statusCode))).toEqual(new Set([403]));
+    const blind = await load('198.51.100.2', { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'no-cors' });
+    expect(blind.statusCode).toBe(403);
+    const after = await load('198.51.100.2', page);
+    expect([fresh.statusCode, after.statusCode]).toEqual([normal, normal]);
+    expect(Number(fresh.headers['x-ratelimit-remaining'])).toBeGreaterThan(0);
+    expect(after.headers['x-ratelimit-remaining']).toBe(fresh.headers['x-ratelimit-remaining']);
+  });
+
   it('starts from a page the person opens', async () => {
     const query = new URLSearchParams({ client_id: ID_PAGE });
     const response = await app.inject({ method: 'GET', url: `/oauth/authorize?${query}`, headers: { cookie: memberCookie, 'sec-fetch-dest': 'document' } });

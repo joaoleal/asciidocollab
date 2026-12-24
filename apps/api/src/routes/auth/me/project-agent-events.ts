@@ -3,6 +3,7 @@ import { UserId } from '@asciidocollab/domain';
 import type { ProjectAgentsChangeDto } from '@asciidocollab/shared';
 import { browserEventStreams } from '../../../lib/browser-event-stream';
 import { ProjectAgentsFeed } from '../../../lib/project-agents-feed';
+import { refuseEmbeddedLoad } from '../../../plugins/refuse-embedded-load';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { routeRateLimit } from '../../oauth/oauth-http';
 
@@ -32,7 +33,7 @@ export async function projectAgentEventsRoutes(app: FastifyInstance): Promise<vo
 
   app.get(
     '/auth/me/project-agent-events',
-    { config: { rateLimit: routeRateLimit(app.config.agent.browser.projectAgentEvents) } },
+    { onRequest: refuseEmbeddedLoad, config: { rateLimit: routeRateLimit(app.config.agent.browser.projectAgentEvents) } },
     async (request, reply) => {
       const actorId = UserId.create(getAuthenticatedUserId(request));
       if (!feed.hasRoom(actorId)) {

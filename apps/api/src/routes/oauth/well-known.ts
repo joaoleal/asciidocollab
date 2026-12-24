@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { AGENT_CLIENT_GRANT_TYPES, AGENT_SCOPES } from '@asciidocollab/primitives';
 import { AUTHORIZATION_DETAILS_TYPE } from '@asciidocollab/domain';
+import { refuseEmbeddedLoad } from '../../plugins/refuse-embedded-load';
 import { routeRateLimit } from './oauth-http';
 
 /**
@@ -12,9 +13,9 @@ import { routeRateLimit } from './oauth-http';
  * @param app - The Fastify instance.
  */
 export async function oauthWellKnownRoutes(app: FastifyInstance): Promise<void> {
-  const config = { rateLimit: routeRateLimit(app.config.agent.oauth.discovery) };
+  const options = { onRequest: refuseEmbeddedLoad, config: { rateLimit: routeRateLimit(app.config.agent.oauth.discovery) } };
 
-  app.get('/.well-known/oauth-authorization-server', { config }, async (request, reply) => {
+  app.get('/.well-known/oauth-authorization-server', options, async (request, reply) => {
     const { addresses, settings } = request.server.agent;
     const { issuer } = addresses;
     const registration = (await settings.mode()) !== 'off' && (await settings.clientSelfRegistration());
@@ -36,7 +37,7 @@ export async function oauthWellKnownRoutes(app: FastifyInstance): Promise<void> 
     });
   });
 
-  app.get('/.well-known/oauth-protected-resource/mcp', { config }, async (request, reply) => {
+  app.get('/.well-known/oauth-protected-resource/mcp', options, async (request, reply) => {
     const { issuer, mcpResource } = request.server.agent.addresses;
     return reply.header('cache-control', 'no-store').send({
       resource: mcpResource,

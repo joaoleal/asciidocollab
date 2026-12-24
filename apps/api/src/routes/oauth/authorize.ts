@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AgentClientNotApprovedError, AgentOAuthError, UserId } from '@asciidocollab/domain';
 import type { AuthorizationQuery, DomainError } from '@asciidocollab/domain';
 import { hasVerifiedEmail } from '../../plugins/require-email-verified';
@@ -74,25 +74,35 @@ function failurePage(reply: FastifyReply, error: DomainError): FastifyReply {
 }
 
 /**
+ * Refuses a request the browser says is not for a page the person sees: only such a page may start a connection. A
+ * client that sends no such header is judged by the rest of the request. As the route's own `onRequest` it runs before
+ * the limit counts, so a web page full of images of this address cannot use up its visitors' allowance.
+ *
+ * @param request - The arriving request.
+ * @param reply - Fastify reply the refusal is sent on.
+ * @returns The sent error page, or nothing for a request to go on with.
+ */
+async function refuseUnseenLoad(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
+  const { 'sec-fetch-dest': destination } = request.headers;
+  if (destination === undefined || destination === 'document') return undefined;
+  return errorPage(reply, 403, 'invalid_request', 'This address only works when it is opened as a page of its own.');
+}
+
+/**
  * Registers `GET /oauth/authorize`: a person not signed in is sent to sign in and back, and a signed-in
  * person who has not confirmed their email to the page that asks them to, which keeps the request. A
  * confirmed person's request is validated and, when valid, the browser goes to the consent page with the request
  * id. An invalid request is shown as an error page and never redirected to the client. For a program no administrator
  * has approved, known or not, the browser goes to our own page that says so and offers to ask for it: anything on the
  * internet can send a browser here, so opening this address stores nothing. An image, frame or script that names it is
- * refused before anything else.
+ * refused before anything else, the count of the address's requests included.
  *
  * @param app - The Fastify instance.
  */
 export async function oauthAuthorizeRoute(app: FastifyInstance): Promise<void> {
-  app.get('/oauth/authorize', { config: { rateLimit: routeRateLimit(app.config.agent.oauth.authorize) } }, async (request, reply) => {
+  const config = { rateLimit: routeRateLimit(app.config.agent.oauth.authorize) };
+  app.get('/oauth/authorize', { onRequest: refuseUnseenLoad, config }, async (request, reply) => {
     const { agent } = request.server;
-    // Browsers name what a request is for; only a page the person sees may start a connection. A client that sends no
-    // such header is judged by the rest of the request.
-    const destination = request.headers['sec-fetch-dest'];
-    if (destination !== undefined && destination !== 'document') {
-      return errorPage(reply, 403, 'invalid_request', 'This address only works when it is opened as a page of its own.');
-    }
     const { userId } = request.session;
     if (userId === undefined) {
       return reply.redirect(`${agent.addresses.issuer}/login?redirect=${encodeURIComponent(request.url)}`, 302);

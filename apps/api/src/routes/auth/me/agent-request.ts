@@ -4,6 +4,7 @@ import type { AgentRequestView, DomainError, Result } from '@asciidocollab/domai
 import { AGENT_REQUESTS_FULL_CODE } from '@asciidocollab/shared';
 import type { AgentRequestDto } from '@asciidocollab/shared';
 import { requestContextFrom } from '../../../lib/request-context';
+import { refuseEmbeddedLoad } from '../../../plugins/refuse-embedded-load';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { sendBrowserOAuthFailure } from '../../oauth/decision';
 import { routeRateLimit } from '../../oauth/oauth-http';
@@ -46,7 +47,7 @@ export async function agentRequestRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Querystring: { clientId: string } }>(
     '/auth/me/agent-request',
-    { schema: { querystring: programSchema }, config: { rateLimit: routeRateLimit(limits.agentRequestStatus) } },
+    { onRequest: refuseEmbeddedLoad, schema: { querystring: programSchema }, config: { rateLimit: routeRateLimit(limits.agentRequestStatus) } },
     async (request, reply) => sendStanding(reply, await request.server.agent.requestStatus.execute(request.query.clientId)),
   );
 
