@@ -305,6 +305,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-48 flex-1">
               <Input
+                className="h-9"
                 aria-label="Search projects"
                 placeholder="Search projects"
                 value={query}
@@ -313,6 +314,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
             </div>
             <SegmentedControl<PolicyFilter>
               label="Which projects"
+              size="form"
               kind="radio"
               value={policy}
               onChange={setPolicy}
@@ -327,7 +329,7 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
               {selected.size} of {total} selected
             </span>
             <Button
-              size="compact"
+              size="toolbar"
               variant="ghost"
               disabledReason={choosable.length === 0 ? "No project here can be chosen" : null}
               onClick={() => setSelected((current) => new Set([...current, ...choosable.map((project) => project.id)]))}

@@ -108,6 +108,7 @@ function GrantProjects({ grantId }: { grantId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-48 flex-1">
           <Input
+            className="h-9"
             aria-label="Search its projects"
             placeholder="Search its projects"
             value={query}
@@ -116,13 +117,12 @@ function GrantProjects({ grantId }: { grantId: string }) {
         </div>
         <Select<GrantProjectCoverage>
           aria-label="Which of its projects"
-          size="compact"
           layout="hug"
           value={coverage}
           onChange={setCoverage}
           options={COVERAGE_OPTIONS}
         />
-        <span className="text-xs text-muted-foreground">{total} projects</span>
+        <span className="text-sm text-muted-foreground">{total} projects</span>
       </div>
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
@@ -398,6 +398,7 @@ export function ConnectedAgentsSection() {
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-48 flex-1">
             <Input
+              className="h-9"
               aria-label="Search agents"
               placeholder="Search agents"
               value={filters.query}

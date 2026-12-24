@@ -457,6 +457,7 @@ function ConnectedAgents({ projectId }: { projectId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-48 flex-1">
           <Input
+            className="h-9"
             aria-label="Search connected agents"
             placeholder="Search by agent or member"
             value={filters.query}

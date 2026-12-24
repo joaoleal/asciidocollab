@@ -330,7 +330,7 @@ export function AgentClientsAdmin() {
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-48 flex-1">
-            <Input aria-label="Search programs" placeholder="Search programs" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <Input className="h-9" aria-label="Search programs" placeholder="Search programs" value={query} onChange={(event) => setQuery(event.target.value)} />
           </div>
           <Select<StateFilter> aria-label="State" layout="hug" value={state} onChange={setState} options={STATE_OPTIONS} />
           <Button variant="outline" opens="dialog" onClick={() => setAdding(true)}>
