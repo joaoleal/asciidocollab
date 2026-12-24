@@ -3,7 +3,7 @@ import { AgentOAuthError, isRegistrableReturnAddress } from '@asciidocollab/doma
 import { AGENT_CLIENT_GRANT_TYPES } from '@asciidocollab/primitives';
 import { sendOAuthError } from '../../plugins/agent-problem-details';
 import { requestContextFrom } from '../../lib/request-context';
-import { routeRateLimit, sendOAuthFailure } from './oauth-http';
+import { OAUTH_FORM_BODY_LIMIT, routeRateLimit, sendOAuthFailure } from './oauth-http';
 
 /** An RFC 7591 registration request, as far as this server reads it. */
 interface RegistrationBody {
@@ -26,6 +26,7 @@ export async function oauthRegisterRoute(app: FastifyInstance): Promise<void> {
   app.post<{ Body: RegistrationBody }>(
     '/oauth/register',
     {
+      bodyLimit: OAUTH_FORM_BODY_LIMIT,
       schema: {
         body: {
           type: 'object',

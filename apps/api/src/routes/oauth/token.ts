@@ -4,7 +4,7 @@ import type { AgentOAuthError as AgentOAuthErrorType, AgentRefusedError, IssuedA
 import { sendOAuthError } from '../../plugins/agent-problem-details';
 import { installFailedAuthenticationGuard } from '../../plugins/agent-rate-limit';
 import { requestContextFrom } from '../../lib/request-context';
-import { clientCredentialsOf, formOf, routeRateLimit, sendOAuthFailure } from './oauth-http';
+import { OAUTH_FORM_BODY_LIMIT, clientCredentialsOf, formOf, routeRateLimit, sendOAuthFailure } from './oauth-http';
 import type { OAuthForm } from './oauth-http';
 
 /** What a grant type's use case answers. */
@@ -68,7 +68,7 @@ async function issueFor(request: FastifyRequest, form: OAuthForm): Promise<Token
 export async function oauthTokenRoute(app: FastifyInstance): Promise<void> {
   await app.register(async (scope) => {
     installFailedAuthenticationGuard(scope, (request) => request.server.agent.failedAuthentication);
-    scope.post('/oauth/token', { config: { rateLimit: routeRateLimit(app.config.agent.oauth.token) } }, async (request, reply) => {
+    scope.post('/oauth/token', { bodyLimit: OAUTH_FORM_BODY_LIMIT, config: { rateLimit: routeRateLimit(app.config.agent.oauth.token) } }, async (request, reply) => {
       const { failedAuthentication, addresses } = request.server.agent;
       const form = formOf(request);
       if (form['grant_type'] === undefined) return sendOAuthError(reply, 400, 'invalid_request', 'grant_type is required.');

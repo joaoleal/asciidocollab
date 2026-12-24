@@ -31,8 +31,9 @@ import type {
 import { sendGitOperationInProgressError } from '../../lib/git-write-lock';
 import { requestContextFrom } from '../../lib/request-context';
 import { UUID_V4 } from '../../lib/uuid-v4';
+import { installBoundedJsonParser } from '../../plugins/bounded-json';
 import { refuseForeignLoad } from '../../plugins/refuse-embedded-load';
-import { getAuthenticatedUserId } from '../../plugins/require-auth';
+import { getAuthenticatedUserId, requireAuth } from '../../plugins/require-auth';
 import { routeRateLimit } from '../oauth/oauth-http';
 import { toSuggestionDto } from '../review/suggestion-dto';
 import { setFileBytesHeaders } from '../../lib/file-bytes-headers';
@@ -48,7 +49,10 @@ const CURSOR = String.raw`^\d{15}_[\da-f-]{36}$`;
 const SUGGESTION_BODY_MAX_BYTES = 2 * 1024 * 1024;
 
 /** Most bytes an undo may take; it carries the texts of every change the accept made. */
-const UNDO_BODY_MAX_BYTES = 32 * 1024 * 1024;
+const UNDO_BODY_MAX_BYTES = 8 * 1024 * 1024;
+
+/** Most values a body may hold: an undo of 200 changes has about a thousand. */
+const BODY_MAX_VALUES = 5000;
 
 const UUID = { type: 'string', format: 'uuid' } as const;
 const PROJECT_PARAMETERS = { type: 'object', required: ['projectId'], properties: { projectId: UUID } } as const;
@@ -195,10 +199,11 @@ function bytesOf(base64: string): Uint8Array {
 export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
   const limits = app.config.agent.browser;
   const schema = { params: PROJECT_PARAMETERS, body: { type: 'object' } } as const;
+  installBoundedJsonParser(app, BODY_MAX_VALUES);
 
   app.post<{ Params: { projectId: string }; Body: unknown }>(
     '/projects/:projectId/suggestions',
-    { schema, bodyLimit: SUGGESTION_BODY_MAX_BYTES, config: { rateLimit: routeRateLimit(limits.suggestionCreate) } },
+    { onRequest: requireAuth, schema, bodyLimit: SUGGESTION_BODY_MAX_BYTES, config: { rateLimit: routeRateLimit(limits.suggestionCreate) } },
     async (request, reply): Promise<{ id: string } | FastifyReply> => {
       const parsed = createSuggestionSchema.safeParse(request.body);
       if (!parsed.success || !UUID_V4.test(parsed.data.fileId)) return sendInvalid(reply, 'The suggestion is not valid');
@@ -279,7 +284,7 @@ export async function suggestionRoutes(app: FastifyInstance): Promise<void> {
 
   app.post<{ Params: { projectId: string }; Body: unknown }>(
     '/projects/:projectId/suggestions/undo-accept',
-    { schema, bodyLimit: UNDO_BODY_MAX_BYTES, config: { rateLimit: routeRateLimit(limits.suggestionUndoAccept) } },
+    { onRequest: requireAuth, schema, bodyLimit: UNDO_BODY_MAX_BYTES, config: { rateLimit: routeRateLimit(limits.suggestionUndoAccept) } },
     async (request, reply): Promise<UndoAcceptSuggestionsResultDto | FastifyReply> => {
       const parsed = undoAcceptSuggestionsSchema.safeParse(request.body);
       if (!parsed.success || !parsed.data.changes.every(({ fileId }) => UUID_V4.test(fileId))) {

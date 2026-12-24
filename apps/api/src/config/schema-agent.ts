@@ -235,6 +235,8 @@ const BROWSER_OVERRIDES = {
   // Every open page counts again on each event of its project.
   reviewQueueCount: { rateLimitMax: 300, rateLimitWindow: MINUTE_MS },
   grantRevokeAll: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
+  // Its body is by far the largest a browser sends.
+  suggestionUndoAccept: { rateLimitMax: 20, rateLimitWindow: MINUTE_MS },
   reauthenticate: { rateLimitMax: 10, rateLimitWindow: 15 * MINUTE_MS },
   // Each may put a line in front of an administrator.
   agentRequest: { rateLimitMax: 10, rateLimitWindow: MINUTE_MS },
@@ -294,7 +296,7 @@ export const agentSchema: convict.Schema<AgentConfig> = {
     reviewQueueCount: rateLimitSchema('BROWSER', 'reviewQueueCount', BROWSER_OVERRIDES.reviewQueueCount),
     suggestionCreate: rateLimitSchema('BROWSER', 'suggestionCreate', BROWSER_DEFAULT),
     suggestionAccept: rateLimitSchema('BROWSER', 'suggestionAccept', BROWSER_DEFAULT),
-    suggestionUndoAccept: rateLimitSchema('BROWSER', 'suggestionUndoAccept', BROWSER_DEFAULT),
+    suggestionUndoAccept: rateLimitSchema('BROWSER', 'suggestionUndoAccept', BROWSER_OVERRIDES.suggestionUndoAccept),
     suggestionReject: rateLimitSchema('BROWSER', 'suggestionReject', BROWSER_DEFAULT),
     pendingActionApprove: rateLimitSchema('BROWSER', 'pendingActionApprove', BROWSER_DEFAULT),
     pendingActionReject: rateLimitSchema('BROWSER', 'pendingActionReject', BROWSER_DEFAULT),

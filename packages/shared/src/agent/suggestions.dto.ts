@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { SuggestionOperation, SuggestionOutcome } from '@asciidocollab/primitives';
 import { agentReplySchema } from './review-items.dto';
 import type { EditConflictDto } from './problem.dto';
+import { AGENT_LIST_MAX_LEN } from './common.dto';
 import type { AgentPersonDto, UntrustedTextDto } from './common.dto';
 
 const uuidSchema = z.uuid();
@@ -91,7 +92,7 @@ export const agentProposalSchema = z
     title: z.string().min(1).max(200),
     rationale: z.string().min(1).max(4000),
     answersThreadId: uuidSchema.optional(),
-    suggestions: z.array(proposedSuggestionSchema).min(1),
+    suggestions: z.array(proposedSuggestionSchema).min(1).max(AGENT_LIST_MAX_LEN),
   })
   .strict();
 /** A parsed proposal. */
@@ -120,7 +121,8 @@ export const directEditBatchSchema = z
           })
           .strict(),
       )
-      .min(1),
+      .min(1)
+      .max(AGENT_LIST_MAX_LEN),
   })
   .strict();
 /** A parsed edit batch. */

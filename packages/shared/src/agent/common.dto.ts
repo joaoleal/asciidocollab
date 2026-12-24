@@ -28,3 +28,9 @@ export interface AgentPersonDto {
   /** Whether a person or an agent acting for one. */
   kind: AgentPersonKind;
 }
+
+/**
+ * Most entries a list in a request may have, whatever an administrator allows. A longer one is refused for its length,
+ * because a finding about each of a million entries takes more memory than the server has.
+ */
+export const AGENT_LIST_MAX_LEN = 5000;

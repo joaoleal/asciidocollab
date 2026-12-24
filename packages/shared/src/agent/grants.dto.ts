@@ -8,6 +8,7 @@ import {
   type AgentGrantState,
   type AgentScope,
 } from '@asciidocollab/primitives';
+import { AGENT_LIST_MAX_LEN } from './common.dto';
 
 /** One project a grant reaches, as listed on the account page. */
 export interface AgentGrantProjectDto {
@@ -69,8 +70,8 @@ const uuidSchema = z.uuid();
 /** Body of `PATCH /auth/me/agents/:grantId`: every member only narrows what the grant already allows. */
 export const narrowAgentGrantSchema = z
   .object({
-    projects: z.array(uuidSchema).min(1).optional(),
-    scopes: z.array(z.enum(AGENT_SCOPES)).min(1).optional(),
+    projects: z.array(uuidSchema).min(1).max(AGENT_LIST_MAX_LEN).optional(),
+    scopes: z.array(z.enum(AGENT_SCOPES)).min(1).max(AGENT_SCOPES.length).optional(),
     paths: z.array(z.string().min(1).max(512)).max(50).optional(),
     expiresAt: isoTimeSchema.optional(),
     allowRequestsFromEditors: z.boolean().optional(),

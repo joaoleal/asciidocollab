@@ -3,7 +3,7 @@ import { AgentOAuthError, AgentRefusedError } from '@asciidocollab/domain';
 import type { ClientCredentials, DomainError } from '@asciidocollab/domain';
 import { sendOAuthError } from '../../plugins/agent-problem-details';
 
-/** Largest form body an OAuth endpoint reads, in bytes; `authorization_details` is the longest member. */
+/** Largest body, form or JSON, an OAuth endpoint reads, in bytes; `authorization_details` is the longest member. */
 export const OAUTH_FORM_BODY_LIMIT = 64 * 1024;
 
 /** A parsed form body: each parameter once. */

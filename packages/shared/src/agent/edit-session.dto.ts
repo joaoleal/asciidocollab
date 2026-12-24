@@ -1,6 +1,7 @@
 /** @file Agents' edit sessions, and what others changed meanwhile, on the agent interface. */
 import { z } from 'zod';
 import { AGENT_ACTIVITIES, type AgentActivity } from '@asciidocollab/primitives';
+import { AGENT_LIST_MAX_LEN } from './common.dto';
 import type { AgentPersonDto, UntrustedTextDto } from './common.dto';
 
 const lineRangeSchema = z
@@ -17,14 +18,14 @@ export type ClaimedRegionInput = z.infer<typeof claimedRegionSchema>;
 
 /** Body of `POST /agent/v1/projects/{p}/edit-sessions`. The server says how many files and regions one may hold. */
 export const openEditSessionSchema = z
-  .object({ files: z.array(z.uuid()).min(1), regions: z.array(claimedRegionSchema).default([]), activity: z.enum(AGENT_ACTIVITIES) })
+  .object({ files: z.array(z.uuid()).min(1).max(AGENT_LIST_MAX_LEN), regions: z.array(claimedRegionSchema).max(AGENT_LIST_MAX_LEN).default([]), activity: z.enum(AGENT_ACTIVITIES) })
   .strict();
 /** A parsed opening. */
 export type OpenEditSessionBody = z.infer<typeof openEditSessionSchema>;
 
 /** Body of `PATCH /agent/v1/projects/{p}/edit-sessions/{id}`: `regions` replaces those the session has. */
 export const updateEditSessionSchema = z
-  .object({ regions: z.array(claimedRegionSchema).optional(), activity: z.enum(AGENT_ACTIVITIES).optional() })
+  .object({ regions: z.array(claimedRegionSchema).max(AGENT_LIST_MAX_LEN).optional(), activity: z.enum(AGENT_ACTIVITIES).optional() })
   .strict()
   .refine(({ regions, activity }) => regions !== undefined || activity !== undefined, { error: 'Name the regions or the activity.' });
 /** A parsed change. */

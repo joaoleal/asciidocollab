@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import swagger from '@fastify/swagger';
 import { agentAllowance, agentIdentity, agentSizeLimits, installAgentAuthentication } from '../../../plugins/agent-auth';
+import { installBoundedJsonParser } from '../../../plugins/bounded-json';
 import { installAgentInternalSecretGuard } from '../../../plugins/agent-internal-secret';
 import { installAgentChangeNotices } from '../../../plugins/agent-change-notices';
 import { installAgentProblemDetails } from '../../../plugins/agent-problem-details';
@@ -19,6 +20,9 @@ import { agentUploadsRoutes } from './uploads';
 
 /** Where the agent interface lives. */
 export const AGENT_API_PREFIX = '/agent/v1';
+
+/** Most values a JSON body may hold; the longest lists have 5000 entries of up to about fifteen. */
+const BODY_MAX_VALUES = 100_000;
 
 /** Path of the OpenAPI document, inside the prefix. */
 export const AGENT_OPENAPI_PATH = '/openapi.json';
@@ -77,6 +81,7 @@ export async function agentV1Routes(app: FastifyInstance): Promise<void> {
         });
         installAgentAuthentication(scope, { audience: 'AGENT_API' });
         installAgentChangeNotices(scope);
+        installBoundedJsonParser(scope, BODY_MAX_VALUES);
         await scope.register(agentMeRoutes);
         await scope.register(agentProjectsRoutes);
         await scope.register(agentFilesRoutes);

@@ -668,6 +668,20 @@ describe('agent authorization server', () => {
     expect(page.body).toContain('invalid_target');
   });
 
+  it.each(['/oauth/token', '/oauth/revoke', '/oauth/register'])('reads at most 64 KiB at %s, which anyone may call', async (url) => {
+    const send = (type: string, payload: string) => app.inject({ method: 'POST', url, remoteAddress: '198.51.100.5', headers: { 'content-type': type }, payload });
+    const bodies: [string, string][] = [
+      ['application/json', '{"client_name":"Agent"}'],
+      ['application/x-www-form-urlencoded', 'grant_type=x&client_id=nobody&pad='],
+    ];
+    for (const [type, body] of bodies) {
+      const long = await send(type, `${body}${' '.repeat(65_536)}`);
+      expect([long.statusCode, long.json()]).toEqual([400, { error: 'invalid_request' }]);
+      const short = await send(type, body);
+      expect(short.json()).not.toEqual({ error: 'invalid_request' });
+    }
+  });
+
   it('refuses a form that repeats a parameter', async () => {
     const response = await app.inject({
       method: 'POST',
