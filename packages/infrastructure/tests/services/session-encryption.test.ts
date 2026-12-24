@@ -9,6 +9,15 @@ const SHORT_KEY = 'AAAAAAAAAAAAAAAAAAAAAA==';
 // 33 bytes (too long)
 const LONG_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 
+/**
+ * Changes the first byte of a hex text. Flipping it always changes it; writing a fixed value would change
+ * nothing whenever the random byte already had that value.
+ */
+function withFirstByteFlipped(hex: string): string {
+  const flipped = Number.parseInt(hex.slice(0, 2), 16) ^ 0xFF;
+  return flipped.toString(16).padStart(2, '0') + hex.slice(2);
+}
+
 describe('Session Encryption', () => {
   test('encrypts and decrypts text with provided key', () => {
     const encryption = new SessionEncryption({ encryptionKey: VALID_KEY });
@@ -66,35 +75,15 @@ describe('Session Encryption', () => {
     expect(() => encryption2.decrypt(encrypted)).toThrow();
   });
 
-  test('decrypt fails with tampered ciphertext', () => {
+  test.each([
+    ['IV', 0],
+    ['tag', 1],
+    ['ciphertext', 2],
+  ])('decrypt fails with tampered %s', (_what, index) => {
     const encryption = new SessionEncryption({ encryptionKey: VALID_KEY });
-    const encrypted = encryption.encrypt('test');
-    const parts = encrypted.split(':');
-    const tampered = parts[0] + ':' + parts[1] + ':' + 'ff' + parts[2].slice(2);
-    expect(() => encryption.decrypt(tampered)).toThrow();
-  });
-
-  test('decrypt fails with tampered tag', () => {
-    const encryption = new SessionEncryption({ encryptionKey: VALID_KEY });
-    const encrypted = encryption.encrypt('test');
-    const parts = encrypted.split(':');
-    const firstByte = Number.parseInt(parts[1].slice(0, 2), 16);
-    const tamperedFirstByte = (firstByte ^ 0xFF).toString(16).padStart(2, '0');
-    const tampered = parts[0] + ':' + tamperedFirstByte + parts[1].slice(2) + ':' + parts[2];
-    expect(() => encryption.decrypt(tampered)).toThrow();
-  });
-
-  test('decrypt fails with tampered IV', () => {
-    const encryption = new SessionEncryption({ encryptionKey: VALID_KEY });
-    const encrypted = encryption.encrypt('test');
-    const parts = encrypted.split(':');
-    // Flip the first byte rather than setting it to a constant: the IV is random, so assigning `ff`
-    // leaves it UNCHANGED whenever it already began with `ff` — a 1-in-256 run where the "tampered"
-    // value decrypts cleanly and the assertion fails for the right reason. XOR always changes it.
-    const firstByte = Number.parseInt(parts[0].slice(0, 2), 16);
-    const tamperedFirstByte = (firstByte ^ 0xFF).toString(16).padStart(2, '0');
-    const tampered = tamperedFirstByte + parts[0].slice(2) + ':' + parts[1] + ':' + parts[2];
-    expect(() => encryption.decrypt(tampered)).toThrow();
+    const parts = encryption.encrypt('test').split(':');
+    parts[index] = withFirstByteFlipped(parts[index]);
+    expect(() => encryption.decrypt(parts.join(':'))).toThrow();
   });
 
   test('decrypt fails with invalid format (missing parts)', () => {
