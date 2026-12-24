@@ -29,7 +29,7 @@ export const AGENT_GRANT_REVOKED_REASONS = [
 export type AgentGrantRevokedReason = (typeof AGENT_GRANT_REVOKED_REASONS)[number];
 
 /** Why a project left a grant; the row is kept for the audit trail and is never restored. */
-export const AGENT_GRANT_PROJECT_REMOVED_REASONS = ['MEMBER_REMOVED', 'OWNER_DISCONNECTED', 'USER_NARROWED'] as const;
+export const AGENT_GRANT_PROJECT_REMOVED_REASONS = ['MEMBER_REMOVED', 'OWNER_DISCONNECTED', 'USER_REMOVED'] as const;
 /** A grant-project row's removal reason, as stored. */
 export type AgentGrantProjectRemovedReason = (typeof AGENT_GRANT_PROJECT_REMOVED_REASONS)[number];
 

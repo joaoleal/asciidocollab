@@ -238,7 +238,7 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
     expect(server.stubs.authorizeStreamEvent).not.toHaveBeenCalled();
   });
 
-  it('re-checks access at once when its own grant is narrowed, and not for another agent', async () => {
+  it('re-checks access at once when the access of its own grant changes, and not for another agent', async () => {
     const closeGiven = openSucceeds(server);
     server.stubs.recheckStream.mockImplementation(async (stream: { entry: AgentStreamEntry }) => {
       stream.entry.close('scope');
@@ -247,11 +247,11 @@ describe('GET /agent/v1/projects/:projectId/events', () => {
     const responding = server.app.inject({ method: 'GET', url: URL, headers: AGENT_HEADERS });
     await closeGiven;
     await new Promise((resolve) => setImmediate(resolve));
-    server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agents-changed', narrowedGrantId: '550e8400-e29b-41d4-a716-446655440999' });
+    server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agents-changed', accessChangedGrantId: '550e8400-e29b-41d4-a716-446655440999' });
     server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agents-changed' });
     await new Promise((resolve) => setImmediate(resolve));
     expect(server.stubs.recheckStream).not.toHaveBeenCalled();
-    server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agents-changed', narrowedGrantId: GRANT_ID });
+    server.app.fileTreeEventBus.emit(PROJECT_ID, { type: 'agents-changed', accessChangedGrantId: GRANT_ID });
     const response = await responding;
     expect(events(response.body)).toEqual([{ name: 'access-revoked', data: { reason: 'scope' } }]);
   });

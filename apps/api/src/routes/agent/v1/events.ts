@@ -187,8 +187,8 @@ export async function agentEventsRoutes(app: FastifyInstance): Promise<void> {
       unsubscribe = request.server.fileTreeEventBus.subscribe(projectId.value, (published) => {
         const event = toDomainEvent(published);
         if (event === null) return;
-        const narrowed = event.type === 'agents-changed' && event.narrowedGrantId === entry.grantId.value;
-        if (event.type === 'agent-policy-changed' || narrowed) void gate.recheck();
+        const accessChanged = event.type === 'agents-changed' && event.accessChangedGrantId === entry.grantId.value;
+        if (event.type === 'agent-policy-changed' || accessChanged) void gate.recheck();
         else gate.send(event);
       });
 

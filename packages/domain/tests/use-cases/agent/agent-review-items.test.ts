@@ -125,7 +125,7 @@ describe('ListAgentReviewItemsUseCase', () => {
       const { world, asksYou } = await asked(EDITOR);
       const grant = await world.grants.findById(GRANT);
       if (grant === null) throw new Error('no grant');
-      await world.grants.save(grant.narrow({ allowRequestsFromEditors: false }, NOW));
+      await world.grants.save(grant.withEditorRequests(false, NOW));
       expect(await asksYou()).toEqual([false]);
     });
 

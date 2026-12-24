@@ -56,8 +56,8 @@ describe('project event publisher', () => {
     await app.close();
   });
 
-  it('tells browsers that agents changed without naming whose access was narrowed', () => {
-    expect(toBrowserEvent({ type: 'agents-changed', narrowedGrantId: 'g1' })).toEqual({ type: 'agents-changed' });
+  it('tells browsers that agents changed without naming whose access was changed', () => {
+    expect(toBrowserEvent({ type: 'agents-changed', accessChangedGrantId: 'g1' })).toEqual({ type: 'agents-changed' });
   });
 
   it('gives browsers the identifiers of a request and of a rejected proposal, and none of the words', () => {

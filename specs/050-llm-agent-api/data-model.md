@@ -61,11 +61,11 @@ One user's delegation to one client.
 | scopes | enum[] | `projects:read files:read review:read review:write files:write files:create files:delete git:read git:commit` |
 | pathPatterns | string[] | optional globs, project-relative, validated (no `..`, no absolute); at most 50 per grant, each at most 512 characters and 32 segments, so what one path check costs stays bounded; a run of `**` segments is stored as one |
 | allowRequestsFromEditors | bool | default `false` (FR-094) |
-| expiresAt | DateTime | ≤ `createdAt` + instance maximum (default 90 d) (FR-002a) |
+| expiresAt | DateTime | ≤ the time it was granted or last extended + instance maximum (default 90 d) (FR-002a) |
 | lastUsedAt | DateTime | bumped at most once a minute |
 | state | enum | `ACTIVE` ⇄ `PAUSED`; `REVOKED` terminal |
 | pauseReason | enum? | `USER`, `QUOTA` |
-| pausedAt | DateTime? | when the grant was paused, set exactly while `PAUSED`; the sweep resumes a `QUOTA` pause from an earlier UTC day by this, never by `updatedAt`, which narrowing or losing a project moves. A row paused before this column existed (a database whose schema was pushed over it) holds NULL and reads, and is swept, as paused at its `updatedAt` |
+| pausedAt | DateTime? | when the grant was paused, set exactly while `PAUSED`; the sweep resumes a `QUOTA` pause from an earlier UTC day by this, never by `updatedAt`, which a change of access or losing a project moves. A row paused before this column existed (a database whose schema was pushed over it) holds NULL and reads, and is swept, as paused at its `updatedAt` |
 | revokedReason | enum? | `USER`, `REVOKE_ALL`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `ACCOUNT_DELETED`, `REFRESH_REUSE`, `CODE_REUSE`, `TOKEN_REVOKED`, `NO_PROJECTS`, `IDLE`, `EXPIRED`, `CLIENT_REMOVED` |
 | quotas | Json | `{ editsPerDay, openSuggestionsPerProject, suggestionsPerProposal }`: only `editsPerDay` is a daily counter (`AgentUsageDay.edits`, every applied write: edits, creations, uploads, deletes, moves, commits); open suggestions are counted from the review rows; suggestions per proposal are checked on the request |
 
@@ -76,10 +76,11 @@ retry ends only what is left; it runs once more after the membership is gone, fo
 between, and a failure of that pass is logged while the removal is still announced and audited; permanent: re-adding the user does not restore it, FR-019), `OWNER_DISCONNECTED` (also written for every grant
 right before an owner deletes the project, whose rows the deletion then takes with it; a stored grant left without a
 live row reads as `REVOKED` / `NO_PROJECTS`),
-`USER_NARROWED`. Rows are kept for the audit trail.
+`USER_REMOVED`. Rows are kept for the audit trail.
 
 Invariants (`@invariant` on the entity): never zero live projects while active; `expiresAt` within the instance
-maximum; scopes non-empty; narrowing is the only change allowed without consent (widening starts a new consent).
+maximum; scopes non-empty; access changes only by the user's own hand: taking away at any time, giving more with a recent
+password and within what the user, the projects' policies and the instance allow.
 
 ### AgentAuthorizationCode
 

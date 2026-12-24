@@ -568,7 +568,7 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   once a day after approval. It follows no redirect and connects to public addresses only, so a page can't point it at
   your private network. It connects directly: an outbound proxy set with `HTTPS_PROXY` is not used. Where only a
   proxy leads out, add such a program by hand.
-- **Narrowing a grant or changing a project's agent policy is checked at once.** Each open agent stream of the
+- **A change of an agent's access or of a project's agent policy is checked at once.** Each open agent stream of the
   project rechecks its access immediately on the api process that handled the change, and within 30 seconds on any
   other, like a revocation.
 - **An open MCP event stream may keep delivering for up to 30 seconds after revocation.** `mcp` relays the api's

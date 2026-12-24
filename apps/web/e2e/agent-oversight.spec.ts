@@ -1,5 +1,5 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
-import { agentRequest, connectAgent, openAgentRow, removeClient, required } from './helpers/agent';
+import { agentRequest, connectAgent, openAgentRow, openChangeAccess, removeClient, required } from './helpers/agent';
 import { createAdocFile, openProject } from './helpers/editor';
 import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
 import { cleanupProject, createProject } from './helpers/test-project';
@@ -86,7 +86,7 @@ test('an agent past its limit is paused, everything it proposed is declined at o
       await expect(list.getByTestId('suggestion-card')).toHaveCount(0);
     });
 
-    await test.step('resumed, it works again; narrowed, it no longer may', async () => {
+    await test.step('resumed, it works again; without the permission, it no longer may', async () => {
       await page.goto('/dashboard/account?section=agents');
       await card.getByRole('button', { name: 'Resume' }).click();
       await expect(card.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
@@ -95,19 +95,17 @@ test('an agent past its limit is paused, everything it proposed is declined at o
       const again = await propose([3]);
       expect(again.status, again.text).toBe(201);
 
-      await openAgentRow(card, 'Access');
-      await card.getByRole('button', { name: 'Reduce access' }).click();
-      const dialog = page.getByRole('dialog');
+      const dialog = await openChangeAccess(page, agentName);
       await dialog.getByRole('checkbox', { name: 'Suggest changes and comment' }).uncheck();
-      await dialog.getByRole('button', { name: 'Reduce access', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Change access' }).click();
       await expect(dialog).toHaveCount(0);
-      const narrowed = await propose([0]);
-      expect(narrowed.status, narrowed.text).toBe(403);
+      const refused = await propose([0]);
+      expect(refused.status, refused.text).toBe(403);
     });
 
     await test.step('the administrator sees that agent’s day on its own', async () => {
       await page.goto('/dashboard/admin/audit-log');
-      const row = page.getByRole('row').filter({ hasText: 'Agent Access Narrowed' }).first();
+      const row = page.getByRole('row').filter({ hasText: 'Agent Access Changed' }).first();
       await row.getByRole('button', { name: /^Only this agent/ }).click();
       await expect(page.getByLabel('Agent connection')).toHaveValue(/^[\da-f-]{36}$/);
       await expect(page.getByRole('row').filter({ hasText: 'Agent Connected' })).toHaveCount(1);

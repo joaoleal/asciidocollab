@@ -67,12 +67,13 @@ export interface AgentGrantContractDriver {
    * Calls `change` once per name, all at the same time.
    *
    * @param id - The grant id.
-   * @param changes - `pause` (reason USER), `narrow` (keep only the first live project), `scopes` (keep only
+   * @param changes - `pause` (reason USER), `narrow` (keep only the first live project), `restore`
+   *   (cover every project it ever had), `scopes` (keep only
    *   `files:read`), `none` (the stored grant itself) or `throw` (a refusal).
    * @param at - When.
    * @returns For each, `changed`, `missing` or `refused`.
    */
-  changeAtomically(id: string, changes: ReadonlyArray<'pause' | 'narrow' | 'scopes' | 'none' | 'throw'>, at: Date): Promise<string[]>;
+  changeAtomically(id: string, changes: ReadonlyArray<'pause' | 'narrow' | 'restore' | 'scopes' | 'none' | 'throw'>, at: Date): Promise<string[]>;
   /**
    * Loads the grant, then calls `revokeAllForUser` for its user (reason `PASSWORD_CHANGED`), then saves
    * the copy loaded before the revocation with the named change applied: a request racing a revocation.
@@ -272,7 +273,7 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
       expect(grant?.lastUsedAt).toEqual(at(2 * 60_000));
       expect(grant?.projects).toEqual([
         { project: 'first', removedReason: null },
-        { project: 'second', removedReason: 'USER_NARROWED' },
+        { project: 'second', removedReason: 'USER_REMOVED' },
       ]);
     });
 
@@ -289,6 +290,17 @@ export function describeAgentGrantRepositoryContract(makeDriver: () => Promise<A
         expect(grant).toMatchObject({ state: 'PAUSED', scopes: ['files:read'], lastUsedAt: at(5 * 60_000) });
         expect(grant?.projects.map(({ removedReason }) => removedReason !== null)).toEqual([false, true, true]);
       }
+    });
+
+    it('gives back a project that had left, in its old place', async () => {
+      const id = await issue('alice', ['first', 'second']);
+      await driver.changeAtomically(id, ['narrow'], at(1000));
+      expect(await driver.changeAtomically(id, ['restore'], at(2000))).toEqual(['changed']);
+      const stored = await driver.find(id);
+      expect(stored?.projects).toEqual([
+        { project: 'first', removedReason: null },
+        { project: 'second', removedReason: null },
+      ]);
     });
 
     it('revokes a grant whose last projects are removed at the same time', async () => {

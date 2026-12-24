@@ -33,7 +33,8 @@ import {
   ListAgentActivityUseCase,
   ListAgentWaitingItemsUseCase,
   DeclineAllForAgentUseCase,
-  NarrowAgentGrantUseCase,
+  ChangeAgentAccessUseCase,
+  ListGrantableProjectsUseCase,
   SetEditorRequestsUseCase,
   ListProjectAgentsUseCase,
   ListActiveProjectAgentsUseCase,
@@ -292,8 +293,10 @@ export interface AgentContainer {
   readonly listOwnGrantProjects: ListOwnGrantProjectsUseCase;
   /** Lists what one of the user's agents did and is doing now. */
   readonly listAgentActivity: ListAgentActivityUseCase;
-  /** Takes access away from one of the user's agents without ending it. */
-  readonly narrowGrant: NarrowAgentGrantUseCase;
+  /** Gives one of the user's agents access, or takes some away, without ending it. */
+  readonly changeAccess: ChangeAgentAccessUseCase;
+  /** Lists what one of the user's agents may still be given. */
+  readonly listGrantableProjects: ListGrantableProjectsUseCase;
   /** Allows or refuses requests from other editors to one of the user's agents. */
   readonly setEditorRequests: SetEditorRequestsUseCase;
   /** Lists everything one agent has waiting for a decision. */
@@ -874,7 +877,8 @@ export function createAgentContainer(input: CreateAgentContainerInput): AgentCon
       clock,
       activeAgents: listActiveProjectAgents,
     }),
-    narrowGrant: new NarrowAgentGrantUseCase({ grants, work, events: input.events, auditLogs, clock, logger }),
+    changeAccess: new ChangeAgentAccessUseCase({ grants, tokens, members, policies, settings, work, events: input.events, auditLogs, clock, logger }),
+    listGrantableProjects: new ListGrantableProjectsUseCase({ grants, members, projects: input.projects, policies, settings, clock }),
     setEditorRequests: new SetEditorRequestsUseCase({ grants, events: input.events, auditLogs, clock, logger }),
     listWaitingItems: new ListAgentWaitingItemsUseCase(waitingItems),
     declineAllForAgent: new DeclineAllForAgentUseCase(waitingItems),

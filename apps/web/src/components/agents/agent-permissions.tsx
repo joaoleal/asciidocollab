@@ -1,20 +1,11 @@
 "use client";
 
 import { useId } from "react";
+import { AGENT_SCOPE_WORDS } from "@asciidocollab/shared";
 import { Label } from "@/components/ui/label";
 
-/** Each scope said in plain words. */
-export const SCOPE_WORDS: Readonly<Record<string, string>> = {
-  "projects:read": "See which projects it can work in",
-  "files:read": "Read files",
-  "review:read": "Read comments and suggestions",
-  "review:write": "Suggest changes and comment",
-  "files:write": "Edit files directly",
-  "files:create": "Create and upload files",
-  "files:delete": "Delete and move files",
-  "git:read": "See git history",
-  "git:commit": "Commit, and ask for pushes",
-};
+/** Each scope said in plain words; one without words is shown by its name. */
+export const SCOPE_WORDS: Readonly<Record<string, string>> = AGENT_SCOPE_WORDS;
 
 /** The scopes that only read, in the order shown. Every other one, a scope this page has no words for included, changes something. */
 const READING_SCOPES: readonly string[] = ["projects:read", "files:read", "review:read", "git:read"];

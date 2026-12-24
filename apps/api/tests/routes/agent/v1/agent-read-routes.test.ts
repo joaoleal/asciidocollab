@@ -543,6 +543,14 @@ describe('the agent interface', () => {
         client: { name: 'Writer' },
       });
     });
+
+    it('names the state of the grant with every answer, so that a change of access is noticed', async () => {
+      const me = await get(server.app, '/agent/v1/me');
+      const state = me.headers['agent-access'];
+      expect(new Date(String(state)).toISOString()).toBe(state);
+      const search = await get(server.app, SEARCH_URL);
+      expect(search.headers['agent-access']).toBe(state);
+    });
   });
 
   describe('GET /openapi.json', () => {

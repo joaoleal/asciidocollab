@@ -1,4 +1,4 @@
-import { AgentClient, ListConsentableProjectsUseCase, Project, ProjectAgentPolicy, ProjectName, FileNodeId, AgentOAuthError } from '../../../src';
+import { AgentClient, AgentGrantNotFoundError, ListConsentableProjectsUseCase, ListGrantableProjectsUseCase, Project, ProjectAgentPolicy, ProjectName, FileNodeId, AgentOAuthError } from '../../../src';
 import type { ListConsentableProjectsInput } from '../../../src';
 import { InMemoryProjectRepository } from '../../ports/project/in-memory-project.repository';
 import {
@@ -11,6 +11,7 @@ import {
   SECOND_PROJECT,
   USER,
   authorizeQuery,
+  connectedAgent,
   oauthWorld,
   type OAuthWorld,
 } from './oauth-world';
@@ -29,12 +30,12 @@ async function openAuthorize(world: OAuthWorld, overrides: Parameters<typeof aut
 }
 
 /**
- * Builds the picker over the world, with named projects.
+ * The stores a picker reads, with named projects.
  *
  * @param world - The server.
- * @returns The picker use case.
+ * @returns The stores.
  */
-async function picker(world: OAuthWorld): Promise<ListConsentableProjectsUseCase> {
+async function pickerStores(world: OAuthWorld) {
   const projects = new InMemoryProjectRepository();
   const names: [typeof PROJECT, string, string][] = [
     [PROJECT, 'Book', '550e8400-e29b-41d4-a716-446655440111'],
@@ -44,13 +45,17 @@ async function picker(world: OAuthWorld): Promise<ListConsentableProjectsUseCase
   for (const [id, name, root] of names) {
     await projects.save(new Project(id, ProjectName.create(name), null, [], FileNodeId.create(root)));
   }
-  return new ListConsentableProjectsUseCase({
-    consent: world.decideConsent,
-    members: world.members,
-    projects,
-    policies: world.policies,
-    settings: world.settings,
-  });
+  return { members: world.members, projects, policies: world.policies, settings: world.settings };
+}
+
+/**
+ * Builds the picker over the world.
+ *
+ * @param world - The server.
+ * @returns The picker use case.
+ */
+async function picker(world: OAuthWorld): Promise<ListConsentableProjectsUseCase> {
+  return new ListConsentableProjectsUseCase({ consent: world.decideConsent, ...(await pickerStores(world)) });
 }
 
 /**
@@ -208,5 +213,21 @@ describe('the consent page project picker', () => {
     const world = await oauthWorld();
     const page = await pick(world, input(await openAuthorize(world), { userId: OTHER_USER }));
     expect(page.success).toBe(false);
+  });
+});
+
+describe('what a connected agent may be given', () => {
+  it('lists the projects that allow it, also those it left or works in already, and the latest end', async () => {
+    const world = await oauthWorld();
+    const { grant } = await connectedAgent(world);
+    await world.grants.change(grant.id, (stored) => stored.changeAccess({ projectIds: [PROJECT] }, NOW));
+    const use = new ListGrantableProjectsUseCase({ ...(await pickerStores(world)), grants: world.grants, clock: world.clock });
+    const view = { query: '', policy: 'allowing', after: null, limit: 50 } as const;
+    const page = await use.execute({ userId: USER, grantId: grant.id, ...view });
+    if (!page.success) throw page.error;
+    expect(page.value.items.map((item) => item.name)).toEqual(['Articles', 'Book']);
+    expect(page.value.latestExpiry).toEqual(new Date(NOW.getTime() + 90 * DAY_MS));
+    const foreign = await use.execute({ userId: OTHER_USER, grantId: grant.id, ...view });
+    expect(foreign.success ? null : foreign.error).toBeInstanceOf(AgentGrantNotFoundError);
   });
 });

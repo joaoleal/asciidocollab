@@ -108,7 +108,7 @@ const readBack = (world: FileWorld, actionId: Parameters<GetAgentPendingAction['
 async function narrowTo(world: FileWorld, pathPatterns: string[]): Promise<void> {
   const grant = await world.grants.findById(GRANT);
   if (grant === null) throw new Error('no grant');
-  await world.grants.save(grant.narrow({ pathPatterns }, NOW));
+  await world.grants.save(grant.changeAccess({ pathPatterns }, NOW));
 }
 
 describe('CreateAgentFile', () => {

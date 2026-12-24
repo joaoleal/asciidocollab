@@ -75,7 +75,7 @@ export function oauthFailure<T>(code: AgentOAuthError['code'], description: stri
  * @returns An `instance_setting` refusal while agents are off, otherwise null.
  * @throws {Error} Only on a storage failure.
  */
-export async function refuseWhileAgentsOff(settings: InstanceAgentSettings): Promise<AgentRefusedError | null> {
+export async function refuseWhileAgentsOff(settings: Pick<InstanceAgentSettings, 'mode'>): Promise<AgentRefusedError | null> {
   return (await settings.mode()) === 'off' ? new AgentRefusedError(AgentRefusal.create('instance_setting')) : null;
 }
 

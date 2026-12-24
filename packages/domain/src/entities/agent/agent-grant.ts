@@ -89,18 +89,16 @@ export interface AgentGrantData {
   readonly projects: readonly AgentGrantProjectData[];
 }
 
-/** What a user may change on a grant without a new consent: every field only ever narrows. */
-export interface AgentGrantNarrowing {
-  /** The scopes to keep; a subset of the current ones. */
+/** What a user changes on what an agent may do; what is left out stays. */
+export interface AgentGrantAccessChange {
+  /** Every scope it holds afterwards. */
   readonly scopes?: readonly string[];
-  /** The projects to keep; a subset of the live ones. */
+  /** Every project it covers afterwards; one that left the grant before may come back. */
   readonly projectIds?: readonly ProjectId[];
-  /** The path patterns to keep; any list for an unrestricted grant, a subset of the current ones otherwise. */
+  /** Every path pattern afterwards; empty means whole projects. */
   readonly pathPatterns?: readonly string[];
-  /** A new expiry no later than the current one. */
+  /** When it ends. */
   readonly expiresAt?: Date;
-  /** Only `false` narrows. */
-  readonly allowRequestsFromEditors?: boolean;
 }
 
 /** The moment a grant is issued and the instance's longest allowed lifetime at that moment. */
@@ -204,8 +202,6 @@ function assertQuota(name: string, value: number): void {
  * @invariant No project appears twice; a removed project row carries its removal reason.
  * @invariant `pauseReason` and `pausedAt` are set exactly when `PAUSED`; `revokedReason` exactly when `REVOKED`.
  * @invariant `REVOKED` is terminal.
- * @invariant Narrowing is the only change to scopes, projects, paths, expiry and editor requests; widening
- *   needs a new consent, that is, a new grant.
  */
 export class AgentGrant {
   /** Identifier of the delegation. */
@@ -475,56 +471,63 @@ export class AgentGrant {
   }
 
   /**
-   * Applies a change the user makes without a new consent. Every field may only narrow: fewer scopes or
-   * projects, path patterns within those it has (or any on an unrestricted grant), an earlier expiry,
-   * editor requests turned off.
+   * Changes what the agent may do: its scopes, projects, paths and end. It both gives and takes away; the
+   * caller tells the two apart with {@link AgentGrant.addsAccessTo} and asks more of a user who gives.
    *
-   * @param change - The fields to narrow; omitted ones stay.
-   * @param at - When the user narrowed the grant.
-   * @returns The narrowed grant.
-   * @throws {ValidationError} If any field would widen the grant, or leave it with no scope or project.
+   * @param change - What it may do afterwards; omitted members stay.
+   * @param at - When the user decided.
+   * @returns The changed grant.
+   * @throws {ValidationError} If a value is malformed, or the grant would be left with no scope or project.
    * @throws {AgentStateTransitionError} If the grant is revoked.
    */
-  narrow(change: AgentGrantNarrowing, at: Date): AgentGrant {
-    this.assertState(['ACTIVE', 'PAUSED'], 'narrowed');
-    const scopes = change.scopes === undefined ? this.scopes : toScopes(change.scopes);
-    if (scopes.some((scope) => !this.scopes.includes(scope))) {
-      throw new ValidationError('Narrowing cannot add a scope; that needs a new consent');
-    }
-    const patterns = change.pathPatterns === undefined ? this.pathPatterns : grantPathPatterns(change.pathPatterns);
-    if (this.pathPatterns.length > 0) {
-      if (patterns.length === 0) throw new ValidationError('Narrowing cannot lift a path restriction');
-      if (patterns.some((pattern) => !this.pathPatterns.some((kept) => kept.covers(pattern)))) {
-        throw new ValidationError('Narrowing cannot reach paths outside those the grant has');
-      }
-    }
-    const expiresAt = change.expiresAt ?? this.expiresAt;
-    if (expiresAt.getTime() > this.expiresAt.getTime()) {
-      throw new ValidationError('Narrowing cannot extend a grant');
-    }
-    const allowRequestsFromEditors = change.allowRequestsFromEditors ?? this.allowRequestsFromEditors;
-    if (allowRequestsFromEditors && !this.allowRequestsFromEditors) {
-      throw new ValidationError('Narrowing cannot allow requests from editors');
-    }
-    let projects = this.projects;
-    if (change.projectIds !== undefined) {
-      const keep = change.projectIds;
-      if (keep.some((projectId) => !this.coversProject(projectId))) {
-        throw new ValidationError('Narrowing cannot add a project');
-      }
-      if (keep.length === 0) throw new ValidationError('Narrowing cannot remove every project; revoke the grant instead');
-      projects = this.projects.map((row) =>
-        row.removedAt === null && !keep.some((projectId) => projectId.equals(row.projectId))
-          ? { projectId: row.projectId, removedAt: at, removedReason: 'USER_NARROWED' }
-          : row,
-      );
-    }
-    return this.next({ scopes, pathPatterns: patterns, expiresAt, allowRequestsFromEditors, projects }, at);
+  changeAccess(change: AgentGrantAccessChange, at: Date): AgentGrant {
+    this.assertState(['ACTIVE', 'PAUSED'], 'changed');
+    return this.next(
+      {
+        ...(change.scopes === undefined ? {} : { scopes: toScopes(change.scopes) }),
+        ...(change.pathPatterns === undefined ? {} : { pathPatterns: grantPathPatterns(change.pathPatterns) }),
+        ...(change.expiresAt === undefined ? {} : { expiresAt: change.expiresAt }),
+        ...(change.projectIds === undefined ? {} : { projects: this.projectsCovering(change.projectIds, at) }),
+      },
+      at,
+    );
+  }
+
+  /**
+   * Tells whether this grant allows anything another state of it does not: a scope, a project, a path or
+   * more time.
+   *
+   * @param before - The grant as it was.
+   * @returns True when something was added; a change that only takes away answers false.
+   */
+  addsAccessTo(before: AgentGrant): boolean {
+    return (
+      this.scopes.some((scope) => !before.hasScope(scope)) ||
+      this.liveProjectIds().some((projectId) => !before.coversProject(projectId)) ||
+      this.reachesPathsBeyond(before) ||
+      this.expiresAt.getTime() > before.expiresAt.getTime()
+    );
+  }
+
+  private reachesPathsBeyond(before: AgentGrant): boolean {
+    if (before.pathPatterns.length === 0) return false;
+    if (this.pathPatterns.length === 0) return true;
+    return this.pathPatterns.some((pattern) => !before.pathPatterns.some((had) => had.covers(pattern)));
+  }
+
+  private projectsCovering(projectIds: readonly ProjectId[], at: Date): AgentGrantProject[] {
+    const covers = (projectId: ProjectId): boolean => projectIds.some((wanted) => wanted.equals(projectId));
+    const rows = this.projects.map((row): AgentGrantProject => {
+      if (covers(row.projectId)) return { projectId: row.projectId, removedAt: null, removedReason: null };
+      return row.removedAt === null ? { projectId: row.projectId, removedAt: at, removedReason: 'USER_REMOVED' } : row;
+    });
+    const added = projectIds.filter((projectId) => !this.projects.some((row) => row.projectId.equals(projectId)));
+    return [...rows, ...added.map((projectId) => ({ projectId, removedAt: null, removedReason: null }))];
   }
 
   /**
    * Sets who may ask the agent for work: only its user, or other editors of its projects too. It changes
-   * nothing about what the agent may do, so both ways need no new consent.
+   * nothing about what the agent may do.
    *
    * @param allowed - Whether other editors may ask.
    * @param at - When its user decided.

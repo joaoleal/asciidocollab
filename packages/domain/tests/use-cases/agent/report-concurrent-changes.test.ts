@@ -64,7 +64,7 @@ describe('ReportConcurrentChanges', () => {
   it('gives up the claims of an agent that lost the right to change text, and goes on telling it what changes', async () => {
     const world = await sessionWorld();
     await openedOn(world, { regions: [{ fileNodeId: world.chapter, place: { kind: 'section', id: '_two' } }] });
-    await world.grants.change(GRANT, (stored) => stored.narrow({ scopes: ['files:read'] }, world.clock.now()));
+    await world.grants.change(GRANT, (stored) => stored.changeAccess({ scopes: ['files:read'] }, world.clock.now()));
     retype(world, 'Second');
     expect(await world.report.execute(REQUEST)).toMatchObject({ files: 1, overlapping: 0 });
     const present = await world.collaboration.presence(PROJECT, world.chapter);
@@ -113,7 +113,7 @@ describe('ReportConcurrentChanges', () => {
     const moved = await world.textFile(PROJECT, 'chapters/two.adoc', 'Two', 600);
     await openedOn(world, { fileNodeIds: [world.chapter, moved] });
     await world.fileNodes.delete(world.chapter);
-    await world.grants.change(GRANT, (stored) => stored.narrow({ pathPatterns: ['notes/**'] }, world.clock.now()));
+    await world.grants.change(GRANT, (stored) => stored.changeAccess({ pathPatterns: ['notes/**'] }, world.clock.now()));
     const report = await world.report.execute(REQUEST);
     const gone = { projectId: PROJECT, path: null, gone: true, by: null, at: null, lines: null, overlapsClaim: false };
     expect(report).toEqual({ files: 2, overlapping: 0, changes: [{ ...gone, fileNodeId: world.chapter }, { ...gone, fileNodeId: moved }] });
@@ -126,7 +126,7 @@ describe('ReportConcurrentChanges', () => {
     const world = await sessionWorld();
     await openedOn(world);
     retype(world, 'First');
-    await world.grants.change(GRANT, (stored) => stored.removeProject(PROJECT, 'USER_NARROWED', world.clock.now()));
+    await world.grants.change(GRANT, (stored) => stored.removeProject(PROJECT, 'USER_REMOVED', world.clock.now()));
     expect(await world.report.execute(REQUEST)).toBeNull();
     expect(world.collaboration.sessions()).toEqual([]);
     await world.report.execute(REQUEST);

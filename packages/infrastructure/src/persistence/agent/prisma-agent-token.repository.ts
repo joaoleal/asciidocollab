@@ -118,6 +118,16 @@ export class PrismaAgentTokenRepository implements AgentTokenRepository {
   }
 
   /**
+   * @param grantId - The grant that ends later now.
+   * @param expiresAt - When it ends.
+   * @returns Resolves once stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  async moveRefreshExpiry(grantId: AgentGrantId, expiresAt: Date): Promise<void> {
+    await this.prisma.agentToken.updateMany({ where: { grantId: grantId.value, kind: 'REFRESH', usedAt: null }, data: { expiresAt } });
+  }
+
+  /**
    * @param at - The sweep's current time.
    * @returns How many tokens were forgotten.
    * @throws {Error} Only on a storage failure.

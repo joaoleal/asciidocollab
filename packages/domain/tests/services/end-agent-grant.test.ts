@@ -261,7 +261,7 @@ describe('EndAgentGrant', () => {
       projects: [
         { projectId: PROJECT, removedAt: null, removedReason: null },
         { projectId: SECOND_PROJECT, removedAt: null, removedReason: null },
-        { projectId: LEFT_PROJECT, removedAt: GRANTED, removedReason: 'USER_NARROWED' },
+        { projectId: LEFT_PROJECT, removedAt: GRANTED, removedReason: 'USER_REMOVED' },
       ],
     } satisfies Partial<AgentGrantData>;
     const BOTH_CHANGED = [PROJECT, SECOND_PROJECT].map((projectId) => ({ projectId: projectId.value, event: { type: 'agents-changed' } }));

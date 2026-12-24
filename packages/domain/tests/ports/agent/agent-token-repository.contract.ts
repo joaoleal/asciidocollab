@@ -17,6 +17,7 @@ export interface TokenRepositoryShape<I extends ContractIds> {
   ): Promise<{ readonly outcome: RefreshRotation['outcome']; readonly token?: TokenShape<I> }>;
   revoke(tokenHash: string): Promise<TokenShape<I> | null>;
   revokeAllForGrant(grantId: I['grant']): Promise<number>;
+  moveRefreshExpiry(grantId: I['grant'], expiresAt: Date): Promise<void>;
   expireBefore(at: Date): Promise<number>;
 }
 
@@ -134,6 +135,18 @@ export function describeAgentTokenRepositoryContract<I extends ContractIds>(
       expect(await tokens.revokeAllForGrant(fixtures.grants.first)).toBe(2);
       expect(await tokens.findByHash(mine[0].tokenHash)).toBeNull();
       expect(await tokens.findByHash(theirs.tokenHash)).toEqual(theirs);
+    });
+
+    it("moves the end of one grant's unspent refresh tokens and of nothing else", async () => {
+      const unspent = token<I>(fixtures.grants.first);
+      const spent = token<I>(fixtures.grants.first, { usedAt: NOW });
+      const access = token<I>(fixtures.grants.first, { kind: 'ACCESS' });
+      const theirs = token<I>(fixtures.grants.second);
+      for (const stored of [unspent, spent, access, theirs]) await tokens.save(stored);
+      const end = new Date('2027-03-01T00:00:00.000Z');
+      await tokens.moveRefreshExpiry(fixtures.grants.first, end);
+      expect(await tokens.findByHash(unspent.tokenHash)).toEqual({ ...unspent, expiresAt: end });
+      for (const same of [spent, access, theirs]) expect(await tokens.findByHash(same.tokenHash)).toEqual(same);
     });
 
     it('forgets the tokens that expired at or before a time', async () => {

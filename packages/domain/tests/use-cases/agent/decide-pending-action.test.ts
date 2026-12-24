@@ -403,7 +403,7 @@ describe('GetAgentPendingAction', () => {
     expect(await reasonOf(readBack(world, PendingActionId.create(uuid(998))))).toBe('not_in_grant');
     const grant = await world.grants.findById(GRANT);
     if (grant === null) throw new Error('no grant');
-    await world.grants.save(grant.narrow({ pathPatterns: ['notes/**'] }, NOW));
+    await world.grants.save(grant.changeAccess({ pathPatterns: ['notes/**'] }, NOW));
     expect(await reasonOf(readBack(world))).toBe('not_in_grant');
   });
 });

@@ -398,7 +398,7 @@ describe('Prisma agent repositories', () => {
         const stored = await load(id);
         if (change === 'pause') await repository.save(stored.pause('USER', at));
         if (change === 'use') await repository.save(stored.recordUse(at));
-        if (change === 'narrow') await repository.save(stored.narrow({ projectIds: stored.liveProjectIds().slice(0, 1) }, at));
+        if (change === 'narrow') await repository.save(stored.changeAccess({ projectIds: stored.liveProjectIds().slice(0, 1) }, at));
       },
       changeAtomically: (id, changes, at) =>
         Promise.all(
@@ -406,8 +406,9 @@ describe('Prisma agent repositories', () => {
             try {
               const changed = await repository.change(AgentGrantId.create(id), (stored) => {
                 if (change === 'pause') return stored.pause('USER', at);
-                if (change === 'scopes') return stored.narrow({ scopes: ['files:read'] }, at);
-                if (change === 'narrow') return stored.narrow({ projectIds: stored.liveProjectIds().slice(0, 1) }, at);
+                if (change === 'scopes') return stored.changeAccess({ scopes: ['files:read'] }, at);
+                if (change === 'restore') return stored.changeAccess({ projectIds: stored.projects.map((row) => row.projectId) }, at);
+                if (change === 'narrow') return stored.changeAccess({ projectIds: stored.liveProjectIds().slice(0, 1) }, at);
                 if (change === 'throw') throw new Error('refused');
                 return stored;
               });

@@ -220,7 +220,7 @@ describe('approving a move', () => {
     const actionId = await pending(new MoveAgentFile(world.files).execute(REQUEST, { projectId: PROJECT, fileNodeId: file, newPath: 'drafts/a.adoc' }));
     const grant = await world.grants.findById(GRANT);
     if (grant === null) throw new Error('no grant');
-    await world.grants.save(grant.narrow({ pathPatterns: ['chapters/**'] }, NOW));
+    await world.grants.save(grant.changeAccess({ pathPatterns: ['chapters/**'] }, NOW));
     expect(await world.approve(actionId)).toMatchObject({ success: true, value: { state: 'FAILED' } });
     expect(await world.nodeAt('chapters/a.adoc')).toBeDefined();
   });

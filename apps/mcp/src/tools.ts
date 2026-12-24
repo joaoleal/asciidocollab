@@ -34,6 +34,13 @@ export interface ToolHost {
    */
   call(request: AgentApiRequest, auth: AuthInfo | undefined): Promise<AgentApiResponse>;
   /**
+   * Tells what changed about the agent's access since it was last told, as an answer shows it.
+   *
+   * @param response - The answer to the agent's call.
+   * @returns The notice, or null when there is nothing new.
+   */
+  accessNotice(response: AgentApiResponse): Promise<string | null>;
+  /**
    * Gives the largest file an agent may send, decoded, in bytes.
    *
    * @returns The instance upload limit as the agent interface announced it.
@@ -168,7 +175,9 @@ function define<S extends z.ZodRawShape>(server: McpServer, host: ToolHost, name
       try {
         const response = await host.call(request, extra.authInfo);
         const uri = definition.uri?.(parsed);
-        return toolResultOf(response, uri === undefined ? {} : { uri });
+        const result = toolResultOf(response, uri === undefined ? {} : { uri });
+        const notice = await host.accessNotice(response);
+        return notice === null ? result : { ...result, content: [{ type: 'text', text: notice }, ...result.content] };
       } catch (error) {
         if (error instanceof AnswersFullError) return localError(429, error.message);
         if (error instanceof AnswerTooLargeError) {

@@ -43,12 +43,15 @@ function withChanges(payload: unknown, contentType: unknown, changes: readonly C
 /**
  * Tells an agent with an open edit session, with every answer, what others changed in its files since it
  * last read them: in the `Agent-Changes` header, and as `changes` in a JSON body. A request that did not
- * get as far as its handler because the agent asks too often is answered without looking.
+ * get as far as its handler because the agent asks too often is answered without looking. Every answer also
+ * names the state of the grant in `Agent-Access`, which tells the reader that the access itself changed.
  *
  * @param scope - The agent interface's scope, behind its authentication.
  */
 export function installAgentChangeNotices(scope: FastifyInstance): void {
   scope.addHook('onSend', async (request, reply, payload) => {
+    // Every change of a grant moves it, so a reader knows when to look at `/me` again.
+    if (request.agentAuth !== undefined) reply.header('agent-access', request.agentAuth.grant.updatedAt.toISOString());
     if (reply.statusCode === 429) return payload;
     const reported = await changesFor(request);
     if (reported === null) return payload;

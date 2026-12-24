@@ -99,6 +99,17 @@ export interface AgentTokenRepository {
   revokeAllForGrant(grantId: AgentGrantId): Promise<number>;
 
   /**
+   * Moves the end of a grant's unspent refresh tokens, for when its user gives it more time: a refresh
+   * token lives as long as the grant did when it was issued.
+   *
+   * @param grantId - The grant that ends later now.
+   * @param expiresAt - When it ends.
+   * @returns Resolves once stored.
+   * @throws {Error} Only on a storage failure.
+   */
+  moveRefreshExpiry(grantId: AgentGrantId, expiresAt: Date): Promise<void>;
+
+  /**
    * Forgets every token that has expired; an expired token is refused anyway.
    *
    * @param at - The sweep's current time; tokens expiring at or before it go.

@@ -67,18 +67,25 @@ export interface AgentGrantDto {
 const isoTimeSchema = z.iso.datetime({ offset: true });
 const uuidSchema = z.uuid();
 
-/** Body of `PATCH /auth/me/agents/:grantId`: every member only narrows what the grant already allows. */
-export const narrowAgentGrantSchema = z
+const scopeListSchema = z.array(z.enum(AGENT_SCOPES)).min(1).max(AGENT_SCOPES.length);
+const projectListSchema = z.array(uuidSchema).min(1).max(AGENT_LIST_MAX_LEN);
+
+/**
+ * Body of `PATCH /auth/me/agents/:grantId`: what the user gives an agent and takes away from it. Paths and
+ * expiry are what holds afterwards; no paths means whole projects. Giving needs a recent password.
+ */
+export const changeAgentAccessSchema = z
   .object({
-    projects: z.array(uuidSchema).min(1).max(AGENT_LIST_MAX_LEN).optional(),
-    scopes: z.array(z.enum(AGENT_SCOPES)).min(1).max(AGENT_SCOPES.length).optional(),
+    addScopes: scopeListSchema.optional(),
+    removeScopes: scopeListSchema.optional(),
+    addProjects: projectListSchema.optional(),
+    removeProjects: projectListSchema.optional(),
     paths: z.array(z.string().min(1).max(512)).max(50).optional(),
     expiresAt: isoTimeSchema.optional(),
-    allowRequestsFromEditors: z.boolean().optional(),
   })
   .strict();
-/** A parsed grant narrowing. */
-export type NarrowAgentGrantInput = z.infer<typeof narrowAgentGrantSchema>;
+/** A parsed change of what an agent may do. */
+export type ChangeAgentAccessInput = z.infer<typeof changeAgentAccessSchema>;
 
 /** Body of `POST /auth/me/agents/revoke-all`: exactly the grants the user saw, each with the version shown. */
 export const revokeAllAgentGrantsSchema = z

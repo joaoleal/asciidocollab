@@ -248,7 +248,7 @@ describeAgentGrantRepositoryContract(async () => {
       const grant = await load(id);
       if (change === 'pause') await repository.save(grant.pause('USER', at));
       if (change === 'use') await repository.save(grant.recordUse(at));
-      if (change === 'narrow') await repository.save(grant.narrow({ projectIds: grant.liveProjectIds().slice(0, 1) }, at));
+      if (change === 'narrow') await repository.save(grant.changeAccess({ projectIds: grant.liveProjectIds().slice(0, 1) }, at));
     },
     changeAtomically: (id, changes, at) =>
       Promise.all(
@@ -256,8 +256,9 @@ describeAgentGrantRepositoryContract(async () => {
           try {
             const changed = await repository.change(AgentGrantId.create(id), (stored) => {
               if (change === 'pause') return stored.pause('USER', at);
-              if (change === 'scopes') return stored.narrow({ scopes: ['files:read'] }, at);
-              if (change === 'narrow') return stored.narrow({ projectIds: stored.liveProjectIds().slice(0, 1) }, at);
+              if (change === 'scopes') return stored.changeAccess({ scopes: ['files:read'] }, at);
+              if (change === 'restore') return stored.changeAccess({ projectIds: stored.projects.map((row) => row.projectId) }, at);
+              if (change === 'narrow') return stored.changeAccess({ projectIds: stored.liveProjectIds().slice(0, 1) }, at);
               if (change === 'throw') throw new Error('refused');
               return stored;
             });

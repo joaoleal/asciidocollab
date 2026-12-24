@@ -71,6 +71,11 @@
   has its connection closed (one behind another on its connection waits for that one first, unless that is a listening
   stream), and so has one that nothing is being done for any more. A listening stream with nothing to say is not
   touched.
+- When the user changed the agent's access since the session last told it, the next tool result starts with a text block
+  that says what changed, for example `Your access changed. You may now edit files directly (files:write).` The server
+  compares `Agent-Access` of the agent interface and reads `/me` only when it differs. Each session is told once. At
+  most 5 added projects are named, the rest counted. A session opened after the change is not told: it starts with the
+  access as it is, which `whoami` tells.
 - An answer over 8 MiB, as the agent interface gives it or as it is sent (escaped, or base64), is not passed on for a
   read: a tool error of status `422` asks for a range or a narrower search. Ordinary documents of 1 MiB take 1 to 3 MiB. After a
   change it is a `502` that says the change may have been made, and to read the file again before repeating it.

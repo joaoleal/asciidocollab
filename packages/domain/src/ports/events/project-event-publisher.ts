@@ -65,8 +65,8 @@ export type ProjectEvent =
   | {
       /** An agent started or stopped working in the project, used another file, or lost access. */
       readonly type: 'agents-changed';
-      /** The grant whose access its user narrowed: its open streams check what they may still carry. */
-      readonly narrowedGrantId?: string;
+      /** The grant whose access its user changed: its open streams check what they may still carry. */
+      readonly accessChangedGrantId?: string;
     }
   | {
       /** An agent created, replaced, deleted or moved a file, or a person accepted one it suggested; the tree is read again. */

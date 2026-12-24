@@ -27,7 +27,7 @@ export interface AgentGrantRepository {
 
   /**
    * Changes a stored grant as one atomic step: the change is computed from the grant as it is stored
-   * now, so none of two changes made at once (a pause and a narrowing, say) undoes the other. `lastUsedAt`
+   * now, so none of two changes made at once (a pause and a change of access, say) undoes the other. `lastUsedAt`
    * is left to `recordUse`.
    *
    * @param id - The grant.
@@ -67,7 +67,7 @@ export interface AgentGrantRepository {
 
   /**
    * Records that the agent used a grant, changing nothing but `lastUsedAt`, so a request racing a
-   * pause, a narrowing or a removal cannot undo it. A revoked grant and an earlier time change nothing.
+   * pause, a change of access or a removal cannot undo it. A revoked grant and an earlier time change nothing.
    *
    * @param id - The grant.
    * @param at - When the agent used it.
@@ -78,7 +78,7 @@ export interface AgentGrantRepository {
 
   /**
    * Resumes, atomically, every grant paused for its daily quota on an earlier UTC day, judged by the
-   * grant's `pausedAt`: a later change to the paused grant (a narrowing, a lost project) does not move the
+   * grant's `pausedAt`: a later change to the paused grant (a change of access, a lost project) does not move the
    * day it was paused on. A grant the user paused, or paused for the quota today, stays paused.
    *
    * @param before - The start of the current UTC day; grants paused before it are resumed.

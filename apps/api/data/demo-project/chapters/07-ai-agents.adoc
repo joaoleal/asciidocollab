@@ -105,8 +105,9 @@ daily allowance. Below that you can:
 
 * show its projects, and its activity: what it is doing now, how much of each
   limit it has used, and what it did, newest first;
-* *Narrow* it: take away permissions, projects or folders, or end it sooner. It
-  takes effect at once. Giving something back takes a new approval;
+* *Change access*: add or take away permissions, projects and folders, or move the
+  date it ends. Adding asks for your password. The change takes effect at once, and
+  the agent is told what changed;
 * allow the other editors of its projects to ask it for work, or stop them;
 * *Decline all it proposed*: the dialog lists every suggestion and request of the
   agent that still waits for a decision in the projects where you may decide, and

@@ -55,3 +55,4 @@ export {
 } from './agent-credentials';
 export { CLIENT_PAGE_MAX_RETURN_ADDRESSES, readClientMetadata } from './client-metadata';
 export { AGENT_ACTIVITY_REANNOUNCE_MS, AgentActivityNews } from './agent-activity-news';
+export { isRecentlyReauthenticated, REAUTHENTICATION_WINDOW_MS } from './recent-reauthentication';

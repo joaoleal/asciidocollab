@@ -8,10 +8,10 @@ import type { Result } from '../../types/result';
 import type { AgentGrantId } from '../../value-objects/ids/agent-grant-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import { recordAuditSuccess } from '../audit-recording';
-import type { NarrowAgentGrantDependencies } from './narrow-agent-grant';
+import type { ChangeAgentAccessDependencies } from './change-agent-access';
 
 /** The stores and services the switch touches. */
-export type SetEditorRequestsDependencies = Omit<NarrowAgentGrantDependencies, 'work'>;
+export type SetEditorRequestsDependencies = Pick<ChangeAgentAccessDependencies, 'grants' | 'events' | 'auditLogs' | 'clock' | 'logger'>;
 
 /** Who may ask one of the user's agents for work. */
 export interface SetEditorRequestsInput {
@@ -26,8 +26,8 @@ export interface SetEditorRequestsInput {
 }
 
 /**
- * Lets a user allow or refuse requests from other editors to one of their agents. Unlike narrowing it goes
- * both ways: it decides who may ask, never what the agent may do.
+ * Lets a user allow or refuse requests from other editors to one of their agents. It decides who
+ * may ask, never what the agent may do, so it needs no password either way.
  */
 export class SetEditorRequestsUseCase {
   /**

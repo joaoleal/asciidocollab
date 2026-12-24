@@ -34,11 +34,16 @@ the specification itself live in `spec.md` and are not repeated here.
 - **Amended on 2026-12-23: Bearer tokens instead of DPoP** (research D2, security constitution 2.0.0). The assistants
   people use send no proofs. The agent interface and the token exchange left the internet at the same time: the edge does
   not route them, and the API answers them only with the service secret (research D4).
-- **Narrowing a grant or changing a project's agent policy rechecks open streams at once.** An `agents-changed`
-  event naming the narrowed grant, or an `agent-policy-changed` event, makes each open agent stream of that project
+- **A change of a grant's access or of a project's agent policy rechecks open streams at once.** An `agents-changed`
+  event naming the changed grant, or an `agent-policy-changed` event, makes each open agent stream of that project
   recheck its access immediately, on the api process that handled the change; other processes catch up on their
   periodic recheck (`ASCIIDOCOLLAB_AGENT_STREAM_RECHECK_PERIOD_MS`, 30 s). Revoking a grant or a token closes the
   streams it covers directly.
+- **More access is given in the browser only, with a recent password.** `PATCH /auth/me/agents/:grantId` adds a scope, a
+  project, paths or time to a grant only from the user's own session, with a password entered within the last five
+  minutes, so a stolen session cookie or an unlocked screen cannot widen an agent's reach. No agent route changes a
+  grant. Membership, the project's agent policy and the instance's switch and longest lifetime are checked on the
+  change, and again on every request, as for a grant given by consent.
 - **Pre-existing and out of scope: the REST save is last-writer-wins between people.** In the editor's legacy mode
   (no collaboration session), `PUT …/files/:fileNodeId/content` replaces the text without a version check, so of two
   people saving the same file the later save wins. It predates this feature, refuses viewers, and records each save
@@ -67,7 +72,7 @@ them cheaper, or if an incident or test shows the gap.
 |---|---|---|
 | SEC-001 | Cumulative removal threshold per file and project over 24 hours; daily cap on deletes and moves without approval | Within the daily quota, an agent can remove a document in batches under the per-batch threshold. Mitigated by requiring a git repository for any change without review. |
 | SEC-002 | Cap an agent working for another member's request at both members' permissions; no pushes from another member's request | Another editor can steer a user's agent within the user's rights; the requester is recorded and shown on everything that results. |
-| SEC-003 | Re-authorize every event at delivery and close streams on any narrowing | Streams close at once on revocation, pause, expiry, removal from the project, disconnection, account deletion or password change, project disabled, instance off or client suspended (FR-010a). A stream open before a role downgrade or a narrowed grant keeps delivering in-scope events until it reconnects; path confinement still applies. |
+| SEC-003 | Re-authorize every event at delivery and close streams on any narrowing | Streams close at once on revocation, pause, expiry, removal from the project, disconnection, account deletion or password change, project disabled, instance off or client suspended (FR-010a). A stream open before a role downgrade or a reduced grant keeps delivering in-scope events until it reconnects; path confinement still applies. |
 | SEC-004 | Validate client names against product and member names | An approved client may carry a misleading name; instance administrators approve every client and names render as plain text. |
 | SEC-005 | Flag structural changes and leave them out of "Accept all" | A bulk accept can include an added include, passthrough block, attribute definition or external link; invisible and bidirectional characters are shown. |
 | SEC-006 | Show the client, approval state and issue time on the code page with an anti-phishing warning | Closed on 2026-12-23: the device-code grant and its page were withdrawn. |

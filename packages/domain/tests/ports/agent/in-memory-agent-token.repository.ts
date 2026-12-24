@@ -57,6 +57,15 @@ export class InMemoryAgentTokenRepository implements AgentTokenRepository {
   }
 
   /** @inheritdoc */
+  async moveRefreshExpiry(grantId: AgentGrantId, expiresAt: Date): Promise<void> {
+    for (const token of this.tokens.values()) {
+      if (token.kind === 'REFRESH' && token.usedAt === null && token.grantId.equals(grantId)) {
+        this.tokens.set(token.id, { ...token, expiresAt });
+      }
+    }
+  }
+
+  /** @inheritdoc */
   async expireBefore(at: Date): Promise<number> {
     return this.remove((token) => token.expiresAt.getTime() <= at.getTime());
   }

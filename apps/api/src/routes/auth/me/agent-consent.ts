@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { UserId } from '@asciidocollab/domain';
+import type { ConsentableProject } from '@asciidocollab/domain';
 import type { AgentConsentDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { PAGE_CURSOR } from '../../../lib/page-cursor';
@@ -19,6 +20,16 @@ interface PickerQuery {
   policy?: 'allowing' | 'all';
   cursor?: string;
   limit?: number;
+}
+
+/**
+ * Maps a project a person may give an agent to its wire shape.
+ *
+ * @param item - The project as the picker lists it.
+ * @returns Its id, name, the person's role and what its owner allows.
+ */
+export function pickerProject(item: ConsentableProject) {
+  return { id: item.id.value, name: item.name, role: item.role, policyMode: item.policyMode, unavailable: item.unavailable };
 }
 
 /**
@@ -89,13 +100,7 @@ export async function agentConsentRoutes(app: FastifyInstance): Promise<void> {
       });
       if (!result.success) return sendBrowserOAuthFailure(reply, result.error);
       return reply.header('cache-control', 'no-store').send({
-        data: result.value.items.map((item) => ({
-          id: item.id.value,
-          name: item.name,
-          role: item.role,
-          policyMode: item.policyMode,
-          unavailable: item.unavailable,
-        })),
+        data: result.value.items.map((item) => pickerProject(item)),
         total: result.value.total,
         nextCursor: result.value.next,
       });

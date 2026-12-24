@@ -17,6 +17,7 @@ import {
   allowOnConsentPage,
   callbackAnswer,
   listenForCallback,
+  openChangeAccess,
   publicAddress,
   removeClient,
   revokeAgent,
@@ -29,7 +30,7 @@ import { createAdocFile, editorContent, openFile, openProject, waitCollabSynced 
 import { initializeViaUi, requireEmptyRemote } from './helpers/git';
 import { callTool, edgeAddress, edgeFetch } from './helpers/mcp';
 import { cleanupProject, createProject } from './helpers/test-project';
-import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
+import { ensureTestUser, loginAdminViaApi, TEST_USER } from './helpers/test-user';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
@@ -143,10 +144,12 @@ test('an assistant given only the MCP address signs in through the browser, edit
   test.setTimeout(180_000);
   const stamp = Date.now();
   const bookName = `Assistant Book ${stamp}`;
+  const secondName = `Second Book ${stamp}`;
 
   await withAssistant(page, `E2E assistant ${stamp}`, async (assistant) => {
     const { issuer, name, callback } = assistant;
     const bookId = await createProject(page, bookName);
+    const secondId = await createProject(page, secondName);
     let client: Client | undefined;
     try {
       const installId = await createAdocFile(page, bookId, 'install.adoc', INSTALL);
@@ -155,6 +158,11 @@ test('an assistant given only the MCP address signs in through the browser, edit
       await required(
         'allow direct edits',
         await page.request.put(`${API_URL}/projects/${bookId}/agent-policy`, { data: { mode: 'ALLOWED', allowDirectEdits: true } }),
+      );
+
+      await required(
+        'allow suggestions in the second project',
+        await page.request.put(`${API_URL}/projects/${secondId}/agent-policy`, { data: { mode: 'SUGGEST_ONLY' } }),
       );
 
       const { mcpUrl, metadata } = await test.step('the MCP address alone leads to the authorization server', () => discover(issuer));
@@ -233,6 +241,50 @@ test('an assistant given only the MCP address signs in through the browser, edit
         await expect(editorContent(page).getByRole('img', { name: new RegExp(`^Changed by ${name} for `) })).toHaveCount(1, { timeout: 15_000 });
       });
 
+      /** The words before the answer of the assistant's next call. */
+      const noticeOfNextCall = async (): Promise<unknown> => {
+        const result = await session.callTool({ name: 'list_projects', arguments: {} });
+        const blocks: unknown[] = Array.isArray(result.content) ? result.content : [];
+        return blocks[0];
+      };
+
+      await test.step('given another project, with the password, it is told and works there without signing in again', async () => {
+        const dialog = await openChangeAccess(page, name);
+        await dialog.getByRole('checkbox', { name: secondName }).check();
+        await expect(dialog.getByRole('region', { name: 'What you are adding' })).toContainText(`Project ${secondName}`);
+        await dialog.getByRole('button', { name: 'Change access' }).click();
+        const password = page.getByRole('dialog', { name: 'Enter your password again' });
+        await password.getByLabel('Password').fill(TEST_USER.password);
+        await password.getByRole('button', { name: 'Confirm password' }).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+
+        expect(await noticeOfNextCall()).toMatchObject({
+          text: expect.stringContaining(`Your access changed. You now also work in "${secondName}" (${secondId}).`),
+        });
+        const projects = await callTool(session, 'list_projects', {});
+        expect(projects).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: secondId })]) });
+      });
+
+      await test.step('losing direct edits needs no password; it is told, and its next edit is refused', async () => {
+        const dialog = await openChangeAccess(page, name);
+        await dialog.getByRole('checkbox', { name: 'Edit files directly' }).uncheck();
+        await dialog.getByRole('button', { name: 'Change access' }).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+
+        expect(await noticeOfNextCall()).toMatchObject({ text: expect.stringContaining('You may no longer edit files directly (files:write).') });
+        const file = await callTool(session, 'read_file', { projectId: bookId, fileId: installId });
+        const refused = await session.callTool({
+          name: 'edit_file',
+          arguments: {
+            projectId: bookId,
+            fileId: installId,
+            baseVersion: Number(stringAt(file, 'version').replaceAll('"', '')),
+            edits: [{ anchor: { occurrence: { text: NEW_COMMAND, n: 1 } }, expected: NEW_COMMAND, replacement: COMMAND }],
+          },
+        });
+        expect(refused.isError).toBe(true);
+      });
+
       await test.step('once the person revokes it, its session and its token are refused', async () => {
         await page.goto('/dashboard/account?section=agents');
         await revokeAgent(page, name);
@@ -247,6 +299,7 @@ test('an assistant given only the MCP address signs in through the browser, edit
     } finally {
       await client?.close();
       await cleanupProject(page, bookId);
+      await cleanupProject(page, secondId);
     }
   });
 });

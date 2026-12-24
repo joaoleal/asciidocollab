@@ -5,12 +5,13 @@ import {
   AgentGrantsChangedError,
   AgentStateTransitionError,
   ProjectId,
+  ReauthenticationRequiredError,
   UserId,
   ValidationError,
 } from '@asciidocollab/domain';
 import type { AgentActivityCursor, AgentGrant, DomainError, OwnAgentGrant, OwnGrantProjectCoverage, OwnGrantStateFilter } from '@asciidocollab/domain';
 import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
-import { narrowAgentGrantSchema } from '@asciidocollab/shared';
+import { changeAgentAccessSchema } from '@asciidocollab/shared';
 import type { AgentActivityPageDto } from '@asciidocollab/shared';
 import { getAuthenticatedUserId } from '../../../plugins/require-auth';
 import { PAGE_CURSOR } from '../../../lib/page-cursor';
@@ -18,6 +19,8 @@ import { requestContextFrom } from '../../../lib/request-context';
 import { routeRateLimit } from '../../oauth/oauth-http';
 import { activeAgentRow } from '../../projects/agents';
 import { UUID_V4 } from '../../../lib/uuid-v4';
+import { pickerProject } from './agent-consent';
+import '../../../types/session';
 
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
@@ -92,6 +95,9 @@ function listItem(item: OwnAgentGrant) {
  * @returns The sent reply.
  */
 function sendFailure(reply: FastifyReply, error: DomainError): FastifyReply {
+  if (error instanceof ReauthenticationRequiredError) {
+    return reply.status(401).send({ error: { code: 'reauth_required', message: 'Enter your password again to give this agent more access' } });
+  }
   if (error instanceof AgentGrantNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: 'Agent not found' } });
   if (error instanceof AgentStateTransitionError) return reply.status(409).send({ error: { code: 'STATE_CONFLICT', message: error.message } });
   if (error instanceof AgentGrantsChangedError) return reply.status(409).send({ error: { code: 'GRANTS_CHANGED', message: error.message } });
@@ -101,7 +107,7 @@ function sendFailure(reply: FastifyReply, error: DomainError): FastifyReply {
 
 /**
  * The Connected agents section's routes: the user's grants, each grant's projects and
- * activity, narrowing, who may ask it for work, pause, resume, revoke, and revoke all against the exact list the user was shown.
+ * activity, changing what it may do, who may ask it for work, pause, resume, revoke, and revoke all against the exact list the user was shown.
  *
  * @param app - The verified-session scope the routes join.
  */
@@ -222,25 +228,65 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.get<{ Params: { grantId: string }; Querystring: { q?: string; policy?: 'allowing' | 'all'; cursor?: string; limit?: number } }>(
+    '/auth/me/agents/:grantId/available-projects',
+    {
+      schema: {
+        params: grantParameters,
+        querystring: {
+          type: 'object',
+          properties: {
+            q: { type: 'string', maxLength: 200 },
+            policy: { type: 'string', enum: ['allowing', 'all'] },
+            cursor: PAGE_CURSOR,
+            limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { query } = request;
+      const result = await request.server.agent.listGrantableProjects.execute({
+        userId: UserId.create(getAuthenticatedUserId(request)),
+        grantId: AgentGrantId.create(request.params.grantId),
+        query: query.q ?? '',
+        policy: query.policy ?? 'allowing',
+        after: query.cursor ?? null,
+        limit: query.limit ?? PAGE_DEFAULT,
+      });
+      if (!result.success) return sendFailure(reply, result.error);
+      return reply.header('cache-control', 'no-store').send({
+        data: result.value.items.map((item) => pickerProject(item)),
+        total: result.value.total,
+        nextCursor: result.value.next,
+        latestExpiry: result.value.latestExpiry.toISOString(),
+      });
+    },
+  );
+
   app.patch<{ Params: { grantId: string }; Body: unknown }>(
     '/auth/me/agents/:grantId',
-    { schema: { params: grantParameters, body: { type: 'object', minProperties: 1 } }, config: { rateLimit: routeRateLimit(limits.grantNarrow) } },
+    { schema: { params: grantParameters, body: { type: 'object', minProperties: 1 } }, config: { rateLimit: routeRateLimit(limits.grantAccess) } },
     async (request, reply) => {
-      const parsed = narrowAgentGrantSchema.safeParse(request.body);
-      if (!parsed.success || parsed.data.projects?.every((id) => UUID_V4.test(id)) === false) {
+      const parsed = changeAgentAccessSchema.safeParse(request.body);
+      const named = parsed.success ? [...(parsed.data.addProjects ?? []), ...(parsed.data.removeProjects ?? [])] : [];
+      if (!parsed.success || !named.every((id) => UUID_V4.test(id))) {
         return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'The change is not valid' } });
       }
-      const { projects, scopes, paths, expiresAt, allowRequestsFromEditors } = parsed.data;
-      const result = await request.server.agent.narrowGrant.execute({
+      const { addScopes, removeScopes, addProjects, removeProjects, paths, expiresAt } = parsed.data;
+      const { reauthAt } = request.session;
+      const result = await request.server.agent.changeAccess.execute({
         userId: UserId.create(getAuthenticatedUserId(request)),
         grantId: AgentGrantId.create(request.params.grantId),
         change: {
-          ...(projects === undefined ? {} : { projectIds: projects.map((id) => ProjectId.create(id)) }),
-          ...(scopes === undefined ? {} : { scopes }),
+          ...(addScopes === undefined ? {} : { addScopes }),
+          ...(removeScopes === undefined ? {} : { removeScopes }),
+          ...(addProjects === undefined ? {} : { addProjectIds: addProjects.map((id) => ProjectId.create(id)) }),
+          ...(removeProjects === undefined ? {} : { removeProjectIds: removeProjects.map((id) => ProjectId.create(id)) }),
           ...(paths === undefined ? {} : { pathPatterns: paths }),
           ...(expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt) }),
-          ...(allowRequestsFromEditors === undefined ? {} : { allowRequestsFromEditors }),
         },
+        reauthenticatedAt: reauthAt === undefined ? null : new Date(reauthAt),
         context: requestContextFrom(request),
       });
       if (!result.success) return sendFailure(reply, result.error);

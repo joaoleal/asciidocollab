@@ -502,7 +502,8 @@ the task, and that every comment it reads carries its author and is marked untru
   signed-in browser; an agent MUST never receive the user's password or session.
 - **FR-002**: A grant MUST record the user, the agent (client), the scopes, the projects (at least one, never "all
   projects" implicitly), optional folder/path patterns, an expiry, and daily quotas.
-- **FR-002a**: A grant's expiry MUST NOT exceed an instance maximum (default 90 days); a grant unused for 30 days
+- **FR-002a**: A grant's expiry MUST NOT exceed an instance maximum (default 90 days), counted from
+  when the user granted or last extended it; a grant unused for 30 days
   (instance-configurable) MUST be revoked automatically with a notification; renewal credentials MUST NOT extend a
   grant past its expiry.
 - **FR-003**: The consent page MUST name the agent, show each requested permission in plain words, pre-select only the
@@ -792,8 +793,12 @@ the task, and that every comment it reads carries its author and is marked untru
   (profile, password, email, connected agents), and MUST have a **Connected agents** section (FR-073) that also lets the
   user: start a connection (**Connect an assistant**: pick an allowed program and copy its exact settings, with this
   server's address filled in, or copy the address alone for any other); see each grant's projects,
-  scopes, path patterns, expiry, last use, today's usage against each quota, current activity and recent actions; narrow
-  a grant's projects, scopes, paths or expiry (widening goes through consent again); pause, resume, revoke, revoke all;
+  scopes, path patterns, expiry, last use, today's usage against each quota, current activity and recent actions; change a
+  grant's projects, scopes, paths and expiry both ways (**Change access**): the dialog lists what is being added before
+  it is saved, adding needs the user's password from the last five minutes, and what the agent can then do
+  never goes beyond the user's own permissions, the project's agent policy and the instance's longest lifetime. Only the user can do this,
+  in the browser, never the agent. The change is audited, takes effect at once without a new sign-in, and the agent is
+  told what changed with the next answer it gets in an open session; pause, resume, revoke, revoke all;
   allow or refuse requests from other editors (FR-094). The list of agents and each grant's list of projects MUST be
   searchable, filterable by state or project policy, and paged.
 - **FR-085**: The consent page MUST show the agent's name and approval state, the

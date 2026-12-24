@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Bot, ShieldAlert, TriangleAlert } from "lucide-react";
 import type { AgentConsentDto } from "@asciidocollab/shared";
 import { PermissionChoices } from "@/components/agents/agent-permissions";
-import { ConsentProjectPicker, type ChosenProjects } from "@/components/agents/consent-project-picker";
+import { AgentProjectPicker, type ChosenProjects } from "@/components/agents/agent-project-picker";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -160,6 +160,11 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
     };
   }, [requestId]);
 
+  const fetchProjects = useCallback(
+    (query: string, policy: "allowing" | "all", cursor: string | null) => agentsApi.consentableProjects(requestId, query, policy, cursor),
+    [requestId],
+  );
+
   async function decide(approve: boolean) {
     if (details === null) return;
     setDecisionError(null);
@@ -258,8 +263,8 @@ export function ConsentForm({ requestId }: ConsentFormProperties) {
           }
         />
 
-        <ConsentProjectPicker
-          requestId={requestId}
+        <AgentProjectPicker
+          fetchPage={fetchProjects}
           agentWords={nameClaimed ? "this program" : details.agent.name}
           chosen={selected}
           onChange={setSelected}

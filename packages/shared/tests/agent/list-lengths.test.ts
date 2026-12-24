@@ -1,8 +1,8 @@
 import {
   AGENT_LIST_MAX_LEN,
   agentProposalSchema,
+  changeAgentAccessSchema,
   directEditBatchSchema,
-  narrowAgentGrantSchema,
   openEditSessionSchema,
   updateEditSessionSchema,
 } from '../../src';
@@ -16,8 +16,8 @@ describe('lists an agent or a person sends', () => {
     ['the suggestions of a proposal', () => agentProposalSchema.safeParse({ title: 'T', rationale: 'R', suggestions: junk(200_000) })],
     ['the files of an edit session', () => openEditSessionSchema.safeParse({ files: junk(200_000), activity: 'EDITING' })],
     ['the regions of an edit session', () => updateEditSessionSchema.safeParse({ regions: junk(200_000) })],
-    ['the projects of a grant', () => narrowAgentGrantSchema.safeParse({ projects: junk(200_000) })],
-    ['the scopes of a grant', () => narrowAgentGrantSchema.safeParse({ scopes: junk(200_000) })],
+    ['the projects an agent is given', () => changeAgentAccessSchema.safeParse({ addProjects: junk(200_000) })],
+    ['the scopes an agent is given', () => changeAgentAccessSchema.safeParse({ addScopes: junk(200_000) })],
   ])('refuses too many of %s by their number alone, not with a finding about each', (_list, parse) => {
     const result = parse();
     const tooBig = result.error?.issues.filter(({ code }) => code === 'too_big');

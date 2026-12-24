@@ -9,7 +9,7 @@ import {
   UserId,
   ValidationError,
 } from '../../../src';
-import type { AgentGrantData } from '../../../src';
+import type { AgentGrantAccessChange, AgentGrantData } from '../../../src';
 
 const GRANTED = new Date('2026-12-01T10:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,6 +46,9 @@ function build(overrides: Partial<AgentGrantData> = {}): AgentGrant {
 
 const later = (ms: number): Date => new Date(GRANTED.getTime() + ms);
 
+/** The projects a grant covers now. */
+const live = (grant: AgentGrant): string[] => grant.liveProjectIds().map((id) => id.value);
+
 describe('AgentGrant', () => {
   describe('validation', () => {
     it('accepts a well-formed grant and de-duplicates its scopes', () => {
@@ -74,7 +77,7 @@ describe('AgentGrant', () => {
 
     it('refuses to narrow an unrestricted grant to more path patterns than the cap', () => {
       const patterns = Array.from({ length: AGENT_GRANT_MAX_PATH_PATTERNS + 1 }, (_, index) => `docs/${index}/**`);
-      expect(() => build().narrow({ pathPatterns: patterns }, later(1000))).toThrow(ValidationError);
+      expect(() => build().changeAccess({ pathPatterns: patterns }, later(1000))).toThrow(ValidationError);
     });
 
     it('refuses an expiry at or before the grant was made', () => {
@@ -110,7 +113,7 @@ describe('AgentGrant', () => {
 
     it('refuses a removed project row without a reason, or a live one with a reason', () => {
       expect(() => build({ projects: [{ projectId: P1, removedAt: later(1), removedReason: null }] })).toThrow(ValidationError);
-      expect(() => build({ projects: [{ projectId: P1, removedAt: null, removedReason: 'USER_NARROWED' }] })).toThrow(
+      expect(() => build({ projects: [{ projectId: P1, removedAt: null, removedReason: 'USER_REMOVED' }] })).toThrow(
         ValidationError,
       );
     });
@@ -202,7 +205,7 @@ describe('AgentGrant', () => {
     it('keeps the time it was paused through later changes, and forgets it once resumed or revoked', () => {
       const paused = build().pause('QUOTA', later(1));
       expect(paused.pausedAt).toEqual(later(1));
-      const narrowed = paused.narrow({ projectIds: [P1] }, later(2)).removeProject(P2, 'MEMBER_REMOVED', later(3));
+      const narrowed = paused.changeAccess({ projectIds: [P1] }, later(2)).removeProject(P2, 'MEMBER_REMOVED', later(3));
       expect(narrowed.withEditorRequests(true, later(4)).pausedAt).toEqual(later(1));
       expect(narrowed.updatedAt).toEqual(later(2));
       expect(paused.resume(later(5)).pausedAt).toBeNull();
@@ -255,53 +258,67 @@ describe('AgentGrant', () => {
     });
   });
 
-  describe('narrowing', () => {
-    it('drops scopes, projects and editor requests and shortens the expiry', () => {
-      const grant = build({ allowRequestsFromEditors: true }).narrow(
-        {
-          scopes: ['files:read'],
-          projectIds: [P2],
-          expiresAt: later(DAY_MS),
-          allowRequestsFromEditors: false,
-        },
+  describe('changing what it may do', () => {
+    it('takes scopes, projects, paths and time away', () => {
+      const before = build();
+      const after = before.changeAccess(
+        { scopes: ['files:read'], projectIds: [P2], pathPatterns: ['docs/**'], expiresAt: later(DAY_MS) },
         later(10),
       );
-      expect(grant.scopes).toEqual(['files:read']);
-      expect(grant.liveProjectIds().map((id) => id.value)).toEqual([P2.value]);
-      expect(grant.projects[0]?.removedReason).toBe('USER_NARROWED');
-      expect(grant.expiresAt).toEqual(later(DAY_MS));
-      expect(grant.allowRequestsFromEditors).toBe(false);
+      expect(after.scopes).toEqual(['files:read']);
+      expect(live(after)).toEqual([P2.value]);
+      expect(after.projects[0]).toEqual({ projectId: P1, removedAt: later(10), removedReason: 'USER_REMOVED' });
+      expect(after.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/**']);
+      expect(after.expiresAt).toEqual(later(DAY_MS));
+      expect(after.updatedAt).toEqual(later(10));
+      expect(after.addsAccessTo(before)).toBe(false);
     });
 
-    it('adds path patterns to a grant that had none, and drops patterns from one that had some', () => {
-      const restricted = build().narrow({ pathPatterns: ['docs/**', 'notes/*.adoc'] }, later(1));
-      expect(restricted.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/**', 'notes/*.adoc']);
-      const fewer = restricted.narrow({ pathPatterns: ['docs/**'] }, later(2));
-      expect(fewer.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/**']);
-      const deeper = fewer.narrow({ pathPatterns: ['docs/api/**'] }, later(3));
-      expect(deeper.pathPatterns.map((pattern) => pattern.value)).toEqual(['docs/api/**']);
-      expect(() => deeper.narrow({ pathPatterns: ['docs/**'] }, later(4))).toThrow(ValidationError);
+    it('gives a new project, and gives one back that had left', () => {
+      const without = build().changeAccess({ projectIds: [P2] }, later(1));
+      const after = without.changeAccess({ projectIds: [P1, P2, P3] }, later(2));
+      expect(live(after)).toEqual([P1.value, P2.value, P3.value]);
+      expect(after.projects).toHaveLength(3);
+      expect(after.addsAccessTo(without)).toBe(true);
     });
 
-    it.each([
-      ['a scope it lacks', { scopes: ['files:read', 'files:delete'] }],
-      ['a project it lacks', { projectIds: [P1, P3] }],
+    it('leaves alone what the change does not name', () => {
+      const before = build({ pathPatterns: ['docs/**'] });
+      const after = before.changeAccess({ scopes: ['files:read'] }, later(1));
+      expect(after.projects).toEqual(before.projects);
+      expect(after.pathPatterns).toEqual(before.pathPatterns);
+      expect(after.expiresAt).toEqual(before.expiresAt);
+      expect(after.allowRequestsFromEditors).toBe(before.allowRequestsFromEditors);
+    });
+
+    it.each<[string, AgentGrantAccessChange, boolean]>([
+      ['a scope it lacked', { scopes: ['files:read', 'files:delete'] }, true],
+      ['a project it lacked', { projectIds: [P1, P3] }, true],
+      ['whole projects instead of some paths', { pathPatterns: [] }, true],
+      ['a path outside those it had', { pathPatterns: ['docs/**', 'notes/**'] }, true],
+      ['more time', { expiresAt: later(31 * DAY_MS) }, true],
+      ['only paths inside those it had', { pathPatterns: ['docs/api/**'] }, false],
+      ['nothing new', {}, false],
+    ])('tells whether something was added: %s', (_case, change, adds) => {
+      const before = build({ pathPatterns: ['docs/**'] });
+      expect(before.changeAccess(change, later(1)).addsAccessTo(before)).toBe(adds);
+    });
+
+    it('counts limiting whole projects to some paths as taking away', () => {
+      expect(build().changeAccess({ pathPatterns: ['docs/**'] }, later(1)).addsAccessTo(build())).toBe(false);
+    });
+
+    it.each<[string, AgentGrantAccessChange]>([
       ['no project at all', { projectIds: [] }],
       ['no scope at all', { scopes: [] }],
-      ['a later expiry', { expiresAt: later(31 * DAY_MS) }],
-      ['editor requests it does not allow', { allowRequestsFromEditors: true }],
-    ])('refuses to widen it with %s', (_case, change) => {
-      expect(() => build().narrow(change, later(1))).toThrow(ValidationError);
+      ['an unknown scope', { scopes: ['files:everything'] }],
+      ['a malformed path', { pathPatterns: ['../secrets'] }],
+    ])('refuses to leave it with %s', (_case, change) => {
+      expect(() => build().changeAccess(change, later(1))).toThrow(ValidationError);
     });
 
-    it('refuses to drop every path pattern of a restricted grant, or to reach outside those it has', () => {
-      const restricted = build({ pathPatterns: ['docs/**'] });
-      expect(() => restricted.narrow({ pathPatterns: [] }, later(1))).toThrow(ValidationError);
-      expect(() => restricted.narrow({ pathPatterns: ['docs/**', 'notes/**'] }, later(1))).toThrow(ValidationError);
-    });
-
-    it('refuses to narrow a revoked grant', () => {
-      expect(() => build().revoke('USER', later(1)).narrow({ scopes: ['files:read'] }, later(2))).toThrow(
+    it('refuses to change a revoked grant', () => {
+      expect(() => build().revoke('USER', later(1)).changeAccess({ scopes: ['files:read'] }, later(2))).toThrow(
         AgentStateTransitionError,
       );
     });

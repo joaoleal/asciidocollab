@@ -506,7 +506,7 @@ describe('CommitForAgent', () => {
       const actionId = await pendingOf(commitFiles(world, ['chapters/one.adoc']));
       const grant = await world.grants.findById(GRANT);
       if (grant === null) throw new Error('no grant');
-      await world.grants.save(grant.narrow({ pathPatterns: ['drafts/**'] }, NOW));
+      await world.grants.save(grant.changeAccess({ pathPatterns: ['drafts/**'] }, NOW));
       const read = new GetAgentPendingAction({ ...world.dependencies, pendingActions: world.pendingActions }).execute(REQUEST, { projectId: PROJECT, actionId });
       expect(await reasonOf(read)).toBe('not_in_grant');
     });

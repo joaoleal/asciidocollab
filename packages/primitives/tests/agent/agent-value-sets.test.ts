@@ -128,7 +128,7 @@ describe('agent closed value sets', () => {
     expect([...AGENT_GRANT_PROJECT_REMOVED_REASONS]).toEqual([
       'MEMBER_REMOVED',
       'OWNER_DISCONNECTED',
-      'USER_NARROWED',
+      'USER_REMOVED',
     ]);
     expect([...AGENT_CLIENT_STATES]).toEqual(['PENDING', 'APPROVED', 'SUSPENDED', 'REMOVED']);
     expect([...AGENT_CLIENT_CREATION_ROUTES]).toEqual([

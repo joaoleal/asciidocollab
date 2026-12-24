@@ -204,7 +204,7 @@ describe('the user’s own agent grants', () => {
     if (!first.success) throw first.error;
     expect(first.value.items.map((item) => item.name)).toEqual(['Articles', 'Book']);
 
-    await world.grants.save(grant.removeProject(PROJECT, 'USER_NARROWED', NOW));
+    await world.grants.save(grant.removeProject(PROJECT, 'USER_REMOVED', NOW));
     const second = await projects.execute({ ...input, after: first.value.next });
 
     if (!second.success) throw second.error;
@@ -215,7 +215,7 @@ describe('the user’s own agent grants', () => {
   it('filters a grant’s projects by whether the grant still covers them', async () => {
     const world = await oauthWorld();
     const { grant } = await connectedAgent(world);
-    await world.grants.save(grant.removeProject(SECOND_PROJECT, 'USER_NARROWED', NOW));
+    await world.grants.save(grant.removeProject(SECOND_PROJECT, 'USER_REMOVED', NOW));
     const { deps } = await ownDependencies(world);
     const projects = new ListOwnGrantProjectsUseCase(deps);
     const names = await Promise.all(

@@ -15,9 +15,9 @@ import {
   directEditBatchSchema,
   directEditBodySchema,
   agentReviewBodySchemas,
+  changeAgentAccessSchema,
   createSuggestionSchema,
   declineAllForAgentSchema,
-  narrowAgentGrantSchema,
   rejectSuggestionsSchema,
   removeAgentClientSchema,
   revokeAllAgentGrantsSchema,
@@ -77,14 +77,15 @@ describe('agent event stream', () => {
   });
 });
 
-describe('grant narrowing', () => {
-  it('accepts a partial narrowing', () => {
-    expect(narrowAgentGrantSchema.safeParse({ scopes: ['files:read'], paths: ['chapters/**'] }).success).toBe(true);
+describe('changing what an agent may do', () => {
+  it('accepts what is given and taken away together, and no paths for whole projects', () => {
+    const change = { addScopes: ['files:write'], removeScopes: ['git:read'], addProjects: [PROJECT], paths: [] };
+    expect(changeAgentAccessSchema.safeParse(change).success).toBe(true);
   });
 
   it('refuses an unknown scope and an unknown member', () => {
-    expect(narrowAgentGrantSchema.safeParse({ scopes: ['admin'] }).success).toBe(false);
-    expect(narrowAgentGrantSchema.safeParse({ owner: true }).success).toBe(false);
+    expect(changeAgentAccessSchema.safeParse({ addScopes: ['admin'] }).success).toBe(false);
+    expect(changeAgentAccessSchema.safeParse({ owner: true }).success).toBe(false);
   });
 
   it('requires revoke-all to list each grant with the version shown', () => {

@@ -6,6 +6,7 @@ import type { ProjectMemberRepository } from '../../ports/project/project-member
 import type { ProjectRepository } from '../../ports/project/project.repository';
 import type { InstanceAgentSettings } from '../../services/instance-agent-settings';
 import type { Result } from '../../types/result';
+import type { AgentClientId } from '../../value-objects/ids/agent-client-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { UserId } from '../../value-objects/ids/user-id';
 import type { DecideConsentUseCase } from './decide-consent';
@@ -39,12 +40,8 @@ export interface ConsentableProjectPage {
   readonly next: string | null;
 }
 
-/** What the picker asks for. */
-export interface ListConsentableProjectsInput {
-  /** The consent request the page shows. */
-  readonly requestId: string;
-  /** The signed-in user. */
-  readonly userId: UserId;
+/** Which part of the picker is shown. */
+export interface ProjectPickerView {
   /** Case-insensitive part of a project name; empty for all. */
   readonly query: string;
   /** `allowing` shows only projects that can be chosen (the default view); `all` shows the others too. */
@@ -55,10 +52,16 @@ export interface ListConsentableProjectsInput {
   readonly limit: number;
 }
 
-/** The stores the picker reads. */
-export interface ListConsentableProjectsDependencies {
-  /** Reads the consent request, validated as the decision will. */
-  readonly consent: Pick<DecideConsentUseCase, 'describe'>;
+/** What the consent page's picker asks for. */
+export interface ListConsentableProjectsInput extends ProjectPickerView {
+  /** The consent request the page shows. */
+  readonly requestId: string;
+  /** The signed-in user. */
+  readonly userId: UserId;
+}
+
+/** The stores a list of projects an agent may be given is read from. */
+export interface ProjectPickerDependencies {
   /** The user's memberships. */
   readonly members: Pick<ProjectMemberRepository, 'findByUserId'>;
   /** Project names. */
@@ -67,6 +70,68 @@ export interface ListConsentableProjectsDependencies {
   readonly policies: Pick<ProjectAgentPolicyRepository, 'findByProject'>;
   /** The default policy for a project without one. */
   readonly settings: Pick<InstanceAgentSettings, 'defaults'>;
+}
+
+/** Whose projects are offered to which agent. */
+export interface ProjectPickerSubject {
+  /** The signed-in user. */
+  readonly userId: UserId;
+  /** The agent's client. */
+  readonly agentClientId: AgentClientId;
+  /** The only projects to offer; empty for all of the user's. */
+  readonly within: readonly ProjectId[];
+}
+
+/**
+ * Tells why a project's owner does not let an agent work there.
+ *
+ * @param policy - The project's agent policy.
+ * @param agentClientId - The agent's client.
+ * @returns The reason, or null when the project can be chosen.
+ */
+export function unavailableTo(policy: ProjectAgentPolicy, agentClientId: AgentClientId): ConsentUnavailableReason | null {
+  if (policy.mode === 'DISABLED') return 'project_policy';
+  return policy.allowsClient(agentClientId) ? null : 'client_not_allowed';
+}
+
+/**
+ * Lists one page of the user's projects by name, each with the user's role, the owner's policy and whether
+ * the agent may work there.
+ *
+ * @param dependencies - The stores the page is read from.
+ * @param subject - Whose projects, and for which agent.
+ * @param view - The search, the filter and the page.
+ * @returns The page with the matching total.
+ * @throws {Error} Only on a storage failure.
+ */
+export async function projectPickerPage(
+  dependencies: ProjectPickerDependencies,
+  subject: ProjectPickerSubject,
+  view: ProjectPickerView,
+): Promise<ConsentableProjectPage> {
+  const defaults = await dependencies.settings.defaults();
+  const needle = view.query.trim().toLowerCase();
+  const candidates: ConsentableProject[] = [];
+  for (const { projectId, role } of await dependencies.members.findByUserId(subject.userId)) {
+    if (subject.within.length > 0 && !subject.within.some((id) => id.equals(projectId))) continue;
+    const project = await dependencies.projects.findById(projectId);
+    if (project === null || project.archivedAt !== null) continue;
+    const name = project.name.value;
+    if (needle !== '' && !name.toLowerCase().includes(needle)) continue;
+    const policy = (await dependencies.policies.findByProject(projectId)) ?? ProjectAgentPolicy.defaultFor(projectId, defaults);
+    const unavailable = unavailableTo(policy, subject.agentClientId);
+    if (view.policy === 'allowing' && unavailable !== null) continue;
+    candidates.push({ id: projectId, name, role: role.value, policyMode: policy.mode, unavailable });
+  }
+  const limit = Math.max(1, Math.min(view.limit, AGENT_PAGE_MAX));
+  const { items, next } = keyedPage(candidates, [{ of: (item) => item.name }], (item) => item.id.value, view.after, limit);
+  return { items, total: candidates.length, next };
+}
+
+/** The consent request reader and the stores the consent page's picker reads. */
+export interface ListConsentableProjectsDependencies extends ProjectPickerDependencies {
+  /** Reads the consent request, validated as the decision will. */
+  readonly consent: Pick<DecideConsentUseCase, 'describe'>;
 }
 
 /**
@@ -90,27 +155,8 @@ export class ListConsentableProjectsUseCase {
   async execute(input: ListConsentableProjectsInput): Promise<Result<ConsentableProjectPage, AgentOAuthError | AgentRefusedError>> {
     const described = await this.dependencies.consent.describe(input.requestId, input.userId);
     if (!described.success) return described;
-    const requested = described.value;
-    const defaults = await this.dependencies.settings.defaults();
-    const needle = input.query.trim().toLowerCase();
-    const memberships = await this.dependencies.members.findByUserId(input.userId);
-    const candidates: ConsentableProject[] = [];
-    for (const member of memberships) {
-      if (requested.projectIds.length > 0 && !requested.projectIds.some((id) => id.equals(member.projectId))) continue;
-      const project = await this.dependencies.projects.findById(member.projectId);
-      if (project === null || project.archivedAt !== null) continue;
-      const name = project.name.value;
-      if (needle !== '' && !name.toLowerCase().includes(needle)) continue;
-      const policy =
-        (await this.dependencies.policies.findByProject(member.projectId)) ?? ProjectAgentPolicy.defaultFor(member.projectId, defaults);
-      let unavailable: ConsentUnavailableReason | null = null;
-      if (policy.mode === 'DISABLED') unavailable = 'project_policy';
-      else if (!policy.allowsClient(requested.client.id)) unavailable = 'client_not_allowed';
-      if (input.policy === 'allowing' && unavailable !== null) continue;
-      candidates.push({ id: member.projectId, name, role: member.role.value, policyMode: policy.mode, unavailable });
-    }
-    const limit = Math.max(1, Math.min(input.limit, AGENT_PAGE_MAX));
-    const { items, next } = keyedPage(candidates, [{ of: (item) => item.name }], (item) => item.id.value, input.after, limit);
-    return { success: true, value: { items, total: candidates.length, next } };
+    const { client, projectIds } = described.value;
+    const subject = { userId: input.userId, agentClientId: client.id, within: projectIds };
+    return { success: true, value: await projectPickerPage(this.dependencies, subject, input) };
   }
 }

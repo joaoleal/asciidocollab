@@ -3,6 +3,7 @@ export * from './problem.dto';
 export * from './common.dto';
 export * from './clients.dto';
 export * from './grants.dto';
+export * from './scope-words';
 export * from './policy.dto';
 export * from './review-items.dto';
 export * from './suggestions.dto';

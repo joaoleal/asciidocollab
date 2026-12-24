@@ -5,10 +5,9 @@ import { Check, X } from 'lucide-react';
 import type { PendingActionDecisionDto, PendingActionDto } from '@asciidocollab/shared';
 import { AgentBadge } from '@/components/agents/agent-badge';
 import { agentFailureMessage } from '@/components/agents/agent-failure-message';
-import { ReauthenticateDialog } from '@/components/agents/reauthenticate-dialog';
+import { needsPassword, ReauthenticateDialog } from '@/components/agents/reauthenticate-dialog';
 import { IconButton } from '@/components/ui/button';
 import { pendingActionsApi } from '@/lib/api/pending-actions';
-import { ApiError } from '@/lib/api/transport';
 import { formatRelativeTime } from '@/lib/format-relative-time';
 import { AskedBy } from './asked-by';
 import { focusNeighbour } from './focus-neighbour';
@@ -40,11 +39,6 @@ function noticeOf({ state, failureReason }: PendingActionDecisionDto): PendingAc
   if (state === 'REJECTED') return { text: 'Rejected. Nothing was changed.', failed: false };
   if (state === 'APPLIED') return { text: 'Approved. The change is made.', failed: false };
   return { text: `Approved, but it was not made: ${failureReason ?? 'nobody knows why.'}`, failed: true };
-}
-
-/** Whether an approval was refused only because the password must be entered again first. */
-function needsPassword(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401 && error.code === 'reauth_required';
 }
 
 /**
@@ -141,7 +135,12 @@ export function PendingActionCard({ action, onDecided }: PendingActionCardProper
           {actsFor} or a project owner {mayReject ? 'can approve' : 'decides'} this.
         </span>
       )}
-      <ReauthenticateDialog open={askingPassword} onOpenChange={setAskingPassword} onReauthenticated={() => void decide('approve')} />
+      <ReauthenticateDialog
+        open={askingPassword}
+        onOpenChange={setAskingPassword}
+        reason="Approving this sends commits to the remote repository, so it needs your password from the last few minutes."
+        onReauthenticated={() => void decide('approve')}
+      />
     </div>
   );
 }

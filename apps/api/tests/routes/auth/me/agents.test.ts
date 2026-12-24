@@ -6,6 +6,7 @@ import {
   AgentStateTransitionError,
   PermissionDeniedError,
   ProjectId,
+  ReauthenticationRequiredError,
   ValidationError,
 } from '@asciidocollab/domain';
 import { ownAgentsRoutes } from '../../../../src/routes/auth/me/agents';
@@ -18,6 +19,7 @@ jest.mock('../../../../src/plugins/require-auth', () => ({
   getAuthenticatedUserId: jest.fn(() => '550e8400-e29b-41d4-a716-446655440001'),
 }));
 
+const OTHER_PROJECT_ID = '550e8400-e29b-41d4-a716-446655440098';
 const MINUTE = { rateLimitMax: 100, rateLimitWindow: 60_000 };
 const listOwnGrants = jest.fn();
 const listOwnGrantProjects = jest.fn();
@@ -25,7 +27,10 @@ const pause = jest.fn();
 const resume = jest.fn();
 const revoke = jest.fn();
 const revokeAll = jest.fn();
-const narrow = jest.fn();
+const changeAccess = jest.fn();
+const listGrantable = jest.fn();
+/** What the session holds. */
+const session: { reauthAt?: number } = {};
 const setEditorRequests = jest.fn();
 const listActivity = jest.fn();
 const listWaiting = jest.fn();
@@ -39,17 +44,21 @@ const declineAll = jest.fn();
 async function buildTestServer() {
   const app = Fastify();
   decorateApp(app, 'config', {
-    agent: { browser: { grantPause: MINUTE, grantResume: MINUTE, grantRevoke: MINUTE, grantRevokeAll: MINUTE, grantNarrow: MINUTE, grantEditorRequests: MINUTE, grantDeclineAll: MINUTE } },
+    agent: { browser: { grantPause: MINUTE, grantResume: MINUTE, grantRevoke: MINUTE, grantRevokeAll: MINUTE, grantAccess: MINUTE, grantEditorRequests: MINUTE, grantDeclineAll: MINUTE } },
   });
   decorateApp(app, 'agent', {
     listOwnGrants: { execute: listOwnGrants },
     listOwnGrantProjects: { execute: listOwnGrantProjects },
     changeOwnGrant: { pause, resume, revoke, revokeAll },
-    narrowGrant: { execute: narrow },
+    changeAccess: { execute: changeAccess },
+    listGrantableProjects: { execute: listGrantable },
     setEditorRequests: { execute: setEditorRequests },
     listAgentActivity: { execute: listActivity },
     listWaitingItems: { execute: listWaiting },
     declineAllForAgent: { execute: declineAll },
+  });
+  app.addHook('onRequest', async (request) => {
+    Object.assign(request, { session });
   });
   await app.register(ownAgentsRoutes);
   await app.register(agentWaitingItemsRoutes);
@@ -249,52 +258,101 @@ describe('POST /auth/me/agents/revoke-all', () => {
 describe('PATCH /auth/me/agents/:grantId', () => {
   const url = `/auth/me/agents/${GRANT_ID}`;
 
-  it('narrows the grant and answers it as stored', async () => {
-    narrow.mockResolvedValue({ success: true, value: grant });
+  afterEach(() => {
+    delete session.reauthAt;
+  });
+
+  it('gives and takes away, and answers the grant as stored', async () => {
+    changeAccess.mockResolvedValue({ success: true, value: grant });
+    session.reauthAt = Date.parse('2026-12-20T12:00:00.000Z');
     const app = await buildTestServer();
     const payload = {
-      projects: [PROJECT_ID],
-      scopes: ['files:read'],
+      addScopes: ['files:write'],
+      removeScopes: ['git:read'],
+      addProjects: [PROJECT_ID],
+      removeProjects: [OTHER_PROJECT_ID],
       paths: ['docs/**'],
       expiresAt: '2026-12-31T00:00:00.000Z',
-      allowRequestsFromEditors: false,
     };
     const response = await app.inject({ method: 'PATCH', url, payload });
     expect(response.statusCode).toBe(200);
     expect(response.json().data.id).toBe(GRANT_ID);
-    expect(narrow).toHaveBeenCalledWith(
+    expect(changeAccess).toHaveBeenCalledWith(
       expect.objectContaining({
         change: {
-          projectIds: [ProjectId.create(PROJECT_ID)],
-          scopes: ['files:read'],
+          addScopes: ['files:write'],
+          removeScopes: ['git:read'],
+          addProjectIds: [ProjectId.create(PROJECT_ID)],
+          removeProjectIds: [ProjectId.create(OTHER_PROJECT_ID)],
           pathPatterns: ['docs/**'],
           expiresAt: new Date('2026-12-31T00:00:00.000Z'),
-          allowRequestsFromEditors: false,
         },
+        reauthenticatedAt: new Date('2026-12-20T12:00:00.000Z'),
       }),
     );
+    await app.close();
+  });
+
+  it('asks for the password when the user entered none in this session', async () => {
+    changeAccess.mockResolvedValue({ success: false, error: new ReauthenticationRequiredError() });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'PATCH', url, payload: { addScopes: ['files:write'] } });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('reauth_required');
+    expect(changeAccess).toHaveBeenCalledWith(expect.objectContaining({ reauthenticatedAt: null }));
     await app.close();
   });
 
   it.each([
     ['nothing to change', {}],
     ['an unknown member', { owner: true }],
-    ['a malformed project id', { projects: ['550e8400-e29b-11d4-a716-446655440002'] }],
+    ['a malformed project id', { addProjects: ['550e8400-e29b-11d4-a716-446655440002'] }],
   ])('refuses %s', async (_what, payload) => {
     const app = await buildTestServer();
     expect(await statusOf(app, { method: 'PATCH', url, payload })).toBe(400);
-    expect(narrow).not.toHaveBeenCalled();
+    expect(changeAccess).not.toHaveBeenCalled();
     await app.close();
   });
 
   it.each([
-    [400, new ValidationError('An agent grant can only be narrowed')],
+    [400, new ValidationError('A chosen project does not allow this agent')],
     [404, new AgentGrantNotFoundError()],
     [409, new AgentStateTransitionError('revoked')],
   ])('answers %i for a refusal', async (status, error) => {
-    narrow.mockResolvedValue({ success: false, error });
+    changeAccess.mockResolvedValue({ success: false, error });
     const app = await buildTestServer();
-    expect(await statusOf(app, { method: 'PATCH', url, payload: { scopes: ['files:read'] } })).toBe(status);
+    expect(await statusOf(app, { method: 'PATCH', url, payload: { removeScopes: ['files:read'] } })).toBe(status);
+    await app.close();
+  });
+});
+
+describe('GET /auth/me/agents/:grantId/available-projects', () => {
+  const url = `/auth/me/agents/${GRANT_ID}/available-projects`;
+
+  it('lists what the agent may be given and until when', async () => {
+    const item = { id: ProjectId.create(PROJECT_ID), name: 'Book', role: 'owner', policyMode: 'ALLOWED', unavailable: null };
+    listGrantable.mockResolvedValue({
+      success: true,
+      value: { items: [item], total: 1, next: null, latestExpiry: new Date('2027-03-20T12:00:00.000Z') },
+    });
+    const app = await buildTestServer();
+    const response = await app.inject({ method: 'GET', url: `${url}?q=boo&policy=all` });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.json()).toEqual({
+      data: [{ id: PROJECT_ID, name: 'Book', role: 'owner', policyMode: 'ALLOWED', unavailable: null }],
+      total: 1,
+      nextCursor: null,
+      latestExpiry: '2027-03-20T12:00:00.000Z',
+    });
+    expect(listGrantable).toHaveBeenCalledWith(expect.objectContaining({ query: 'boo', policy: 'all', after: null, limit: 50 }));
+    await app.close();
+  });
+
+  it('answers another user’s agent as missing', async () => {
+    listGrantable.mockResolvedValue({ success: false, error: new AgentGrantNotFoundError() });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'GET', url })).toBe(404);
     await app.close();
   });
 });

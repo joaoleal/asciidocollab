@@ -42,7 +42,7 @@ reader can check them.
 
 - **Decision**: `apps/api` hosts the OAuth 2.1 authorization server (`/oauth/*`, `/.well-known/*`), the agent interface
   (`/agent/v1/*`) and the token exchange (`/internal/agent/exchange`). Only the first is public: the edge routes neither
-  of the others, and both answer the MCP server alone (D4). The grant logic (create, narrow, revoke, rotate, effective
+  of the others, and both answer the MCP server alone (D4). The grant logic (create, change access, revoke, rotate, effective
   permission) is domain use cases behind ports in `packages/domain/src/ports/agent/`; Prisma adapters in
   `packages/infrastructure`.
 - **Rationale**: Consent needs the browser session, the project membership and the policy, which all live in the API.
@@ -282,7 +282,7 @@ Rewritten on 2026-12-23. The first version offered `/agent/v1` to any agent.
   with its own client id, whose updates are applied to the room's awareness; fields
   `user = { kind: 'agent', agentName, onBehalfOf, color: <agent token> }`, `claimedRanges` (relative position pairs) and
   `openFileNodeId`. Removing the session (close or expiry) sets the state to null, which clients see as a leave.
-  Every end of access (revoke, pause, narrowing, a client suspended or removed, a project that disables agents, the
+  Every end of access (revoke, pause, access taken away, a client suspended or removed, a project that disables agents, the
   instance switch) goes through `StopAgentWork`, which closes the agent's event streams and edit sessions and removes
   the entries. A client cannot publish an agent entry: collab strips one it did not make itself.
 - **Alternatives considered**: Presence through the API's SSE bus only (the editor's participant list and cursors are

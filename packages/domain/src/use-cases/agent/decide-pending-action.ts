@@ -9,6 +9,7 @@ import type { ProjectMember } from '../../entities/project-member';
 import { AgentStateTransitionError } from '../../errors/agent/agent-state-transition';
 import { PendingActionNotFoundError } from '../../errors/agent/pending-action-not-found';
 import { ReauthenticationRequiredError } from '../../errors/auth/reauthentication-required';
+import { isRecentlyReauthenticated } from '../../services/recent-reauthentication';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
 import type { GitOperationInProgressError } from '../../errors/git/git-operation-in-progress';
 import type { AuditLogRepository } from '../../ports/admin/audit-log.repository';
@@ -66,9 +67,6 @@ export interface DecidePendingActionInput {
   /** The request origin. */
   readonly context?: RequestContext;
 }
-
-/** How recently a person must have entered their password to approve an action that needs it: five minutes. */
-export const REAUTHENTICATION_WINDOW_MS = 5 * 60 * 1000;
 
 /** An approved action with the person who approved it. */
 export interface ApprovedAction {
@@ -254,11 +252,9 @@ export class ApprovePendingAction {
     if (!found.success) return found;
     const executor = executors[found.value.kind];
     if (executor === undefined) return { success: false, error: new AgentStateTransitionError(`Nothing runs a ${found.value.kind} action`) };
-    if (executor.needsReauthentication === true) {
-      const at = input.reauthenticatedAt ?? null;
-      const age = at === null ? Number.POSITIVE_INFINITY : clock.now().getTime() - at.getTime();
-      // Checked before the claim, so the action still waits for the person to come back with their password.
-      if (age < 0 || age > REAUTHENTICATION_WINDOW_MS) return { success: false, error: new ReauthenticationRequiredError() };
+    // Checked before the claim, so the action still waits for the person to come back with their password.
+    if (executor.needsReauthentication === true && !isRecentlyReauthenticated(input.reauthenticatedAt ?? null, clock.now())) {
+      return { success: false, error: new ReauthenticationRequiredError() };
     }
     if (executor.writesProjectFiles?.(found.value) === false) return this.run(input, executor);
     // Claimed inside the guard, so that an action git kept from running still waits.

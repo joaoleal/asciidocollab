@@ -16,7 +16,7 @@ function renderDialog(answer: Partial<Response> | Error): jest.Mock {
   if (answer instanceof Error) fetchMock.mockRejectedValue(answer);
   else fetchMock.mockResolvedValue(answer);
   globalThis.fetch = fetchMock;
-  render(<ReauthenticateDialog open onOpenChange={onOpenChange} onReauthenticated={onReauthenticated} />);
+  render(<ReauthenticateDialog open reason="Giving Writer more access needs your password." onOpenChange={onOpenChange} onReauthenticated={onReauthenticated} />);
   return fetchMock;
 }
 
@@ -34,7 +34,7 @@ beforeEach(() => {
 describe('ReauthenticateDialog', () => {
   it('sends the password, then tells the caller and closes', async () => {
     const fetchMock = renderDialog({ ok: true, status: 200, json: async () => ({ reauthenticatedAt: '2026-12-20T12:00:00.000Z' }) });
-    expect(screen.getByRole('dialog', { name: /enter your password again/i })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /enter your password again/i })).toHaveAccessibleDescription('Giving Writer more access needs your password.');
     enter('correct horse');
     await waitFor(() => expect(onReauthenticated).toHaveBeenCalledTimes(1));
     expect(onOpenChange).toHaveBeenCalledWith(false);

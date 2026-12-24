@@ -9,8 +9,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { settingsSection } from "@/components/settings/sections";
 import { usePagedList } from "@/hooks/use-paged-list";
 import { useSettledValue } from "@/hooks/use-settled-value";
-import { agentsApi } from "@/lib/api/agents";
-import type { ConsentableProject } from "@/lib/api/agents";
+import type { ConsentableProject, ConsentableProjectPage } from "@/lib/api/agents";
 import { cn } from "@/lib/utilities";
 
 /** Why a project cannot be chosen, in words. */
@@ -35,10 +34,26 @@ function describeProjectsFailure(error: unknown): string {
   return error instanceof Error && error.message !== "" ? `Could not load your projects: ${error.message}` : "Could not load your projects.";
 }
 
+/** A project as it is chosen: one the agent has already is known by its name alone. */
+type PickedProject = Pick<ConsentableProject, "id" | "name"> & Partial<ConsentableProject>;
+
+/**
+ * Says the person's role in a project and what the project lets agents do.
+ *
+ * @param project - The project, with as much as is known of it.
+ * @returns The words, or null when only its name is known.
+ */
+function standing({ role, policyMode, unavailable }: PickedProject): string | null {
+  if (role === undefined || policyMode === undefined) return null;
+  const reason = unavailable ?? null;
+  const allows = reason === null ? policyMode.toLowerCase().replaceAll("_", " ") : (UNAVAILABLE_WORDS[reason] ?? reason.replaceAll("_", " "));
+  return `${role} · ${allows}`;
+}
+
 /** Props of one project's row. */
 interface ProjectRowProperties {
   /** The project. */
-  project: ConsentableProject;
+  project: PickedProject;
   /** Whether it is chosen. */
   checked: boolean;
   /**
@@ -51,7 +66,9 @@ interface ProjectRowProperties {
 
 /** One project: its tick and name, with the person's role and what the project lets agents do on the right. */
 function ProjectRow({ project, checked, onToggle }: ProjectRowProperties) {
-  const blocked = project.unavailable !== null;
+  const closed = (project.unavailable ?? null) !== null;
+  // What an agent has can be taken away whatever the project's owner decided since.
+  const blocked = closed && !checked;
   return (
     <li className={cn("flex items-start gap-3 px-3 py-2", !blocked && "hover:bg-accent/40")}>
       <input
@@ -67,11 +84,8 @@ function ProjectRow({ project, checked, onToggle }: ProjectRowProperties) {
           {project.name}
         </Label>
         <span className="text-sm text-muted-foreground">
-          {project.role} ·{" "}
-          {project.unavailable === null
-            ? project.policyMode.toLowerCase().replaceAll("_", " ")
-            : (UNAVAILABLE_WORDS[project.unavailable] ?? project.unavailable.replaceAll("_", " "))}
-          {blocked && project.role === "owner" && (
+          {standing(project)}
+          {closed && project.role === "owner" && (
             <>
               {" · "}
               <a
@@ -92,12 +106,19 @@ function ProjectRow({ project, checked, onToggle }: ProjectRowProperties) {
 }
 
 /** The projects chosen so far, by id, with what their rows show. */
-export type ChosenProjects = ReadonlyMap<string, ConsentableProject>;
+export type ChosenProjects = ReadonlyMap<string, PickedProject>;
 
 /** Props of the project picker. */
-interface ConsentProjectPickerProperties {
-  /** The consent request the projects are chosen for. */
-  requestId: string;
+interface AgentProjectPickerProperties {
+  /**
+   * Reads one page of the projects that may be chosen; keep it stable, since a new one starts the list over.
+   *
+   * @param query - Part of a project name.
+   * @param policy - `allowing` for choosable projects only, `all` to also show the others.
+   * @param cursor - The next-page cursor, or null for the first page.
+   * @returns The page.
+   */
+  fetchPage: (query: string, policy: "allowing" | "all", cursor: string | null) => Promise<ConsentableProjectPage>;
   /** What the program is called in a sentence. */
   agentWords: string;
   /** The projects chosen. */
@@ -115,15 +136,15 @@ interface ConsentProjectPickerProperties {
  * projects take the room of a few. A choice outlives the search it was made in, and the chosen ones can be
  * shown by themselves, so nothing is given that the person cannot look over first.
  */
-export function ConsentProjectPicker({ requestId, agentWords, chosen, onChange }: ConsentProjectPickerProperties) {
+export function AgentProjectPicker({ fetchPage, agentWords, chosen, onChange }: AgentProjectPickerProperties) {
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ProjectView>("allowing");
   const search = useSettledValue(query);
   // The chosen ones are shown from what was chosen; the list behind them stays the choosable one.
   const policy = view === "all" ? "all" : "allowing";
   const fetchProjects = useCallback(
-    (cursor: string | null) => agentsApi.consentableProjects(requestId, search, policy, cursor),
-    [requestId, search, policy],
+    (cursor: string | null) => fetchPage(search, policy, cursor),
+    [fetchPage, search, policy],
   );
   const { items, total, hasMore, loading, error, showMore } = usePagedList<ConsentableProject>(fetchProjects, describeProjectsFailure);
 
@@ -136,11 +157,11 @@ export function ConsentProjectPicker({ requestId, agentWords, chosen, onChange }
     [chosen, needle],
   );
   const onlyChosen = view === "selected";
-  const shown = onlyChosen ? chosenShown : items;
-  const choosable = shown.filter((project) => project.unavailable === null);
+  const shown: readonly PickedProject[] = onlyChosen ? chosenShown : items;
+  const choosable = shown.filter((project) => (project.unavailable ?? null) === null);
   const noneAllowing = view === "allowing" && needle === "";
 
-  function toggle(project: ConsentableProject, on: boolean) {
+  function toggle(project: PickedProject, on: boolean) {
     onChange((current) => {
       const next = new Map(current);
       if (on) next.set(project.id, project);

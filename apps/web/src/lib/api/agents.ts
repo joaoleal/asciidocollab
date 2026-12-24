@@ -7,10 +7,10 @@ import type {
   AgentConsentDto,
   AgentRequestDto,
   AgentWaitingItemsDto,
+  ChangeAgentAccessInput,
   ConnectAgentDto,
   DeclineAllForAgentBody,
   DeclineAllForAgentResultDto,
-  NarrowAgentGrantInput,
   RequestAgentClientInput,
 } from '@asciidocollab/shared';
 import { apiRequest } from '@/lib/api/transport';
@@ -177,13 +177,33 @@ export const agentsApi = {
   },
 
   /**
-   * Takes access away from one grant; the server refuses anything that would add some.
+   * Lists one page of the projects one of the user's agents may be given, those it has among them.
    *
-   * @param grantId - Which of the user's grants to narrow.
-   * @param change - What is left; members not given stay.
+   * @param grantId - One of the user's grants.
+   * @param query - Part of a project name.
+   * @param policy - `allowing` for choosable projects only, `all` to also show the others.
+   * @param cursor - The next-page cursor, or null for the first page.
+   * @returns The page, with the latest end the access may be given.
+   */
+  async availableProjects(
+    grantId: string,
+    query: string,
+    policy: 'allowing' | 'all',
+    cursor: string | null,
+  ): Promise<ConsentableProjectPage & { latestExpiry: string }> {
+    const parameters = new URLSearchParams({ q: query, policy });
+    if (cursor !== null) parameters.set('cursor', cursor);
+    return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}/available-projects?${parameters.toString()}`);
+  },
+
+  /**
+   * Gives one agent access and takes some away; the server asks for the password again before it gives any.
+   *
+   * @param grantId - Which of the user's grants to change.
+   * @param change - What is added and removed; members not given stay.
    * @returns The grant as changed.
    */
-  async narrowGrant(grantId: string, change: NarrowAgentGrantInput): Promise<{ data: ChangedGrant }> {
+  async changeAccess(grantId: string, change: ChangeAgentAccessInput): Promise<{ data: ChangedGrant }> {
     return apiRequest(`/auth/me/agents/${encodeURIComponent(grantId)}`, { method: 'PATCH', body: JSON.stringify(change) });
   },
 

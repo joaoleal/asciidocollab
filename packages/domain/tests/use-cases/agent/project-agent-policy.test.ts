@@ -8,7 +8,7 @@ import {
   AgentPolicyGitFallback,
   AgentPolicyNeedsGitError,
   AUDIT_AGENT_DISCONNECTED_BY_OWNER,
-  AUDIT_AGENT_GRANT_NARROWED,
+  AUDIT_AGENT_ACCESS_CHANGED,
   AUDIT_AGENT_INSTANCE_SETTING_CHANGED,
   AUDIT_AGENT_PENDING_ACTION_CANCELLED,
   AUDIT_AGENT_POLICY_CHANGED,
@@ -517,7 +517,7 @@ describe('DisconnectAgentFromProjectUseCase', () => {
     expect(world.events.published).toEqual([{ projectId: PROJECT.value, event: { type: 'agents-changed' } }]);
   });
 
-  it('lets the grant’s user narrow it, without a notice', async () => {
+  it('lets the grant’s user take the project away, without a notice', async () => {
     const world = await policyWorld();
     const grant = await connect(world, VIEWER, [PROJECT, OTHER_PROJECT]);
     const result = await new DisconnectAgentFromProjectUseCase(world.agents).execute({
@@ -526,8 +526,8 @@ describe('DisconnectAgentFromProjectUseCase', () => {
       grantId: grant.id,
     });
     if (!result.success) throw result.error;
-    expect(result.value.projects.find((row) => row.projectId.equals(PROJECT))?.removedReason).toBe('USER_NARROWED');
-    expect(await actions(world)).toContain(AUDIT_AGENT_GRANT_NARROWED);
+    expect(result.value.projects.find((row) => row.projectId.equals(PROJECT))?.removedReason).toBe('USER_REMOVED');
+    expect(await actions(world)).toContain(AUDIT_AGENT_ACCESS_CHANGED);
     expect(await world.notifications.countUnread(VIEWER)).toBe(0);
   });
 

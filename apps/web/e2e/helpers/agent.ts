@@ -452,6 +452,23 @@ export async function openAgentRow(row: Locator, tab: 'Access' | 'Projects' | 'A
 }
 
 /**
+ * Opens the dialog that changes what an agent may do, on the account page.
+ *
+ * @param page - The account page's Connected agents section.
+ * @param agentName - The agent to change.
+ * @returns The dialog, with the agent's projects read.
+ */
+export async function openChangeAccess(page: Page, agentName: string): Promise<Locator> {
+  await page.goto('/dashboard/account?section=agents');
+  const row = page.getByRole('listitem', { name: agentName });
+  await openAgentRow(row, 'Access');
+  await row.getByRole('button', { name: 'Change access' }).click();
+  const dialog = page.getByRole('dialog', { name: `Change access of ${agentName}` });
+  await expect(dialog.getByRole('group', { name: 'Projects' }).getByRole('checkbox', { checked: true }).first()).toBeVisible();
+  return dialog;
+}
+
+/**
  * Revokes an agent on the account page, where it then stands among the revoked ones only.
  *
  * @param page - The account page's Connected agents section.

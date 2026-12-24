@@ -410,14 +410,49 @@ const projects: Route = async (url) =>
     ? json({ data: [{ id: 'p2', name: 'Articles', removedAt: null }], total: 2, nextCursor: null })
     : json({ data: [{ id: 'p1', name: 'Book', removedAt: null }], total: 2, nextCursor: 'p1' });
 
-/** Opens the dialog that narrows the first agent, with its projects read. */
-async function openNarrowing(): Promise<HTMLElement> {
+/** What the first agent may be given: a project it has, another it has, and one it lacks. */
+const available: Route = async () =>
+  json({
+    data: ['Articles', 'Book', 'Handbook'].map((name) => ({
+      id: { Articles: 'p2', Book: 'p1' }[name] ?? 'p3',
+      name,
+      role: 'owner',
+      policyMode: 'ALLOWED',
+      unavailable: null,
+    })),
+    total: 3,
+    nextCursor: null,
+    latestExpiry: '2027-06-01T00:00:00.000Z',
+  });
+
+/** One project the agent has, whose owner turned agents off since. */
+const closedProject: Route = async () =>
+  json({
+    data: [{ id: 'p1', name: 'Book', role: 'editor', policyMode: 'DISABLED', unavailable: 'project_policy' }],
+    total: 1,
+    nextCursor: null,
+    latestExpiry: '2027-06-01T00:00:00.000Z',
+  });
+
+/** What the dialog reads as it opens. */
+const ACCESS_ROUTES = { '/auth/me/agents/g1/projects': projects, '/auth/me/agents/g1/available-projects': available };
+
+/** Opens the dialog that changes the first agent's access, with its projects read. */
+async function openAccess(): Promise<HTMLElement> {
   const writer = await writerRow();
   toggle(writer);
-  fireEvent.click(within(writer).getByRole('button', { name: /^Reduce access/ }));
+  fireEvent.click(within(writer).getByRole('button', { name: /^Change access/ }));
   const dialog = await screen.findByRole('dialog');
-  await within(dialog).findByRole('checkbox', { name: 'Articles' });
+  await within(dialog).findByRole('checkbox', { name: 'Handbook' });
   return dialog;
+}
+
+/** The button that saves the change. */
+const saveIn = (dialog: HTMLElement): HTMLElement => within(dialog).getByRole('button', { name: 'Change access' });
+
+/** Ticks or clears boxes of the dialog. */
+function flip(dialog: HTMLElement, ...names: string[]): void {
+  for (const name of names) fireEvent.click(within(dialog).getByRole('checkbox', { name }));
 }
 
 /** Opens the dialog that declines everything the first agent proposed. */
@@ -480,74 +515,146 @@ describe('an agent’s activity', () => {
   });
 });
 
-describe('taking access away from an agent', () => {
+describe('changing what an agent may do', () => {
   const PATH = '/auth/me/agents/g1';
+  const PASSWORD_NEEDED = { error: { code: 'reauth_required', message: 'Enter your password again to give this agent more access' } };
 
-  it('sends only what changed and shows the grant as narrowed', async () => {
-    const fetchMock = serve({
-      '/auth/me/agents/g1/projects': projects,
-      [PATH]: async () => json({ data: { ...GRANT, scopes: ['files:read'], expiresAt: '2027-02-01T23:59:59.000Z' } }),
-    });
-    const dialog = await openNarrowing();
-    const save = within(dialog).getByRole('button', { name: 'Reduce access' });
-    expect(save).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Suggest changes and comment' }));
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Articles' }));
-    fireEvent.click(save);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(bodyTo(fetchMock, PATH)).toEqual({ scopes: ['files:read'], projects: ['p1'] });
-    const narrowed = screen.getByRole('listitem', { name: 'Writer' });
-    expect(narrowed).toHaveTextContent(/Only reads · 1 project/);
-    expect(fact(narrowed, 'May not')).toHaveTextContent('suggest changes and comment');
+  it('offers every permission and project, with what the agent has ticked', async () => {
+    serve(ACCESS_ROUTES);
+    const dialog = await openAccess();
+    const ticked = within(dialog).getAllByRole('checkbox', { checked: true }).map((box) => box.getAttribute('id'));
+    expect(ticked).toHaveLength(4);
+    for (const name of ['Read files', 'Suggest changes and comment', 'Book', 'Articles']) {
+      expect(within(dialog).getByRole('checkbox', { name })).toBeChecked();
+    }
+    for (const name of ['Edit files directly', 'Delete and move files', 'Handbook']) {
+      expect(within(dialog).getByRole('checkbox', { name })).not.toBeChecked();
+    }
+    expect(within(dialog).getByLabelText('Only these paths')).toHaveValue('docs/**');
+    expect(tooltipOf(saveIn(dialog))).toMatch(/Change something first/);
   });
 
-  it('limits a whole-project grant to paths, and lets a limited one only lose paths', async () => {
+  it('takes away at once, sending only what changed, without asking for a password', async () => {
     const fetchMock = serve({
-      '/auth/me/agents': async () => json({ data: [{ ...GRANT, pathPatterns: [] }], total: 1, nextCursor: null, counts: COUNTS }),
-      '/auth/me/agents/g1/projects': projects,
-      [PATH]: async () => json({ data: GRANT }),
+      ...ACCESS_ROUTES,
+      [PATH]: async () => json({ data: { ...GRANT, scopes: ['files:read'] } }),
     });
-    const dialog = await openNarrowing();
-    fireEvent.change(within(dialog).getByLabelText(/Only these paths/), { target: { value: 'docs/**\n\n images/** ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Reduce access' }));
+    const dialog = await openAccess();
+    flip(dialog, 'Suggest changes and comment', 'Articles');
+    expect(within(dialog).queryByRole('region', { name: 'What you are adding' })).toBeNull();
+    fireEvent.click(saveIn(dialog));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(bodyTo(fetchMock, PATH)).toEqual({ paths: ['docs/**', 'images/**'] });
+    expect(bodyTo(fetchMock, PATH)).toEqual({ removeScopes: ['review:write'], removeProjects: ['p2'] });
+    const changed = screen.getByRole('listitem', { name: 'Writer' });
+    expect(changed).toHaveTextContent(/Only reads · 1 project/);
+    expect(fact(changed, 'May not')).toHaveTextContent('suggest changes and comment');
   });
 
-  it('does not let every permission, project or path go', async () => {
-    serve({ '/auth/me/agents/g1/projects': projects });
-    const dialog = await openNarrowing();
-    const save = within(dialog).getByRole('button', { name: 'Reduce access' });
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'docs/**' }));
-    expect(tooltipOf(save)).toMatch(/Keep at least one path/);
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'docs/**' }));
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Book' }));
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Articles' }));
-    expect(tooltipOf(save)).toMatch(/Keep at least one project/);
+  it('lists what is added, asks for the password, then gives it', async () => {
+    let confirmed = false;
+    const fetchMock = serve({
+      ...ACCESS_ROUTES,
+      [PATH]: async () => (confirmed ? json({ data: { ...GRANT, scopes: [...GRANT.scopes, 'files:write'] } }) : json(PASSWORD_NEEDED, 401)),
+      '/auth/reauthenticate': async () => {
+        confirmed = true;
+        return json({ reauthenticatedAt: '2027-01-02T10:00:00.000Z' });
+      },
+    });
+    const dialog = await openAccess();
+    flip(dialog, 'Edit files directly', 'Handbook');
+    fireEvent.change(within(dialog).getByLabelText('Only these paths'), { target: { value: 'docs/**\n\n images/** ' } });
+    fireEvent.change(within(dialog).getByLabelText('Access ends on'), { target: { value: '2027-04-15' } });
+    const adding = within(dialog).getByRole('region', { name: 'What you are adding' });
+    expect(within(adding).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Edit files directly',
+      'Project Handbook',
+      'Paths: images/**',
+      expect.stringMatching(/^Access until /),
+    ]);
+    expect(adding).toHaveTextContent('This needs your password.');
+
+    fireEvent.click(saveIn(dialog));
+    const password = await screen.findByLabelText('Password');
+    fireEvent.change(password, { target: { value: 'correct horse' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm password' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(callsTo(fetchMock, PATH)).toHaveLength(2);
+    expect(bodyTo(fetchMock, PATH)).toEqual({
+      addScopes: ['files:write'],
+      addProjects: ['p3'],
+      paths: ['docs/**', 'images/**'],
+      expiresAt: expect.stringMatching(/^2027-04-1[56]T/),
+    });
+    expect(screen.getByRole('listitem', { name: 'Writer' })).toHaveTextContent(/Makes changes itself · 3 projects/);
+  });
+
+  it.each([
+    ['whole projects instead of some paths', '', 'Whole projects, not only docs/**'],
+    ['a folder inside one it has', 'docs/api/**', null],
+  ])('tells apart more paths from fewer: %s', async (_case, paths, words) => {
+    serve(ACCESS_ROUTES);
+    const dialog = await openAccess();
+    fireEvent.change(within(dialog).getByLabelText('Only these paths'), { target: { value: paths } });
+    const adding = within(dialog).queryByRole('region', { name: 'What you are adding' });
+    if (words === null) expect(adding).toBeNull();
+    else expect(adding).toHaveTextContent(words);
+    expect(saveIn(dialog)).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('changes nothing when the password step is cancelled, and keeps what was ticked', async () => {
+    serve({ ...ACCESS_ROUTES, [PATH]: async () => json(PASSWORD_NEEDED, 401) });
+    const dialog = await openAccess();
+    flip(dialog, 'Edit files directly');
+    fireEvent.click(saveIn(dialog));
+    const asked = await screen.findByTestId('reauthenticate-dialog');
+    fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByTestId('reauthenticate-dialog')).toBeNull());
+    expect(within(dialog).getByRole('checkbox', { name: 'Edit files directly' })).toBeChecked();
+  });
+
+  it('does not let every permission or project go', async () => {
+    serve(ACCESS_ROUTES);
+    const dialog = await openAccess();
+    flip(dialog, 'Book', 'Articles');
+    expect(tooltipOf(saveIn(dialog))).toMatch(/Leave at least one project/);
+    flip(dialog, 'Read files', 'Suggest changes and comment');
+    expect(tooltipOf(saveIn(dialog))).toMatch(/Leave at least one permission/);
+  });
+
+  it('lets a project go whose owner turned agents off since', async () => {
+    serve({ ...ACCESS_ROUTES, '/auth/me/agents/g1/available-projects': closedProject });
+    const writer = await writerRow();
+    toggle(writer);
+    fireEvent.click(within(writer).getByRole('button', { name: /^Change access/ }));
+    const book = await within(await screen.findByRole('dialog')).findByRole('checkbox', { name: 'Book' });
+    expect(book).toBeEnabled();
+    fireEvent.click(book);
+    expect(book).toBeDisabled();
   });
 
   it.each<[string, Route]>([
-    ['the server refuses', async () => json({ error: { code: 'VALIDATION_ERROR', message: 'Narrowing cannot add a scope' } }, 400)],
+    ['the server refuses', async () => json({ error: { code: 'VALIDATION_ERROR', message: 'A chosen project does not allow this agent' } }, 400)],
     ['the network fails', async () => {
         throw new Error('offline');
       }],
   ])('keeps the dialog open and says why when %s', async (_case, route) => {
-    serve({ '/auth/me/agents/g1/projects': projects, [PATH]: route });
-    const dialog = await openNarrowing();
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Reduce access' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not reduce its access/);
+    serve({ ...ACCESS_ROUTES, [PATH]: route });
+    const dialog = await openAccess();
+    flip(dialog, 'Read files');
+    fireEvent.click(saveIn(dialog));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not change its access/);
   });
 
-  it('says its projects could not be read, and still narrows the rest', async () => {
+  it('says its projects could not be read, and still changes the rest', async () => {
     serve({ '/auth/me/agents/g1/projects': async () => json({}, 500) });
     const writer = await writerRow();
     toggle(writer);
-    fireEvent.click(within(writer).getByRole('button', { name: /^Reduce access/ }));
+    fireEvent.click(within(writer).getByRole('button', { name: /^Change access/ }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
-    expect(within(dialog).getByRole('button', { name: 'Reduce access' })).not.toHaveAttribute('aria-disabled', 'true');
+    flip(dialog, 'Read files');
+    expect(saveIn(dialog)).not.toHaveAttribute('aria-disabled', 'true');
   });
 });
 
@@ -599,7 +706,7 @@ describe('who may ask an agent for work', () => {
     toggle(writer);
     expect(within(writer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Projects (2)', 'Activity']);
     expect(await within(writer).findByText('Book')).toBeInTheDocument();
-    for (const name of ['Allow only me', 'Reduce access', 'Revoke', 'Pause']) expect(within(writer).queryByRole('button', { name })).toBeNull();
+    for (const name of ['Allow only me', 'Change access', 'Revoke', 'Pause']) expect(within(writer).queryByRole('button', { name })).toBeNull();
     expect(within(writer).getByRole('button', { name: 'Decline all it proposed' })).toBeInTheDocument();
   });
 });

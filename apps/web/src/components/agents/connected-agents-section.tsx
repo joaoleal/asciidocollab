@@ -16,7 +16,7 @@ import { AgentActivityPanel } from "@/components/agents/agent-activity-panel";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
 import { SCOPE_WORDS, accessLevel, permissionSentence } from "@/components/agents/agent-permissions";
 import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
-import { NarrowAgentDialog } from "@/components/agents/narrow-agent-dialog";
+import { ChangeAccessDialog } from "@/components/agents/change-access-dialog";
 import { agentsApi } from "@/lib/api/agents";
 import { usePagedList } from "@/hooks/use-paged-list";
 import { formatRelativeTime } from "@/lib/format-relative-time";
@@ -262,7 +262,7 @@ function GrantRow({ grant, open, onToggle, onChanged, onRevoked }: GrantRowPrope
   const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | "requests" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<GrantView | null>(null);
-  const [dialog, setDialog] = useState<"narrow" | "decline-all" | "revoke" | null>(null);
+  const [dialog, setDialog] = useState<"access" | "decline-all" | "revoke" | null>(null);
   const revoked = grant.state === "REVOKED";
   const shownView = view ?? (revoked ? "projects" : "access");
   const exception = exceptionWords(grant);
@@ -367,10 +367,10 @@ function GrantRow({ grant, open, onToggle, onChanged, onRevoked }: GrantRowPrope
                 size="compact"
                 variant="outline"
                 opens="dialog"
-                tooltip="Take away permissions, projects, paths or time. Giving something back needs a new consent."
-                onClick={() => setDialog("narrow")}
+                tooltip="Give it more, or take away permissions, projects, paths or time"
+                onClick={() => setDialog("access")}
               >
-                Reduce access
+                Change access
               </Button>
             )}
             <Button
@@ -396,11 +396,11 @@ function GrantRow({ grant, open, onToggle, onChanged, onRevoked }: GrantRowPrope
           </div>
         </div>
       )}
-      {dialog === "narrow" && (
-        <NarrowAgentDialog
+      {dialog === "access" && (
+        <ChangeAccessDialog
           grant={grant}
           onClose={() => setDialog(null)}
-          onNarrowed={(changed, projectCount) => {
+          onChanged={(changed, projectCount) => {
             setDialog(null);
             onChanged({ ...grant, ...changed, projectCount });
           }}

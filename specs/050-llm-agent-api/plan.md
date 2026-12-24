@@ -287,7 +287,7 @@ packages/
 │   ├── ports/content/svg-validator.ts
 │   ├── ports/notification/          # NotificationRepository
 │   ├── use-cases/agent/             # authenticate-request, authorize-stream-event, recheck-stream, report-changes,
-│   │                                #   consent, token, refresh, clients, revoke, narrow, pause, read, search,
+│   │                                #   consent, token, refresh, clients, revoke, change access, pause, read, search,
 │   │                                #   propose, edit, create, upload, delete/move, git, sessions, decline-all
 │   ├── use-cases/review/            # + accept/undo-accept/reject suggestions, mentions, agent requests
 │   ├── use-cases/notifications/

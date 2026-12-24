@@ -45,7 +45,7 @@ export {
   AGENT_GRANT_USE_RECORD_INTERVAL_MS,
   grantPathPatterns,
   type AgentGrantIssue,
-  type AgentGrantNarrowing,
+  type AgentGrantAccessChange,
   type AgentGrantProject,
   type AgentGrantProjectData,
   type AgentGrantData,

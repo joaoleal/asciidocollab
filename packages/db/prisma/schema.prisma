@@ -169,7 +169,7 @@ enum AgentGrantRevokedReason {
 enum AgentGrantProjectRemovedReason {
   MEMBER_REMOVED
   OWNER_DISCONNECTED
-  USER_NARROWED
+  USER_REMOVED
 }
 
 enum AgentTokenKind {
@@ -1008,7 +1008,7 @@ model AgentGrant {
   @@map("agent_grants")
 }
 
-// A project a grant reaches. A removed row is kept for the audit trail and never restored.
+// A project a grant reaches. A removed row is kept for the audit trail; the grant's user may give the project back.
 model AgentGrantProject {
   grantId       String                          @db.Uuid
   projectId     String                          @db.Uuid

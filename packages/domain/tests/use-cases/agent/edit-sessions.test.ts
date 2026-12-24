@@ -155,7 +155,7 @@ describe('OpenEditSession', () => {
     it('is refused to a session that goes on after its agent lost both rights', async () => {
       const world = await sessionWorld();
       const sessionId = await opened(world);
-      await world.grants.change(GRANT, (stored) => stored.narrow({ scopes: ['files:read'] }, world.clock.now()));
+      await world.grants.change(GRANT, (stored) => stored.changeAccess({ scopes: ['files:read'] }, world.clock.now()));
       const change = { projectId: PROJECT, sessionId, activity: null };
       expect(reasonOf(await world.update.execute(REQUEST, { ...change, regions: [section(world.chapter, '_two')] }))).toBe('scope');
       expect(await world.update.execute(REQUEST, { ...change, regions: [] })).toMatchObject({ success: true });
@@ -164,7 +164,7 @@ describe('OpenEditSession', () => {
     it('ends for an agent that lost both rights as soon as its session changes', async () => {
       const world = await sessionWorld();
       const sessionId = await opened(world, { regions: [section(world.chapter, '_two')] });
-      await world.grants.change(GRANT, (stored) => stored.narrow({ scopes: ['files:read'] }, world.clock.now()));
+      await world.grants.change(GRANT, (stored) => stored.changeAccess({ scopes: ['files:read'] }, world.clock.now()));
       await world.update.execute(REQUEST, { projectId: PROJECT, sessionId, regions: null, activity: 'READING' });
       expect(await claimsShown(world)).toEqual([{ activity: 'READING', lines: [] }]);
     });

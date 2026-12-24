@@ -136,7 +136,16 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
       if (row === null) return null;
       const stored = toDomain(row);
       const changed = apply(stored);
-      if (changed !== stored) await this.store(transaction, changed, {});
+      if (changed === stored) return changed;
+      // Only here is a project that left known to be given back, and not just missing its removal in an old copy.
+      const restored = stored.projects.filter((row) => row.removedAt !== null && changed.coversProject(row.projectId));
+      if (restored.length > 0) {
+        await transaction.agentGrantProject.updateMany({
+          where: { grantId: id.value, projectId: { in: restored.map((row) => row.projectId.value) } },
+          data: { removedAt: null, removedReason: null },
+        });
+      }
+      await this.store(transaction, changed, {});
       return changed;
     });
   }
@@ -434,7 +443,7 @@ export class PrismaAgentGrantRepository implements AgentGrantRepository {
     }
     for (const [index, row] of grant.projects.entries()) {
       const rowData = { removedAt: row.removedAt, removedReason: row.removedReason };
-      // A removal is permanent: a copy loaded before it was stored must not clear it.
+      // A copy loaded before a removal was stored must not clear it; `change` clears one that is given back.
       if (row.removedAt === null) {
         await transaction.agentGrantProject.createMany({
           data: [{ grantId: grant.id.value, projectId: row.projectId.value, createdAt: new Date(createdAt.getTime() + index) }],

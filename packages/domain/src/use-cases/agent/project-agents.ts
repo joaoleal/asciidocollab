@@ -1,5 +1,5 @@
 import type { AgentGrantState } from '@asciidocollab/primitives';
-import { AUDIT_AGENT_DISCONNECTED_BY_OWNER, AUDIT_AGENT_GRANT_NARROWED } from '../../audit-actions';
+import { AUDIT_AGENT_DISCONNECTED_BY_OWNER, AUDIT_AGENT_ACCESS_CHANGED } from '../../audit-actions';
 import type { AgentGrant } from '../../entities/agent/agent-grant';
 import { AgentGrantNotFoundError } from '../../errors/agent/agent-grant-not-found';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
@@ -174,7 +174,7 @@ export interface DisconnectAgentFromProjectCommand {
 
 /**
  * Takes one project out of a grant: an owner disconnecting someone's agent from the project, or the
- * grant's user narrowing it. The grant's other projects stay; its streams on this project close at
+ * grant's user taking it away. The grant's other projects stay; its streams on this project close at
  * once; a grant left with no project is revoked. The member is told when an owner did it.
  */
 export class DisconnectAgentFromProjectUseCase {
@@ -211,7 +211,7 @@ export class DisconnectAgentFromProjectUseCase {
       );
       return { success: false, error: new PermissionDeniedError('Permission denied', 'AgentGrant', grantId.value, 'not_owner') };
     }
-    const reason = own ? 'USER_NARROWED' : 'OWNER_DISCONNECTED';
+    const reason = own ? 'USER_REMOVED' : 'OWNER_DISCONNECTED';
     const now = clock.now();
     const changed = await grants.change(grantId, (stored) => stored.removeProject(projectId, reason, now));
     if (changed === null) return { success: false, error: new AgentGrantNotFoundError() };
@@ -222,7 +222,7 @@ export class DisconnectAgentFromProjectUseCase {
       {
         actorId,
         projectId,
-        action: own ? AUDIT_AGENT_GRANT_NARROWED : AUDIT_AGENT_DISCONNECTED_BY_OWNER,
+        action: own ? AUDIT_AGENT_ACCESS_CHANGED : AUDIT_AGENT_DISCONNECTED_BY_OWNER,
         resourceType: 'AgentGrant',
         resourceId: grantId.value,
         metadata: { reason, userId: grant.userId.value, agentClientId: grant.agentClientId.value },

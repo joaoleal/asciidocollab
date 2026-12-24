@@ -272,7 +272,7 @@ model {
       }
       agentAccountRoutes = module 'Agent account routes' {
         summary 'Connected agents, notifications, consent, policy, review queue.'
-        description 'Under /auth/me and /projects: connected agents, their activity and narrowing, notifications, the consent picker, asking an administrator for a program (GET tells where it stands, only POST stores a request), the project agent policy, suggestions and pending actions (each with the new image a binary suggestion or request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval needs within five minutes.'
+        description 'Under /auth/me and /projects: connected agents, their activity and changing their access, notifications, the consent picker, asking an administrator for a program (GET tells where it stands, only POST stores a request), the project agent policy, suggestions and pending actions (each with the new image a binary suggestion or request would write, served sandboxed) and decline-all; POST /auth/reauthenticate, which a push approval and giving an agent more access need within five minutes.'
       }
       streamRegistry = module 'Stream registry' {
         summary 'Open agent streams, closed on revocation.'
