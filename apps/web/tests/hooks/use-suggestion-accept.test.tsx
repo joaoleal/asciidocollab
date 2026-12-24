@@ -44,6 +44,13 @@ afterEach(() => jest.useRealTimers());
 /** The answer to accepting one suggestion, whose range is its id. */
 const accepted = (id: string) => ({ accepted: [{ id, fileId: 'f1', range: id, text: 'n', replaced: 'o' }], acceptedFiles: [], outdated: [], skipped: [] });
 
+/** Whether the browser would ask before leaving the page now. */
+function asksBeforeLeaving(): boolean {
+  const event = new Event('beforeunload', { cancelable: true });
+  globalThis.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 /** Stands where a promise's own resolver goes. */
 function unset(): void {}
 
@@ -179,6 +186,7 @@ describe('accepting', () => {
     expect(taken).toHaveLength(20);
     expect(result.current.notice).toEqual({ kind: 'undoing', undone: 4000, total: 5000, error: null });
     expect(result.current.busy).toBe(true);
+    expect(asksBeforeLeaving()).toBe(true);
     const calls = fetchMock.mock.calls.length;
     await act(() => jest.advanceTimersByTimeAsync(59_000));
     expect(fetchMock).toHaveBeenCalledTimes(calls);
@@ -188,6 +196,7 @@ describe('accepting', () => {
     });
     expect(taken.toReversed().flat()).toEqual(ids);
     expect(result.current.notice).toEqual({ kind: 'undone', undone: 5000, left: 0, error: null });
+    expect(asksBeforeLeaving()).toBe(false);
     expect(result.current.busy).toBe(false);
   });
 
@@ -207,6 +216,7 @@ describe('accepting', () => {
     const calls = fetchMock.mock.calls.length;
     unmount();
     await undoing;
+    expect(asksBeforeLeaving()).toBe(false);
     expect(jest.getTimerCount()).toBe(0);
     expect(fetchMock).toHaveBeenCalledTimes(calls);
   });

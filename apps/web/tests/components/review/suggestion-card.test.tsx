@@ -250,14 +250,27 @@ describe('the notice of a decision', () => {
     expect(screen.getByRole('button', { name: 'Accept suggestion' })).toBeEnabled();
   });
 
+  it('has no Close from the moment an undo starts, since the decisions wait for it', async () => {
+    const undone = Promise.withResolvers<Partial<Response>>();
+    fetchMock.mockResolvedValueOnce(answer(APPLIED)).mockReturnValueOnce(undone.promise);
+    show(suggestionDto());
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept suggestion' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Undo' })));
+    expect(screen.getByTestId('suggestion-notice')).toHaveTextContent('Undoing');
+    expect(screen.queryByRole('button', { name: 'Close notice' })).toBeNull();
+    await act(async () => undone.resolve(answer({ undone: 1, left: [] })));
+    expect(screen.getByRole('button', { name: 'Close notice' })).toBeInTheDocument();
+  });
+
   it('says the undo is still running while the server asks to wait', async () => {
     const limited = { ok: false, status: 429, json: async () => ({ error: { code: 'RATE_LIMITED', message: 'Too many requests', retryAfter: 60 } }) };
     fetchMock.mockResolvedValueOnce(answer(APPLIED)).mockResolvedValueOnce(limited);
     show(suggestionDto());
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Accept suggestion' })));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Undo' })));
-    expect(screen.getByTestId('suggestion-notice')).toHaveTextContent('Undoing: 0 of 1 change taken back. The rest follow as soon as the server allows.');
+    expect(screen.getByTestId('suggestion-notice')).toHaveTextContent('Undoing: 0 of 1 change taken back. Keep this page open until the rest is done.');
     expect(screen.getByRole('button', { name: 'Undo' })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByRole('button', { name: 'Close notice' })).toBeNull();
   });
 
   it('stands in the dialog that hosts it, and only there', async () => {

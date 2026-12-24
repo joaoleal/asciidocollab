@@ -177,6 +177,15 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
     };
   }, []);
 
+  // Leaving the page would end an undo half done, so the browser asks first.
+  const undoing = notice?.kind === 'undoing';
+  useEffect(() => {
+    if (!undoing) return;
+    const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
+    globalThis.addEventListener('beforeunload', askFirst);
+    return () => globalThis.removeEventListener('beforeunload', askFirst);
+  }, [undoing]);
+
   const dismiss = useCallback(() => {
     endOffer();
     setNotice(null);
@@ -247,6 +256,7 @@ export function useSuggestionAccept(projectId: string, onDecided?: () => void): 
         const changes = undoable.current;
         if (changes.length === 0) return;
         endOffer();
+        setNotice({ kind: 'undoing', undone: 0, total: changes.length, error: null });
         // The last ones go first, as the server does within a request, so neighbouring changes come apart in order.
         const batches = inUndoBatches(changes).toReversed();
         const { signal } = leaving.current;

@@ -32,7 +32,7 @@ function describe(notice: DecisionNotice): string {
       return `${plural(notice.rejected, 'suggestion')} rejected${skipped}.`;
     }
     case 'undoing': {
-      return `Undoing: ${notice.undone} of ${plural(notice.total, 'change')} taken back. The rest follow as soon as the server allows.`;
+      return `Undoing: ${notice.undone} of ${plural(notice.total, 'change')} taken back. Keep this page open until the rest is done.`;
     }
     case 'undone': {
       const left = notice.left > 0 ? `, ${notice.left} left because the text changed since` : '';
@@ -56,7 +56,8 @@ function NoticeContent({ decisions }: { decisions: SuggestionDecisions }) {
           Undo
         </Button>
       )}
-      <IconButton size="compact" variant="ghost" label="Close notice" icon={<X />} onClick={dismiss} />
+      {/* Every other decision waits for an undo, so what says why stays. */}
+      {notice.kind !== 'undoing' && <IconButton size="compact" variant="ghost" label="Close notice" icon={<X />} onClick={dismiss} />}
     </div>
   );
 }
