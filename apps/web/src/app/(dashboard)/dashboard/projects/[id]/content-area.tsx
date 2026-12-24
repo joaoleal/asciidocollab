@@ -195,7 +195,8 @@ export function ContentArea({
   // consumed on the theme-file branch, but computing it here keeps the branch a plain render.
   const { settings: themeSettings, enabledExtensions } = useThemeSettings(projectId);
 
-  if (selectedFile === null) {
+  // A file that is gone (its selection is about to be cleared) or a folder has no text to edit.
+  if (selectedFile === null || selectedFile.nodeType === 'folder' || contentState.notFound) {
     return <p className="text-muted-foreground text-sm p-4">Select a file from the tree to view its content.</p>;
   }
   if (contentState.isLoading || collabPending) {

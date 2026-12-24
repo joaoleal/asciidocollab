@@ -716,6 +716,25 @@ describe('ProjectEditorLayout', () => {
       expect(screen.queryByText(/error/i)).not.toBeInTheDocument();
     });
 
+    it.each([
+      ['a file that is gone', { nodeId: 'gone-1', nodeName: 'gone.adoc', path: '/gone.adoc', nodeType: 'file' }, true],
+      ['a theme that is gone', { nodeId: 'gone-2', nodeName: 'gone-theme.yml', path: '/gone-theme.yml', nodeType: 'file' }, true],
+      ['a folder', { nodeId: 'folder-1', nodeName: 'chapters', path: '/chapters', nodeType: 'folder' }, false],
+    ])('never shows an editor for %s', async (_what, selectedFile, notFound) => {
+      jest.requireMock('@/hooks/use-file-selection').useFileSelection.mockReturnValue({
+        selectedFile,
+        contentState: { content: null, isLoading: false, error: null, isBinary: false, notFound },
+        selectFile: jest.fn(),
+        clearSelection: jest.fn(),
+      });
+
+      render(<ProjectEditorLayout {...defaultProps} />);
+
+      expect(await screen.findByText(/Select a file from the tree/i)).toBeInTheDocument();
+      expect(screen.queryByTestId('asciidoc-editor')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('theme-editor')).not.toBeInTheDocument();
+    });
+
     it('passes the stored line to the editor as initialLine when restoring that file', async () => {
       jest.requireMock('@/hooks/use-file-selection').useFileSelection.mockReturnValue({
         selectedFile: { nodeId: 'f1', nodeName: 'intro.adoc', path: '/intro.adoc', nodeType: 'file' },
