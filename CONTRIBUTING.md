@@ -37,7 +37,9 @@ If the collaboration server is not running, documents open read-only.
 - [docs/architecture](docs/architecture/README.md) is a model of the whole system that you can browse as diagrams.
 - [AGENTS.md](AGENTS.md) has the map of the folders and the code conventions. Many folders have an `AGENTS.md` of their
   own.
-- `specs/` holds the specification and plan of each feature.
+- `specs/` holds one folder per feature, written with [Spec Kit](https://github.com/github/spec-kit) before the code:
+  `spec.md` says what the feature does and why, `plan.md` how it is built, and `tasks.md` the steps. Read the spec first
+  if you want to know why something works the way it does. Older specs are not updated when the code changes later.
 
 Dependencies between packages point inward: `packages/domain` holds the business rules and imports no framework,
 `packages/infrastructure` implements its interfaces, and the apps put the two together. `pnpm architecture` checks this.
