@@ -421,7 +421,7 @@ model {
 
     infrastructure = package 'infrastructure' {
       #ring-adapters
-      technology 'Prisma, argon2, RE2, Nodemailer, jose'
+      technology 'Prisma, argon2, RE2, Nodemailer'
       summary 'Implements the domain ports.'
       description '''
         Implements the domain ports. Catches whatever the outside throws and
@@ -513,9 +513,9 @@ model {
         description 'Kept in collab memory. A database adapter replaces it by passing the same contract suite.'
       }
       systemClock = adapter 'SystemClock'
-      clientMetadataFetcher = adapter 'Client ID page fetcher' {
+      clientMetadataFetcher = adapter 'ID page fetcher' {
         #trust-boundary
-        technology 'HTTPS'
+        technology 'HttpsClientMetadataFetcher'
         summary 'Reads a page only from a public address.'
         description 'Reads one JSON page over HTTPS: no redirect, no credential, at most 5 seconds and 64 KiB. Every address the name resolves to must be public, and the connection goes to the address that was checked, so a second lookup cannot change it.'
       }

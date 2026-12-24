@@ -45,6 +45,13 @@ describe('formatAuditAction', () => {
   test('settings.open_registration_changed no metadata', () =>
     expect(formatAuditAction('settings.open_registration_changed')).toBe('Open Registration Changed'));
 
+  test.each([
+    ['agent.client_requested', 'Agent Client Requested'],
+    ['agent.client_reviewed', 'Agent Client Reviewed'],
+    ['agent.client_page_changed', 'Agent Client Page Changed'],
+    ['agent.client_reinstated', 'Agent Client Reinstated'],
+  ])('%s', (action, label) => expect(formatAuditAction(action)).toBe(label));
+
   test('user.admin_granted', () =>
     expect(formatAuditAction('user.admin_granted')).toBe('Admin Access Granted'));
 
