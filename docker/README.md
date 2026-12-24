@@ -545,6 +545,12 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   audit log bound and record what an agent does.
 - **Restarting `mcp` ends every MCP session.** The tokens it exchanged live only in its memory, so
   each assistant has to reconnect, and opens a new session with its own token, after a restart or an upgrade.
+- **Two or more people can slow large uploads through `mcp` on purpose.** It reads at most 3 messages over 64 KiB at once,
+  2 for one person, and lets each arrive as slowly as 32 KiB a second, so an upload of 20 MiB may hold its place for
+  about 15 minutes. While two approved people do that, everybody else's messages over 64 KiB wait 5 seconds and get a
+  `503`. Smaller messages, which nearly all are, and reads go on. Caddy's log shows such uploads as `/mcp` requests that
+  take minutes, with the address they come from. A project's administrator ends it by disconnecting the agents in the
+  project's agent list. An upload already arriving may still finish; restarting `mcp` ends it at once.
 - **Run one `mcp` replica.** A session lives in the memory of the process that opened it, and nothing sends an
   assistant's next request to the same process. With two replicas, requests that reach the other one get a 404.
 - **A stolen access token works until it expires.** Assistants send plain Bearer tokens, as the MCP specification

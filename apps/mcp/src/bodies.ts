@@ -1,8 +1,10 @@
 /** @file Request bodies: the places they are read from, the pace they must keep, and how long they hold their place. */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { Tally, once } from './places.js';
+import { Tally } from './places.js';
 import type { Release, RequestHold } from './places.js';
 import { Refusal } from './refusal.js';
+import { Turns } from './turns.js';
+import type { Asking, Room } from './turns.js';
 
 /** The slowest a body may arrive. */
 export interface BodyPace {
@@ -32,15 +34,22 @@ const SMALL_BODY_LIMIT = 65_536;
 const MAX_SMALL_BODY_READS = { total: 512, perAddress: 64, perPerson: 8 };
 /** Most values one message may hold; the API takes no more on the routes the tools call. */
 const MAX_VALUES = 100_000;
-/** With more values than this a small body takes many times its bytes once parsed, and needs a place of the large ones. */
+/** With more values than this a small body takes many times its bytes once parsed, and needs a place among the dense ones. */
 const MAX_SMALL_VALUES = 1000;
+/** Such bodies held at once: each takes up to some 2 MiB until its request is over, all of them 32 MiB. */
+const MAX_DENSE_BODIES = { total: 16, perAddress: 8, perPerson: 4 };
+/**
+ * Most characters of a message with any past Latin-1 in it: a text takes two bytes for each character then. It
+ * fits the longest text a tool takes. An upload is longer, and is base64, which has none.
+ */
+const MAX_WIDE_CHARACTERS = 4 * 1_048_576 + 65_536;
+const LETTER_U = 117;
+const DIGIT_ZERO = 48;
 const QUOTE = 34;
 const COMMA = 44;
 const OPEN_BRACKET = 91;
 const BACKSLASH = 92;
 const OPEN_BRACE = 123;
-/** Most requests waiting for such a place, in all, from one address and for one person; none of their bodies is read yet. */
-const MAX_BODY_WAITERS = { total: 512, perAddress: 128, perPerson: 32 };
 
 /**
  * Refuses a request that announces a larger body than is read, before it costs anything.
@@ -182,6 +191,33 @@ export function mayHoldMoreValuesThan(text: Buffer, most: number): boolean {
 }
 
 /**
+ * Tells whether JSON text is longer than a number of characters and has one past Latin-1, written out or
+ * escaped: its strings, or it itself, then take twice their length in memory, whatever they are named.
+ *
+ * @param text - The bytes of the JSON text, valid or not.
+ * @param most - The most characters allowed, as JavaScript counts them.
+ * @returns True when it is both.
+ */
+export function isWideAndLongerThan(text: Buffer, most: number): boolean {
+  if (text.length <= most) return false;
+  let characters = 0;
+  let wide = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const byte = text[index] ?? 0;
+    // The later bytes of a character.
+    if (byte >= 0x80 && byte < 0xC0) continue;
+    characters += byte >= 0xF0 ? 2 : 1;
+    if (byte >= 0xC4) wide = true;
+    if (byte !== BACKSLASH) continue;
+    index += 1;
+    if (text[index] !== LETTER_U) continue;
+    if (text[index + 1] !== DIGIT_ZERO || text[index + 2] !== DIGIT_ZERO) wide = true;
+    index += 4;
+  }
+  return wide && characters > most;
+}
+
+/**
  * Parses a request body.
  *
  * @param body - Its bytes.
@@ -195,162 +231,64 @@ function parsedJson(body: Buffer): unknown {
   }
 }
 
-/** Whose request a body belongs to. */
-interface BodyOwner {
-  /** The key of the client address. */
-  readonly address: string;
-  /** The person whose token it came with. */
-  readonly person: string;
-}
-
-/** A request waiting to have its body read. */
-interface BodyWaiter {
-  readonly address: string;
-  /**
-   * Hands it a place.
-   *
-   * @param release - Gives that place back.
-   */
-  readonly given: (release: Release) => void;
-}
-
-/**
- * Places for request bodies held at once, in all, per client address and per person. A request that
- * finds none free waits a little for one, and people take turns, so one with many waiting holds up nobody
- * else.
- */
-class BodyReads {
+/** Counts the bodies held at once, in all, per client address and per person. */
+class BodyCounts implements Room<Asking> {
   private readonly byAddress = new Tally<string>();
   private readonly byPerson = new Tally<string>();
-  /** The requests waiting, per person; the person whose turn is next comes first. */
-  private readonly waiting = new Map<string, BodyWaiter[]>();
-  private readonly waitingByAddress = new Tally<string>();
 
   /**
-   * @param limits - The most bodies read at once.
-   * @param waitMs - Longest a request waits for a place, in ms.
+   * @param limits - The most bodies held at once.
    */
-  constructor(
-    private readonly limits: BodyLimits,
-    private readonly waitMs: number,
-  ) {}
+  constructor(private readonly limits: BodyLimits) {}
 
-  /**
-   * Counts the places taken and the requests waiting for one.
-   *
-   * @returns Their number.
-   */
   get held(): number {
-    return this.byPerson.total + this.waitingByAddress.total;
+    return this.byPerson.total;
   }
 
-  /**
-   * Takes a place, waiting for one when none is free.
-   *
-   * @param owner - The address and person it is counted under.
-   * @param response - The answer of the request, whose end while waiting gives up the wait.
-   * @returns What gives the place back.
-   * @throws {Refusal} When no place came free in time or too many wait: 429 when its address or person holds as
-   *   many as it may, else 503.
-   */
-  async take(owner: BodyOwner, response: ServerResponse): Promise<Release> {
-    return this.free(owner) ? this.give(owner) : this.turn(owner, response);
+  fits(by: Asking): boolean {
+    return this.byPerson.total < this.limits.total && !this.atOwnBound(by);
   }
 
-  /** Whether one more body may be read for an owner now. */
-  private free(owner: BodyOwner): boolean {
-    return this.byPerson.total < this.limits.total && !this.atBound(owner);
-  }
-
-  /** Whether the owner's address or person has as many bodies being read as it may. */
-  private atBound({ address, person }: BodyOwner): boolean {
+  atOwnBound({ address, person }: Asking): boolean {
     return this.byAddress.of(address) >= this.limits.perAddress || this.byPerson.of(person) >= this.limits.perPerson;
   }
 
-  /** Gives an owner a place, whose release gives it to whoever waits. */
-  private give({ address, person }: BodyOwner): Release {
+  take({ address, person }: Asking): Release {
     const releases = [this.byAddress.take(address), this.byPerson.take(person)];
-    return once(() => {
+    return () => {
       for (const release of releases) release();
-      this.giveFree();
-    });
+    };
   }
+}
 
-  /**
-   * Waits until a place is given to this request.
-   *
-   * @param owner - The address and person it is counted under.
-   * @param response - The answer whose connection may end meanwhile.
-   * @returns What gives the place back.
-   * @throws {Refusal} 429 or 503 when it is not given one.
-   */
-  private async turn(owner: BodyOwner, response: ServerResponse): Promise<Release> {
-    const { address, person } = owner;
-    const queue = this.waiting.get(person) ?? [];
-    const full =
-      queue.length >= MAX_BODY_WAITERS.perPerson ||
-      this.waitingByAddress.of(address) >= MAX_BODY_WAITERS.perAddress ||
-      this.waitingByAddress.total >= MAX_BODY_WAITERS.total;
-    if (response.destroyed || full) throw this.refusal(owner);
-    return new Promise<Release>((resolve, reject) => {
-      const stopWaiting = this.waitingByAddress.take(address);
-      const settle = (): void => {
-        clearTimeout(timer);
-        response.off('close', giveUp);
-        stopWaiting();
-      };
-      const waiter: BodyWaiter = {
-        address,
-        given: (release) => {
-          settle();
-          resolve(release);
-        },
-      };
-      const giveUp = (): void => {
-        settle();
-        queue.splice(queue.indexOf(waiter), 1);
-        // Emptied by an earlier turn, the queue may have been followed by another one of the same person.
-        if (queue.length === 0 && this.waiting.get(person) === queue) this.waiting.delete(person);
-        reject(this.refusal(owner));
-      };
-      const timer = setTimeout(giveUp, this.waitMs);
-      response.once('close', giveUp);
-      queue.push(waiter);
-      this.waiting.set(person, queue);
-    });
-  }
-
-  /** Gives the places that are free to the people waiting, each of whom then goes to the back. */
-  private giveFree(): void {
-    for (const [person, queue] of this.waiting) {
-      if (this.byPerson.total >= this.limits.total) return;
-      const next = queue.findIndex(({ address }) => this.free({ address, person }));
-      if (next === -1) continue;
-      const [waiter] = queue.splice(next, 1);
-      this.waiting.delete(person);
-      if (queue.length > 0) this.waiting.set(person, queue);
-      waiter?.given(this.give({ address: waiter.address, person }));
-    }
-  }
-
-  /** Words the refusal of a request that got no place. */
-  private refusal(owner: BodyOwner): Refusal {
-    return new Refusal(this.atBound(owner) ? 429 : 503, undefined, 1);
-  }
+/**
+ * Makes the places of small bodies that hold many values: apart, since an ordinary batch of edits is one, and
+ * slow uploads may keep the places of large ones for minutes. Such a body is read already when it takes one.
+ *
+ * @param waitMs - Longest a request waits for a place, in ms.
+ * @returns The places, for bodies on a session and on none together.
+ */
+export function densePlaces(waitMs: number): Turns<Asking> {
+  return new Turns(new BodyCounts(MAX_DENSE_BODIES), waitMs);
 }
 
 /** Places for bodies, those of small ones apart. */
 export class BodyPlaces {
-  private readonly small: BodyReads;
-  private readonly large: BodyReads;
+  private readonly small: Turns<Asking>;
+  private readonly large: Turns<Asking>;
 
   /**
    * @param limits - Most large bodies held at once.
    * @param waitMs - Longest a request waits for a place, in ms.
+   * @param dense - The places of small bodies that hold many values.
    */
-  constructor(limits: BodyLimits, waitMs: number) {
-    this.small = new BodyReads(MAX_SMALL_BODY_READS, waitMs);
-    this.large = new BodyReads(limits, waitMs);
+  constructor(
+    limits: BodyLimits,
+    waitMs: number,
+    private readonly dense: Turns<Asking>,
+  ) {
+    this.small = new Turns(new BodyCounts(MAX_SMALL_BODY_READS), waitMs);
+    this.large = new Turns(new BodyCounts(limits), waitMs);
   }
 
   /**
@@ -363,8 +301,9 @@ export class BodyPlaces {
   }
 
   /**
-   * Reads a request's body from a place for it. A small one gives its place back once read. A large one stays
-   * in memory for as long as its request is served, however that ends, so it keeps its place until then.
+   * Reads a request's body from a place for it. A small one gives its place back once read. A large one, and a
+   * small one of many values, stays in memory for as long as its request is served, however that ends, so it
+   * keeps its place until then.
    *
    * @param request - The request, its body unread.
    * @param response - The answer whose end gives up a wait for a place.
@@ -374,12 +313,13 @@ export class BodyPlaces {
    * @param read - Reads the body, up to the bytes given.
    * @param limit - The most bytes read of a large body.
    * @returns The JSON value it holds, or undefined when it is none.
-   * @throws {Refusal} When it gets no place, 400 when it holds too many values, or what `read` refuses with.
+   * @throws {Refusal} When it gets no place, 400 when it holds too many values, 413 when it is
+   *   too long for a text of its characters, or what `read` refuses with.
    */
   async read(
     request: IncomingMessage,
     response: ServerResponse,
-    by: { readonly owner: BodyOwner; readonly hold: RequestHold },
+    by: { readonly owner: Asking; readonly hold: RequestHold },
     read: (limit: number) => Promise<Buffer>,
     limit: number,
   ): Promise<unknown> {
@@ -387,7 +327,8 @@ export class BodyPlaces {
     const release = by.hold.hold(await (small ? this.small : this.large).take(by.owner, response));
     const body = await read(small ? SMALL_BODY_LIMIT : limit);
     if (mayHoldMoreValuesThan(body, MAX_VALUES)) throw new Refusal(400);
-    if (small && mayHoldMoreValuesThan(body, MAX_SMALL_VALUES)) by.hold.hold(await this.large.take(by.owner, response));
+    if (isWideAndLongerThan(body, MAX_WIDE_CHARACTERS)) throw new Refusal(413);
+    if (small && mayHoldMoreValuesThan(body, MAX_SMALL_VALUES)) by.hold.hold(await this.dense.take(by.owner, response));
     const message = parsedJson(body);
     if (small) release();
     return message;

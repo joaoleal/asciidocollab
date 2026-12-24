@@ -12,10 +12,11 @@ import type { AuthInfo } from '@modelcontextprotocol/sdk/server/auth/types.js';
 import { CancelledNotificationSchema, isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { AGENT_TOKEN_EXCHANGE_MAX_LENGTH } from '@asciidocollab/shared';
 import { BEARER_TOKEN, ExchangeRefusedError, secondsIn, tokenHash } from './agent-api-client.js';
-import type { AgentApiClient, AnswerClaim, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
-import { AnswersFullError, watchAnswer } from './answers.js';
+import type { AgentApiClient, AgentApiRequest, AgentApiResponse, AgentApiSession, SubjectCredentials } from './agent-api-client.js';
+import { AnswerRoom, MAX_SET_ASIDE, setAsideFor } from './answer-room.js';
+import { AnswerTooLargeError, AnswersFullError, watchAnswer } from './answers.js';
 import type { AnswerPace } from './answers.js';
-import { BodyPlaces, readBodyAtPace, readBodyWithin, refuseAnnounced } from './bodies.js';
+import { BodyPlaces, densePlaces, readBodyAtPace, readBodyWithin, refuseAnnounced } from './bodies.js';
 import type { BodyLimits, BodyPace } from './bodies.js';
 import { addressKey } from './client-address.js';
 import { logger } from './logger.js';
@@ -77,6 +78,8 @@ export interface McpServerSettings {
   readonly listeningIdleMs?: number;
   /** How long an answer waits for a client that does not read it; `ANSWER_PACE` when left out. */
   readonly answerPace?: AnswerPace;
+  /** Longest a call waits until its answer will fit beside those unread, in ms; `ANSWER_WAIT_MS` when left out. */
+  readonly answerWaitMs?: number;
 }
 
 /** The running server. */
@@ -143,14 +146,18 @@ const BEGIN_MS = 10_000;
 const BODY_WAIT_MS = 5000;
 /** A client on a poor connection keeps to this; one that stops reading soon does not. */
 const ANSWER_PACE: AnswerPace = { stallMs: 30_000, minBytesPerSecond: 32_768 };
-/**
- * Most bytes of answers in memory, as they are sent: for one person, and over everybody. Past either a
- * large read is refused for now, so that reads left unread stay within the container's 1 GB. Small
- * answers are always taken, and so are those that tell what a change did.
- */
-const MAX_ANSWER_BYTES = { perPerson: 64 * 1_048_576, total: 96 * 1_048_576 };
-/** An answer up to this size is small. */
-const SMALL_ANSWER_BYTES = 65_536;
+/** Longest a call waits until its answer will fit beside those still unread: several reads sent at once take turns. */
+const ANSWER_WAIT_MS = 15_000;
+/** Listeners an answer may have before Node warns of a leak. */
+const MAX_ANSWER_LISTENERS = 64;
+/** What one read gives at most when the agent interface does not say: its own default. */
+const DEFAULT_READ_LIMIT = 1_048_576;
+/** Reads that bring what people wrote, up to the read limit. The others name and count things. */
+const READS_TEXT = /\/(?:files\/[^/]+|changes|outline|search|review-items|diff)$/;
+/** Of these, those after which the agent interface counts the file as seen, so their answer must arrive. */
+const COUNTS_AS_SEEN = /\/(?:files\/[^/]+|changes)$/;
+/** Changes that may be refused with the text now in the file, which is as long as a read. */
+const TELLS_TEXT = /\/(?:edits|proposals|replace)$/;
 /** Most exchanges one token may cost in a window. Accepted ones are shared; this bounds those refused for now. */
 const MAX_EXCHANGES_PER_TOKEN = 20;
 /** The window, in ms. */
@@ -214,6 +221,8 @@ interface Session {
   readonly admissions: Map<string, Promise<void>>;
   /** Whether its client has sent anything on it since it was opened. */
   begun: boolean;
+  /** The most bytes one read gives. */
+  readLimit: number;
   uploadLimit: number;
   projects: readonly string[];
   resources: ResourceController | null;
@@ -226,6 +235,12 @@ interface Caller extends SubjectCredentials {
   readonly clientAddress: string;
   /** The key its address is counted under. */
   readonly countedAs: string;
+}
+
+/** An MCP request being served: what it holds, and its answer. */
+interface Served {
+  readonly hold: RequestHold;
+  readonly response: ServerResponse;
 }
 
 /** A request taken in: the session it is for, and its message. */
@@ -244,22 +259,34 @@ interface ShownLive {
 /** What `/me` told about the grant an exchanged token acts under. */
 interface GrantView {
   readonly grantId: string;
+  readonly readLimit: number;
   readonly uploadLimit: number;
   readonly projects: readonly string[];
 }
 
 /**
- * Reads the instance upload limit from an `Agent-Limits` header.
+ * Reads one of the size limits an `Agent-Limits` header announces.
  *
- * @param header - The header, as `read=…; batch=…; upload=<bytes>`.
- * @returns The limit, or null when it is not given.
+ * @param header - The header, as `read=<bytes>; batch=…; upload=<bytes>`.
+ * @param limit - Which one.
+ * @returns It in bytes, or null when it is not given.
  */
-function announcedUploadLimit(header: string | null): number | null {
+function announcedLimit(header: string | null, limit: 'read' | 'upload'): number | null {
   for (const part of (header ?? '').split(';')) {
     const [name, value] = part.split('=').map((piece) => piece.trim());
-    if (name === 'upload' && value !== undefined && /^\d{1,15}$/.test(value)) return Number(value);
+    if (name === limit && value !== undefined && /^\d{1,15}$/.test(value)) return Number(value);
   }
   return null;
+}
+
+/**
+ * Leaves the query out of a path.
+ *
+ * @param path - A path under `/agent/v1`.
+ * @returns It up to its `?`.
+ */
+function plainPath(path: string): string {
+  return path.split('?', 1)[0] ?? path;
 }
 
 /**
@@ -299,8 +326,9 @@ function grantOf(response: AgentApiResponse, fallbackUploadLimit: number): Grant
   if (typeof grantId !== 'string') throw new Refusal(502);
   const listed = member(grant, 'projects');
   const projects = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : [];
-  const announced = announcedUploadLimit(response.headers.get('agent-limits'));
-  return { grantId, projects, uploadLimit: announced === null ? fallbackUploadLimit : Math.min(announced, fallbackUploadLimit) };
+  const limits = response.headers.get('agent-limits');
+  const announced = announcedLimit(limits, 'upload');
+  return { grantId, projects, readLimit: announcedLimit(limits, 'read') ?? DEFAULT_READ_LIMIT, uploadLimit: announced === null ? fallbackUploadLimit : Math.min(announced, fallbackUploadLimit) };
 }
 
 /**
@@ -393,11 +421,13 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
   /** Messages that need an answer and have none yet, each of which may bring one into memory. */
   const inProgress = new Tally<Session>();
   const inProgressByPerson = new Tally<string>();
-  const answerBytes = new Tally<string>();
-  const sessionBodies = new BodyPlaces(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
-  const sessionlessBodies = new BodyPlaces(settings.maxBodyReads, settings.bodyWaitMs ?? BODY_WAIT_MS);
-  /** What each MCP request being served holds, found by the credentials attached to it. */
-  const holds = new WeakMap<AuthInfo, RequestHold>();
+  const answers = new AnswerRoom(settings.answerWaitMs ?? ANSWER_WAIT_MS);
+  const bodyWaitMs = settings.bodyWaitMs ?? BODY_WAIT_MS;
+  const denseBodies = densePlaces(bodyWaitMs);
+  const sessionBodies = new BodyPlaces(settings.maxBodyReads, bodyWaitMs, denseBodies);
+  const sessionlessBodies = new BodyPlaces(settings.maxBodyReads, bodyWaitMs, denseBodies);
+  /** The MCP requests being served, found by the credentials attached to them. */
+  const servedFor = new WeakMap<AuthInfo, Served>();
 
   const challenge = (error?: string): string =>
     `Bearer resource_metadata="${metadataUrl}"${error === undefined ? '' : `, error="${error}"`}`;
@@ -530,34 +560,32 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
    * given back while the call may still bring something into memory.
    *
    * @param auth - The credentials attached to the MCP request, if the call is made for one.
-   * @param call - Makes the call, given what the request holds.
+   * @param call - Makes the call, given the request it is made for.
    * @returns What the call gave.
    */
-  const working = async <T>(auth: AuthInfo | undefined, call: (hold?: RequestHold) => Promise<T>): Promise<T> => {
-    const hold = auth === undefined ? undefined : holds.get(auth);
-    return hold === undefined ? call() : hold.during(async () => call(hold));
+  const working = async <T>(auth: AuthInfo | undefined, call: (served?: Served) => Promise<T>): Promise<T> => {
+    const served = auth === undefined ? undefined : servedFor.get(auth);
+    return served === undefined ? call() : served.hold.during(async () => call(served));
   };
 
   /**
-   * Words the claim an answer makes on memory as it is read.
+   * Sets memory aside for the answer of a call that may bring much text, before the call is made: refused
+   * here, nothing was read and nothing changed. Other changes tell little, and are never refused.
    *
-   * @param personId - Whose answer it is.
-   * @param reads - Whether its call only reads. A change is made by the time its answer comes: refusing that
-   *   would have the assistant make it twice.
-   * @param hold - The request it is held for, until its end.
-   * @returns Takes the bytes about to be read, or throws when too many are held.
+   * @param session - The session the call is made for.
+   * @param request - The call.
+   * @param response - The answer of the MCP request it is made for.
+   * @returns What gives it back, or nothing when none is set aside.
+   * @throws {AnswersFullError} When the answers still unread leave no room for it.
    */
-  const answerClaim = (personId: string, reads: boolean, hold: RequestHold): AnswerClaim => {
-    const claimed: Release[] = [];
-    return (more, total) => {
-      const full = answerBytes.of(personId) + more > MAX_ANSWER_BYTES.perPerson || answerBytes.total + more > MAX_ANSWER_BYTES.total;
-      if (reads && total > SMALL_ANSWER_BYTES && full) {
-        // What was read of it is dropped.
-        for (const release of claimed) release();
-        throw new AnswersFullError();
-      }
-      claimed.push(hold.hold(answerBytes.take(personId, more)));
-    };
+  const setAside = async (session: Session, { method, path }: AgentApiRequest, response: ServerResponse): Promise<Release | undefined> => {
+    const bringsText = (method === 'GET' ? READS_TEXT : TELLS_TEXT).test(plainPath(path));
+    if (method !== 'GET' && !bringsText) return undefined;
+    try {
+      return await answers.setAside(session.personId, setAsideFor(bringsText ? session.readLimit : null), response);
+    } catch (error) {
+      throw error instanceof Refusal ? new AnswersFullError() : error;
+    }
   };
 
   /**
@@ -573,13 +601,23 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     };
     return {
       call: async (request: AgentApiRequest, auth: AuthInfo | undefined) =>
-        working(auth, async (hold) => {
-          const claim = hold && answerClaim(session.personId, request.method === 'GET', hold);
-          const response = await session.api.call(request, subjectOf(auth), claim).catch(endOnRefusal);
-          // It is held as it is sent, which may be several times what was read.
-          const size = encodedSize(response);
-          claim?.(size - response.body.length, size);
-          return response;
+        working(auth, async (served) => {
+          const release = served && (await setAside(session, request, served.response));
+          try {
+            // A search or an outline may be far longer than a read, and nothing is lost by leaving it.
+            const mayLeave = request.method === 'GET' && !COUNTS_AS_SEEN.test(plainPath(request.path));
+            const bounded = mayLeave ? { ...request, maxResponseBytes: setAsideFor(session.readLimit) } : request;
+            const answer = await session.api.call(bounded, subjectOf(auth)).catch(endOnRefusal);
+            session.readLimit = announcedLimit(answer.headers.get('agent-limits'), 'read') ?? session.readLimit;
+            // It is held as it is sent, which may be several times what was read.
+            const size = encodedSize(answer);
+            // Only a raised read limit lets a read come to this, and passing it on would end the server.
+            if (request.method === 'GET' && size > MAX_SET_ASIDE) throw new AnswerTooLargeError();
+            served?.hold.hold(answers.keep(session.personId, size));
+            return answer;
+          } finally {
+            release?.();
+          }
         }),
       stream: async (path: string, auth: AuthInfo | undefined, signal: AbortSignal) =>
         working(auth, async () => session.api.stream(path, subjectOf(auth), signal)),
@@ -674,6 +712,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
         personId,
         admissions: new Map(),
         begun: false,
+        readLimit: grant.readLimit,
         uploadLimit: grant.uploadLimit,
         projects: grant.projects,
         resources: null,
@@ -714,6 +753,7 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       throw badToken(caller.countedAs);
     }
     session.api.adopt(api);
+    session.readLimit = grant.readLimit;
     session.uploadLimit = grant.uploadLimit;
     session.projects = grant.projects;
   };
@@ -905,7 +945,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
       // Nobody waits for the answer of a client that left meanwhile.
       if (hold.isOver) return;
       const auth: AuthInfo = { token: caller.mcpToken, clientId: session.grantId, scopes: [], extra: { clientAddress: address } };
-      holds.set(auth, hold);
+      servedFor.set(auth, { hold, response });
+      // Every call of a batch may wait for its end.
+      response.setMaxListeners(MAX_ANSWER_LISTENERS);
       session.resources?.resume(auth);
       session.lastUsed = Date.now();
       hold.hold(() => {
@@ -973,7 +1015,9 @@ export function createMcpHttpServer(settings: McpServerSettings, deps: { client:
     sessionCount: () => sessions.size,
     listeningCount: () => listening.total,
     heldCount: () =>
-      [openingByGrant, openingByPerson, inUse, listening, inProgress, inProgressByPerson, answerBytes].reduce((sum, tally) => sum + tally.total, 0) +
+      [openingByGrant, openingByPerson, inUse, listening, inProgress, inProgressByPerson].reduce((sum, tally) => sum + tally.total, 0) +
+      answers.held +
+      denseBodies.held +
       sessionBodies.held +
       sessionlessBodies.held,
   };

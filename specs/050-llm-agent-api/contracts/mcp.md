@@ -49,14 +49,17 @@
   and go on with `initialize` when the `400` body holds none of that revision's own error codes (`-32020` to `-32022`).
 - A body whose `Content-Length` announces 64 KiB or less is small and has places of its own: 512 in all, 64 from one
   address, 8 for one person. No more than 64 KiB of it is read. So people sending large bodies slowly hold up nobody's
-  small calls. Of the others, which include a body that announces no length, at most 4 are read at once, 3 from one
+  small calls. Of the others, which include a body that announces no length, at most 3 are read at once, 3 from one
   client address and 2 for one person over all their grants (`ASCIIDOCOLLAB_MCP_MAX_BODY_READS`, `…_PER_ADDRESS`,
   `…_PER_PERSON`), counted apart for requests on a session and on none, as the small ones are. A small body gives its
   place back once read, a larger one when its request is over, since its message stays in memory until then. A message
-  of more than 100,000 JSON values, the API's own limit, is refused `400` before it is parsed; a small body of more than
-  1,000 takes a place among the large ones. Past the places a request waits its turn, its body unread, for up to 5
-  seconds, people taking turns; when none comes, or 32 of its person, 128 of its address or 512 in all already wait, it
-  answers `429` (its address or person is at its bound) or `503`, with `Retry-After: 1`.
+  of more than 100,000 JSON values, the API's own limit, is refused `400` before it is parsed, and so is one of more
+  than 4,259,840 characters with any past Latin-1, `413`, whatever it is named: its text takes two bytes for each of
+  them. A small body of more than 1,000 values, such as a batch of 150 edits, takes one of 16 places of its own once
+  read (8 for one address, 4 for one person), and keeps it until its request is over. Past the places a request waits
+  its turn, its body unread, for up to 5 seconds, people taking turns; when none comes, or 32 of its person, 128 of its
+  address or 512 in all already wait, it answers `429` (its address or person is at its bound) or `503`, with
+  `Retry-After: 1`.
 - At most 8 requests are in progress on one session and 32 for one person over all their sessions
   (`ASCIIDOCOLLAB_MCP_MAX_CONCURRENT_REQUESTS_PER_SESSION`, `…_PER_PERSON`); past either, `429` with `Retry-After: 1`.
   Only messages that need an answer count: a busy person can always cancel, answer and end a session. The server speaks
@@ -68,10 +71,16 @@
   has its connection closed (one behind another on its connection waits for that one first, unless that is a listening
   stream), and so has one that nothing is being done for any more. A listening stream with nothing to say is not
   touched.
-- The answers read for one person take at most 64 MiB of memory until they are sent, and those of everybody 96 MiB,
-  counted as they are sent: base64, or text escaped, twice that when it has characters past Latin-1. Past either a
-  further read of over 64 KiB is refused, with a tool error of status `429`. The answer of a call that changes something
-  is never refused, since the change is made.
+- The answers of one person take at most 18 MiB of memory until they are sent, and those of everybody 64 MiB, counted as
+  they are sent: base64, or text escaped, twice that when it has characters past Latin-1. Room for the longest answer a
+  read can give, seven times the read limit (at most 48 MiB), is set aside before the agent interface is called, since it
+  counts what it answered as seen. A call waits up to 15 seconds for that room, people taking turns, and gets a tool
+  error of status `429` when there is none: nothing was read or changed then. The last 24 MiB are kept for people who
+  hold nothing, each of whom can always make one read. Changes that may answer with a file's text (`edit_file`,
+  `propose_changes`, `replace_suggestion`) wait alike; any other change is made, and always gets its answer.
+- An answer longer than what was set aside for it is still passed on, up to 48 MiB; a longer one gets a tool error of
+  status `422`, which only a raised read limit lets a read come to. Reads that count nothing as seen, such as `search`
+  and `file_outline`, get that error as soon as the agent interface answers with more than the room set aside.
 - Sessions are bounded in all, per grant and per person (`ASCIIDOCOLLAB_MCP_MAX_SESSIONS`, `…_PER_GRANT`,
   `…_PER_PERSON`; 1000, 10 and 50). An `initialize` past the grant's or person's bound closes the one of their own
   sessions idle longest, since many assistants exit without `DELETE`, and answers `503` only when all are in use: a
@@ -106,7 +115,7 @@
 | `replace_suggestion` | `POST …/suggestions/{id}/replace` | — |
 | `stage_asset` | `POST …/staged-assets` | `{ mimeType, base64 }`, decoded size ≤ instance limit; for binary suggestions (FR-101) |
 | `edit_file` | `POST …/edits` | — |
-| `create_file` | `POST …/files` | — |
+| `create_file` | `POST …/files` | `content` ≤ 4,194,304 characters; a larger text goes through `upload_file` |
 | `upload_file` | `POST …/uploads` | `{ path, mimeType, base64 }`, decoded size ≤ instance limit (FR-102) |
 | `replace_binary` | `PUT …/content` | destructive |
 | `delete_file` | `DELETE …/files/{f}` | destructive |

@@ -29,12 +29,21 @@ export interface AnswerWatch {
   readonly ended: () => void;
 }
 
-/** An answer that only tells what was read does not fit beside those still held in memory. */
+/** The answer of a call would not fit beside those still held in memory, so the call was not made. */
 export class AnswersFullError extends Error {
   /** Words what the assistant can do about it. */
   constructor() {
-    super('With the answers still waiting to be read, this one takes too much memory. Read those first, or ask for fewer lines.');
+    super('Not done: with the answers still waiting to be read, this one could take too much memory. Read those first, then try again.');
     this.name = 'AnswersFullError';
+  }
+}
+
+/** An answer is larger than any read should give, and is not passed on. */
+export class AnswerTooLargeError extends Error {
+  /** Words what the assistant can do about it. */
+  constructor() {
+    super('The answer is too large to pass on. Ask for less: a file by lines, or a narrower search.');
+    this.name = 'AnswerTooLargeError';
   }
 }
 

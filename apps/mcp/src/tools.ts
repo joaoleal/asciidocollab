@@ -18,7 +18,7 @@ import {
   withdrawSuggestionsSchema,
 } from '@asciidocollab/shared';
 import type { AgentApiRequest, AgentApiResponse } from './agent-api-client.js';
-import { AnswersFullError } from './answers.js';
+import { AnswerTooLargeError, AnswersFullError } from './answers.js';
 import { toolResultOf } from './tool-results.js';
 import type { ToolResult } from './tool-results.js';
 
@@ -65,6 +65,8 @@ const BINARY = {
   mimeType: z.string().min(1).max(255).describe('The media type of the bytes.'),
   base64: z.string().describe('The bytes, base64-encoded; at most the upload limit once decoded.'),
 };
+/** Longest text a file is created with, in characters: held several times over, it would fill the server's memory. */
+const MAX_TEXT_LENGTH = 4 * 1_048_576;
 const BASE64 = /^[\d+/A-Za-z]*={0,2}$/;
 
 /**
@@ -171,6 +173,7 @@ function define<S extends z.ZodRawShape>(server: McpServer, host: ToolHost, name
         return toolResultOf(response, uri === undefined ? {} : { uri });
       } catch (error) {
         if (error instanceof AnswersFullError) return localError(429, error.message);
+        if (error instanceof AnswerTooLargeError) return localError(422, error.message);
         return localError(502, 'The agent interface could not be reached; nothing was sent, or its answer was lost.');
       }
     },
@@ -317,9 +320,9 @@ export function registerTools(server: McpServer, host: ToolHost): void {
     request: ({ projectId, fileId, ...body }) => ({ method: 'POST', path: projectPath(projectId, 'files', fileId, 'edits'), json: body }),
   });
   define(server, host, 'create_file', {
-    description: 'Creates a text file inside the grant’s paths.',
+    description: 'Creates a text file inside the grant’s paths, of at most 4,194,304 characters; send a larger one with `upload_file`.',
     effect: 'write',
-    input: { ...PROJECT, path: z.string().min(1).max(4096), content: z.string() },
+    input: { ...PROJECT, path: z.string().min(1).max(4096), content: z.string().max(MAX_TEXT_LENGTH) },
     request: ({ projectId, path, content }) => ({ method: 'POST', path: projectPath(projectId, 'files'), json: { path, content } }),
   });
   define(server, host, 'upload_file', {

@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { AnswerTooLargeError } from './answers.js';
 
 /** The credentials an agent sent with the MCP request being served. */
 export interface SubjectCredentials {
@@ -36,6 +37,8 @@ export interface AgentApiRequest {
   readonly json?: unknown;
   /** A raw body and its type. */
   readonly body?: { readonly bytes: Buffer<ArrayBuffer>; readonly contentType: string };
+  /** The largest answer read, in bytes, when less than for other calls. */
+  readonly maxResponseBytes?: number;
   /** Further headers, such as `If-Match`. */
   readonly headers?: Readonly<Record<string, string>>;
 }
@@ -125,31 +128,20 @@ export function tokenHash(token: string): Buffer {
 }
 
 /**
- * Takes the bytes of an answer about to be read into memory, or throws to have the rest left unread. It is
- * told how many more there are, and how many that makes for this answer.
- */
-export type AnswerClaim = (more: number, total: number) => void;
-
-/**
  * Reads a body up to a limit, refusing a larger one as soon as it is known to be larger.
  *
  * @param response - The answer.
  * @param limit - The most bytes read.
- * @param claim - Asked before the bytes are read, all at once when the answer tells its size.
  * @returns The bytes.
- * @throws {Error} When the body is larger than the limit, or what `claim` threw.
+ * @throws {AnswerTooLargeError} When the body is larger than the limit.
  */
-async function boundedBody(response: Response, limit: number, claim: AnswerClaim = () => undefined): Promise<Buffer> {
+async function boundedBody(response: Response, limit: number): Promise<Buffer> {
   if (response.body === null) return Buffer.alloc(0);
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
   let size = 0;
-  let claimed = 0;
   const admit = (total: number): void => {
-    if (total > limit) throw new Error('The agent interface answer is too large');
-    if (total <= claimed) return;
-    claim(total - claimed, total);
-    claimed = total;
+    if (total > limit) throw new AnswerTooLargeError();
   };
   try {
     const declared = Number(response.headers.get('content-length') ?? Number.NaN);
@@ -263,15 +255,15 @@ export class AgentApiSession {
    * @param request - Method, path, body and headers to send.
    * @param subject - The credentials of the MCP request being served, or null when none is (a
    *   background call), in which case no exchange can be made.
-   * @param claim - Asked for the memory of the answer as it is read; none is asked when left out.
    * @returns The answer.
    * @throws {ExchangeRefusedError} When a needed exchange is refused or impossible.
-   * @throws {Error} On a network failure, a timeout, or an answer over the size limit.
+   * @throws {AnswerTooLargeError} When the answer is over the size limit.
+   * @throws {Error} On a network failure or a timeout.
    */
-  async call(request: AgentApiRequest, subject: SubjectCredentials | null, claim?: AnswerClaim): Promise<AgentApiResponse> {
+  async call(request: AgentApiRequest, subject: SubjectCredentials | null): Promise<AgentApiResponse> {
     this.remember(subject);
     const held = await this.token(subject);
-    const response = await this.send(request, held.token, claim);
+    const response = await this.send(request, held.token);
     if (response.status !== 401) return response;
     // Another request may have brought a newer token meanwhile; only the refused one is forgotten.
     if (this.held === held) {
@@ -280,7 +272,7 @@ export class AgentApiSession {
     }
     if (subject === null) return response;
     const renewed = await this.token(subject);
-    return this.send(request, renewed.token, claim);
+    return this.send(request, renewed.token);
   }
 
   /**
@@ -416,12 +408,11 @@ export class AgentApiSession {
    *
    * @param request - The call.
    * @param token - The exchanged token.
-   * @param claim - Asked for the memory of the answer.
    * @returns The answer.
    */
-  private async send(request: AgentApiRequest, token: string, claim: AnswerClaim | undefined): Promise<AgentApiResponse> {
+  private async send(request: AgentApiRequest, token: string): Promise<AgentApiResponse> {
     const response = await this.fetch(request, token, AbortSignal.timeout(this.state.options.requestTimeoutMs));
-    const body = await boundedBody(response, this.state.options.maxResponseBytes, claim);
+    const body = await boundedBody(response, Math.min(request.maxResponseBytes ?? Infinity, this.state.options.maxResponseBytes));
     return { status: response.status, headers: response.headers, body };
   }
 

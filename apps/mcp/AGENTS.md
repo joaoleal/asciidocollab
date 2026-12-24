@@ -65,19 +65,21 @@ place, once the answer is over and no call to the API is under way for it. To bo
 the hold when the answer is over, and makes sure it ends: it closes the connection of a client that stops reading (told
 by the bytes the socket took, since a socket timeout is put off by whatever the client sends) and of an answer nothing
 is being done for. Requests in progress are counted per session (8) and per person (32), a batch by its requests;
-messages that need no answer are not counted. The bytes of answers are bounded too (64 MiB for a person, 96 MiB in all,
-as `encodedSize` counts them), by refusing further large reads, never the answer of a change. The server answers
-cancelled requests: the SDK would leave their stream open and keep their message. `tests/held-places.test.ts` mixes
-every way a request can end, and `heldCount` must come back to zero.
+messages that need no answer are not counted. The bytes of answers are bounded too (18 MiB for a person, 64 MiB in all,
+as `encodedSize` counts them, `src/answer-room.ts`). Room is set aside before the call to the API, which counts what it
+answered as seen: never drop an answer for want of room after that. The server answers cancelled requests: the SDK would
+leave their stream open and keep their message. `tests/held-places.test.ts` mixes every way a request can end, and
+`heldCount` must come back to zero.
 
 **Sessions make room.** Assistants exit without ending their session, so an open at the grant's or person's limit closes
 the one of theirs idle longest (`closeIdlest`), a listening one last and only 5 minutes after its client's last request;
 `503` only when all are in use, or at the limit in all. Never close another person's session to make room.
 
 **Memory.** The container has 1 GB, of which V8 takes 560 MB for its heap. The limits on bodies and answers were set by
-loading the real server in that much: 4 uploads of 20 MiB, everybody's 96 MiB of unread answers and 40 people sending
-small bodies of many values peaked at about 810 MiB. Measure again before raising one. Many small values take some
-thirty times their bytes once parsed, so `src/bodies.ts` counts them before parsing, by the rule of the API's
+loading the real server in that much: 3 uploads of 20 MiB at once, 20 people who read no answers and 40 sending small
+bodies of many values peaked at about 850 MiB. Measure again before raising one, with text past Latin-1 too: V8 keeps it
+at two bytes a character, so `src/bodies.ts` refuses a message of over 4 Mi characters that has any. Many small values
+take some thirty times their bytes once parsed, so `src/bodies.ts` counts them before parsing, by the rule of the API's
 `bounded-json.ts`. Every list in a tool's schema needs a `max`: zod then refuses a long one without a finding for each
 entry.
 
