@@ -20,6 +20,9 @@ const GRANT = {
 
 const PAUSED = { ...GRANT, id: 'g2', agentName: 'Checker', state: 'PAUSED', pauseReason: 'USER' };
 
+/** How many of the user's agents are connected, and revoked. */
+const COUNTS = { connected: 2, revoked: 1 };
+
 type Route = (url: URL, init?: RequestInit) => Promise<Partial<Response>>;
 
 /**
@@ -41,7 +44,7 @@ function json(body: unknown, status = 200): Partial<Response> {
  */
 function serve(overrides: Record<string, Route> = {}): jest.Mock {
   const defaults: Record<string, Route> = {
-    '/auth/me/agents': async () => json({ data: [GRANT, PAUSED], total: 2, nextCursor: null }),
+    '/auth/me/agents': async () => json({ data: [GRANT, PAUSED], total: 2, nextCursor: null, counts: COUNTS }),
     '/auth/me/agents/g1/projects': async () =>
       json({ data: [{ id: 'p1', name: 'Book', removedAt: null }], total: 1, nextCursor: null }),
     '/auth/me/agents/g1/pause': async () => json({ data: { ...GRANT, state: 'PAUSED', pauseReason: 'USER' } }),
@@ -84,6 +87,26 @@ function later(): { answer: Promise<Partial<Response>>; settle: (response: Parti
   return { answer: promise, settle: resolve };
 }
 
+/** Opens or closes an agent's row. */
+function toggle(row: HTMLElement): void {
+  const opener = within(row).getAllByRole('button').find((button) => button.hasAttribute('aria-expanded'));
+  if (opener === undefined) throw new Error('The row has nothing to open it with');
+  fireEvent.click(opener);
+}
+
+/** Opens an agent's row on one of its tabs. */
+function openTab(row: HTMLElement, name: string | RegExp): void {
+  toggle(row);
+  fireEvent.click(within(row).getByRole('tab', { name }));
+}
+
+/** The value beside a fact's name in an opened row. */
+function fact(row: HTMLElement, name: string): HTMLElement {
+  const value = within(row).getByText(name, { selector: 'dt' }).nextElementSibling;
+  if (!(value instanceof HTMLElement)) throw new Error(`${name} has no value`);
+  return value;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
 });
@@ -95,31 +118,54 @@ describe('ConnectedAgentsSection', () => {
     expect(screen.getByRole('link', { name: 'Connect an assistant' })).toHaveAttribute('href', '/dashboard/account/agents/connect');
   });
 
-  it('lists each grant with its permissions in words, paths, usage and state', async () => {
+  it('gives each agent one row, with how far its access goes and only what is out of the ordinary', async () => {
+    const day = 86_400_000;
+    const soon = { ...GRANT, id: 'g3', agentName: 'Ending', expiresAt: new Date(Date.now() + 2.5 * day).toISOString() };
+    const later = { ...GRANT, expiresAt: new Date(Date.now() + 90 * day).toISOString(), lastUsedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() };
+    const limited = { ...PAUSED, id: 'g4', agentName: 'Busy', pauseReason: 'QUOTA' };
+    const ended = { ...GRANT, id: 'g5', agentName: 'Over', expiresAt: new Date(Date.now() - day).toISOString() };
+    serve({ '/auth/me/agents': async () => json({ data: [later, PAUSED, soon, limited, ended], total: 5, nextCursor: null, counts: { connected: 5, revoked: 0 } }) });
+    const writer = await writerRow();
+    expect(writer).toHaveTextContent(/^WriterReads and suggests · 2 projects · used 2h agoPause$/);
+    const row = (name: string) => screen.getByRole('listitem', { name });
+    expect(within(row('Checker')).getByText('Paused')).toBeInTheDocument();
+    expect(within(row('Checker')).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
+    expect(within(row('Ending')).getByText('Ends in 3 days')).toBeInTheDocument();
+    expect(within(row('Busy')).getByText('Paused (limit reached)')).toBeInTheDocument();
+    expect(within(row('Over')).getByText('Access ended')).toBeInTheDocument();
+    expect(screen.getByText('5 of 5 shown')).toBeInTheDocument();
+    expect(screen.queryByRole('tab')).toBeNull();
+  });
+
+  it('opens a row to what the agent may do, where and until when, one row at a time', async () => {
     serve();
-    render(<ConnectedAgentsSection />);
-    const writer = await screen.findByRole('listitem', { name: 'Writer' });
-    expect(within(writer).getByText('Active')).toBeInTheDocument();
-    expect(within(writer).getByText('Reads and suggests')).toBeInTheDocument();
-    const permissions = (group: string) =>
-      within(within(writer).getByRole('list', { name: `${group} permissions` })).getAllByRole('listitem').map((item) => item.textContent);
-    expect(permissions('Read')).toEqual([
-      'Not allowed:See which projects it can work in',
-      'Read files',
-      'Not allowed:Read comments and suggestions',
-      'Not allowed:See git history',
-    ]);
-    expect(permissions('Change')).toEqual([
-      'Suggest changes and comment',
-      'Not allowed:Edit files directly',
-      'Not allowed:Create and upload files',
-      'Not allowed:Delete and move files',
-      'Not allowed:Commit, and ask for pushes',
-    ]);
-    expect(within(writer).getByText('docs/**')).toBeInTheDocument();
-    expect(within(writer).getByText('7 of 2000')).toBeInTheDocument();
-    expect(within(screen.getByRole('listitem', { name: 'Checker' })).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
-    expect(screen.getByText('2 of 2 shown')).toBeInTheDocument();
+    const writer = await writerRow();
+    toggle(writer);
+    expect(fact(writer, 'May')).toHaveTextContent('Read files, suggest changes and comment');
+    expect(fact(writer, 'May not')).toHaveTextContent('See which projects it can work in, read comments and suggestions, see git history, edit files directly, create and upload files, delete and move files, commit, and ask for pushes');
+    expect(fact(writer, 'Paths')).toHaveTextContent('docs/**');
+    expect(fact(writer, 'Edits today')).toHaveTextContent('7 of 2000');
+    const checker = screen.getByRole('listitem', { name: 'Checker' });
+    toggle(checker);
+    expect(within(writer).queryByRole('tab')).toBeNull();
+    expect(within(checker).getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
+    toggle(checker);
+    expect(screen.queryByRole('tab')).toBeNull();
+  });
+
+  it('starts with the connected agents and keeps the revoked ones apart, with the number of each', async () => {
+    const revoked = { ...GRANT, id: 'g9', agentName: 'Former', state: 'REVOKED' };
+    const fetchMock = serve({
+      '/auth/me/agents': async (url) =>
+        json({ data: url.searchParams.get('state') === 'REVOKED' ? [revoked] : [GRANT, PAUSED], total: 2, nextCursor: null, counts: COUNTS }),
+    });
+    await writerRow();
+    expect(callsTo(fetchMock, '/auth/me/agents')[0].searchParams.get('state')).toBe('CONNECTED');
+    expect(screen.getByRole('button', { name: 'Connected (2)' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Revoked (1)' }));
+    const former = await screen.findByRole('listitem', { name: 'Former' });
+    expect(within(former).queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Revoke all' })).toBeNull();
   });
 
   it('sends the search and filters to the server', async () => {
@@ -134,8 +180,8 @@ describe('ConnectedAgentsSection', () => {
     const fetchMock = serve({
       '/auth/me/agents': async (url) =>
         url.searchParams.get('cursor') === 'g1'
-          ? json({ data: [PAUSED], total: 2, nextCursor: null })
-          : json({ data: [GRANT], total: 2, nextCursor: 'g1' }),
+          ? json({ data: [PAUSED], total: 2, nextCursor: null, counts: COUNTS })
+          : json({ data: [GRANT], total: 2, nextCursor: 'g1', counts: COUNTS }),
     });
     render(<ConnectedAgentsSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Show more agents' }));
@@ -147,7 +193,7 @@ describe('ConnectedAgentsSection', () => {
   it('shows the agents of the latest search when an earlier search answers last, and revokes only that list', async () => {
     const searchingW = later();
     const fetchMock = serve({
-      '/auth/me/agents': async (url) => (url.searchParams.get('q') === 'w' ? searchingW.answer : json({ data: [GRANT, PAUSED], total: 2, nextCursor: null })),
+      '/auth/me/agents': async (url) => (url.searchParams.get('q') === 'w' ? searchingW.answer : json({ data: [GRANT, PAUSED], total: 2, nextCursor: null, counts: COUNTS })),
     });
     render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Checker' });
@@ -156,7 +202,7 @@ describe('ConnectedAgentsSection', () => {
     fireEvent.change(search, { target: { value: '' } });
     await waitFor(() => expect(callsTo(fetchMock, '/auth/me/agents')).toHaveLength(3));
     await screen.findByRole('listitem', { name: 'Checker' });
-    await act(async () => searchingW.settle(json({ data: [GRANT], total: 1, nextCursor: null })));
+    await act(async () => searchingW.settle(json({ data: [GRANT], total: 1, nextCursor: null, counts: COUNTS })));
     expect(screen.getByRole('listitem', { name: 'Checker' })).toBeInTheDocument();
     expect(screen.getByText('2 of 2 shown')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Revoke all' }));
@@ -168,15 +214,15 @@ describe('ConnectedAgentsSection', () => {
     serve({
       '/auth/me/agents': async (url) => {
         if (url.searchParams.get('cursor') === 'g1') return more.answer;
-        if (url.searchParams.get('q') === 'wri') return json({ data: [GRANT], total: 1, nextCursor: null });
-        return json({ data: [GRANT], total: 2, nextCursor: 'g1' });
+        if (url.searchParams.get('q') === 'wri') return json({ data: [GRANT], total: 1, nextCursor: null, counts: COUNTS });
+        return json({ data: [GRANT], total: 2, nextCursor: 'g1', counts: COUNTS });
       },
     });
     render(<ConnectedAgentsSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Show more agents' }));
     fireEvent.change(screen.getByLabelText('Search agents'), { target: { value: 'wri' } });
     expect(await screen.findByText('1 of 1 shown')).toBeInTheDocument();
-    await act(async () => more.settle(json({ data: [PAUSED], total: 2, nextCursor: null })));
+    await act(async () => more.settle(json({ data: [PAUSED], total: 2, nextCursor: null, counts: COUNTS })));
     expect(screen.queryByRole('listitem', { name: 'Checker' })).not.toBeInTheDocument();
     expect(screen.getByText('1 of 1 shown')).toBeInTheDocument();
   });
@@ -192,19 +238,19 @@ describe('ConnectedAgentsSection', () => {
         return json({ data: [{ id: 'p1', name: 'Book', removedAt: null }], total: 2, nextCursor: 'p1' });
       },
     });
-    const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
+    const writer = await writerRow();
+    openTab(writer, /^Projects/);
     fireEvent.click(await within(writer).findByRole('button', { name: 'Show more of its projects' }));
     const search = within(writer).getByLabelText('Search its projects');
     fireEvent.change(search, { target: { value: 'b' } });
     fireEvent.change(search, { target: { value: 'bo' } });
-    expect(await within(writer).findByText('1 projects')).toBeInTheDocument();
+    expect(await within(writer).findByText('1 project found')).toBeInTheDocument();
     await act(async () => more.settle(json({ data: [{ id: 'p2', name: 'Articles', removedAt: null }], total: 2, nextCursor: null })));
     await act(async () => searchingB.settle(json({ data: [{ id: 'p3', name: 'Bible', removedAt: null }], total: 9, nextCursor: null })));
     expect(within(writer).getByText('Book')).toBeInTheDocument();
     expect(within(writer).queryByText('Articles')).not.toBeInTheDocument();
     expect(within(writer).queryByText('Bible')).not.toBeInTheDocument();
-    expect(within(writer).getByText('1 projects')).toBeInTheDocument();
+    expect(within(writer).getByText('1 project found')).toBeInTheDocument();
   });
 
   it('pauses, resumes and revokes after confirming', async () => {
@@ -215,10 +261,14 @@ describe('ConnectedAgentsSection', () => {
     expect(await within(writer).findByText('Paused')).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('listitem', { name: 'Checker' })).getByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(callsTo(fetchMock, '/auth/me/agents/g2/resume')).toHaveLength(1));
+    toggle(writer);
     fireEvent.click(within(writer).getByRole('button', { name: 'Revoke' }));
+    const listed = callsTo(fetchMock, '/auth/me/agents').length;
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Revoke' }));
-    expect(await within(writer).findByText('Revoked')).toBeInTheDocument();
+    const notice = await screen.findByText(/^Writer no longer has access/);
+    await waitFor(() => expect(notice).toHaveFocus());
     expect(callsTo(fetchMock, '/auth/me/agents/g1/revoke')).toHaveLength(1);
+    await waitFor(() => expect(callsTo(fetchMock, '/auth/me/agents')).toHaveLength(listed + 1));
   });
 
   it('shows a refused change on the grant', async () => {
@@ -233,8 +283,8 @@ describe('ConnectedAgentsSection', () => {
     serve({
       '/auth/me/agents': async (url) =>
         url.searchParams.get('cursor') === 'g1'
-          ? json({ data: [PAUSED], total: 2, nextCursor: null })
-          : json({ data: [GRANT], total: 2, nextCursor: 'g1' }),
+          ? json({ data: [PAUSED], total: 2, nextCursor: null, counts: COUNTS })
+          : json({ data: [GRANT], total: 2, nextCursor: 'g1', counts: COUNTS }),
     });
     render(<ConnectedAgentsSection />);
     await screen.findByRole('listitem', { name: 'Writer' });
@@ -297,7 +347,7 @@ describe('ConnectedAgentsSection', () => {
     const fetchMock = serve();
     render(<ConnectedAgentsSection />);
     const writer = await screen.findByRole('listitem', { name: 'Writer' });
-    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
+    openTab(writer, /^Projects/);
     expect(await within(writer).findByText('Book')).toBeInTheDocument();
     expect(callsTo(fetchMock, '/auth/me/agents/g1/projects')[0].searchParams.get('coverage')).toBe('all');
     fireEvent.change(within(writer).getByLabelText('Search its projects'), { target: { value: 'bo' } });
@@ -310,7 +360,7 @@ describe('ConnectedAgentsSection', () => {
     serve({ '/auth/me/agents/g1/projects': async () => json({ error: 'Not found' }, 404) });
     const { unmount } = render(<ConnectedAgentsSection />);
     let writer = await screen.findByRole('listitem', { name: 'Writer' });
-    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
+    openTab(writer, /^Projects/);
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
     expect(within(writer).queryByText(/Loading its projects/)).not.toBeInTheDocument();
     unmount();
@@ -322,7 +372,7 @@ describe('ConnectedAgentsSection', () => {
     });
     render(<ConnectedAgentsSection />);
     writer = await screen.findByRole('listitem', { name: 'Writer' });
-    fireEvent.click(within(writer).getByRole('button', { name: 'Projects' }));
+    openTab(writer, /^Projects/);
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/offline/);
   });
 });
@@ -333,8 +383,8 @@ function bodyTo(fetchMock: jest.Mock, path: string): unknown {
   return JSON.parse(String(call?.[1].body));
 }
 
-/** Renders the section and finds the first agent's card. */
-async function writerCard(): Promise<HTMLElement> {
+/** Renders the section and finds the first agent's row. */
+async function writerRow(): Promise<HTMLElement> {
   render(<ConnectedAgentsSection />);
   return screen.findByRole('listitem', { name: 'Writer' });
 }
@@ -362,21 +412,22 @@ const projects: Route = async (url) =>
 
 /** Opens the dialog that narrows the first agent, with its projects read. */
 async function openNarrowing(): Promise<HTMLElement> {
-  fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Reduce access/ }));
+  const writer = await writerRow();
+  toggle(writer);
+  fireEvent.click(within(writer).getByRole('button', { name: /^Reduce access/ }));
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByRole('checkbox', { name: 'Articles' });
   return dialog;
 }
 
-/** Opens a card's menu of rarer actions. */
-function openMore(card: HTMLElement): void {
-  fireEvent.keyDown(within(card).getByRole('button', { name: 'More' }), { key: 'Enter' });
-}
-
 /** Opens the dialog that declines everything the first agent proposed. */
 async function openDeclining(): Promise<HTMLElement> {
-  openMore(await writerCard());
-  fireEvent.click(await screen.findByRole('menuitem', { name: /^Decline all it proposed/ }));
+  const writer = await writerRow();
+  toggle(writer);
+  const opener = within(writer).getByRole('button', { name: 'Decline all it proposed' });
+  // A press focuses the button in a browser; a fired click does not.
+  opener.focus();
+  fireEvent.click(opener);
   return screen.findByRole('dialog');
 }
 
@@ -402,8 +453,8 @@ describe('an agent’s activity', () => {
           ? json({ data: [entry('e3', { action: 'agent.read', operation: 'search', path: null })], total: 3, nextCursor: null, now: [], mostOpenSuggestions: null })
           : json(PAGE),
     });
-    const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Activity' }));
+    const writer = await writerRow();
+    openTab(writer, 'Activity');
     expect(await within(writer).findByText('Now reading docs/intro.adoc in Book')).toBeInTheDocument();
     expect(within(writer).getByText('12 of 500 (Book)')).toBeInTheDocument();
     expect(within(writer).getByText('at most 200')).toBeInTheDocument();
@@ -422,8 +473,8 @@ describe('an agent’s activity', () => {
       }],
   ])('says so when %s, not stuck on loading', async (_case, route) => {
     serve({ [PATH]: route });
-    const writer = await writerCard();
-    fireEvent.click(within(writer).getByRole('button', { name: 'Activity' }));
+    const writer = await writerRow();
+    openTab(writer, 'Activity');
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not load its activity/);
     expect(within(writer).queryByText(/Loading its activity/)).toBeNull();
   });
@@ -446,13 +497,13 @@ describe('taking access away from an agent', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(bodyTo(fetchMock, PATH)).toEqual({ scopes: ['files:read'], projects: ['p1'] });
     const narrowed = screen.getByRole('listitem', { name: 'Writer' });
-    expect(within(narrowed).getByText('Only reads')).toBeInTheDocument();
-    expect(within(narrowed).getByText('Suggest changes and comment').closest('li')).toHaveTextContent(/^Not allowed:/);
+    expect(narrowed).toHaveTextContent(/Only reads · 1 project/);
+    expect(fact(narrowed, 'May not')).toHaveTextContent('suggest changes and comment');
   });
 
   it('limits a whole-project grant to paths, and lets a limited one only lose paths', async () => {
     const fetchMock = serve({
-      '/auth/me/agents': async () => json({ data: [{ ...GRANT, pathPatterns: [] }], total: 1, nextCursor: null }),
+      '/auth/me/agents': async () => json({ data: [{ ...GRANT, pathPatterns: [] }], total: 1, nextCursor: null, counts: COUNTS }),
       '/auth/me/agents/g1/projects': projects,
       [PATH]: async () => json({ data: GRANT }),
     });
@@ -490,7 +541,9 @@ describe('taking access away from an agent', () => {
 
   it('says its projects could not be read, and still narrows the rest', async () => {
     serve({ '/auth/me/agents/g1/projects': async () => json({}, 500) });
-    fireEvent.click(within(await writerCard()).getByRole('button', { name: /^Reduce access/ }));
+    const writer = await writerRow();
+    toggle(writer);
+    fireEvent.click(within(writer).getByRole('button', { name: /^Reduce access/ }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Could not load its projects/);
     fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Read files' }));
@@ -500,7 +553,7 @@ describe('taking access away from an agent', () => {
 
 /** Lists one agent that takes requests from other editors, or not. */
 const listed = (allowRequestsFromEditors: boolean, extra: object = {}) =>
-  async () => json({ data: [{ ...GRANT, allowRequestsFromEditors, ...extra }], total: 1, nextCursor: null });
+  async () => json({ data: [{ ...GRANT, allowRequestsFromEditors, ...extra }], total: 1, nextCursor: null, counts: COUNTS });
 
 describe('who may ask an agent for work', () => {
   const PATH = '/auth/me/agents/g1/editor-requests';
@@ -514,19 +567,16 @@ describe('who may ask an agent for work', () => {
         return json({ data: { ...GRANT, allowRequestsFromEditors: allowed } });
       },
     });
-    const writer = await writerCard();
-    expect(within(writer).getByText('Allowed')).toBeInTheDocument();
-    openMore(writer);
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^Stop requests from others/ }));
+    const writer = await writerRow();
+    toggle(writer);
+    expect(fact(writer, 'Requests')).toHaveTextContent('From every editor of its projects');
+    fireEvent.click(within(writer).getByRole('button', { name: 'Allow only me' }));
     expect(await within(writer).findByText('Only from you')).toBeInTheDocument();
     expect(bodyTo(fetchMock, PATH)).toEqual({ allowed: false });
 
     fetchMock.mockClear();
-    openMore(writer);
-    const allow = await screen.findByRole('menuitem', { name: /^Allow requests from others/ });
-    expect(screen.queryByRole('menuitem', { name: /^Stop requests from others/ })).toBeNull();
-    fireEvent.click(allow);
-    expect(await within(writer).findByText('Allowed')).toBeInTheDocument();
+    fireEvent.click(within(writer).getByRole('button', { name: 'Allow other editors' }));
+    expect(await within(writer).findByText('From every editor of its projects')).toBeInTheDocument();
     expect(bodyTo(fetchMock, PATH)).toEqual({ allowed: true });
   });
 
@@ -535,34 +585,34 @@ describe('who may ask an agent for work', () => {
     ['the network fails', async () => { throw new Error('offline'); }],
   ])('says so and changes nothing when %s', async (_case, answer) => {
     serve({ '/auth/me/agents': listed(false), [PATH]: answer });
-    const writer = await writerCard();
-    openMore(writer);
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^Allow requests from others/ }));
+    const writer = await writerRow();
+    toggle(writer);
+    fireEvent.click(within(writer).getByRole('button', { name: 'Allow other editors' }));
     expect(await within(writer).findByRole('alert')).toHaveTextContent(/Could not change who may ask it for work/);
     expect(within(writer).getByText('Only from you')).toBeInTheDocument();
-    openMore(writer);
-    expect(await screen.findByRole('menuitem', { name: /^Allow requests from others/ })).not.toHaveAttribute('aria-disabled', 'true');
+    expect(within(writer).getByRole('button', { name: 'Allow other editors' })).not.toHaveAttribute('aria-disabled', 'true');
   });
 
-  it('is not offered for a revoked agent', async () => {
+  it('is not offered for a revoked agent, which keeps its projects, activity and declining what it proposed', async () => {
     serve({ '/auth/me/agents': listed(true, { state: 'REVOKED' }) });
-    const writer = await writerCard();
-    expect(within(writer).queryByRole('button', { name: 'More' })).toBeNull();
-    expect(within(writer).queryByRole('button', { name: /requests from others/ })).toBeNull();
-    expect(within(writer).queryByRole('list', { name: /permissions$/ })).toBeNull();
+    const writer = await writerRow();
+    toggle(writer);
+    expect(within(writer).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Projects (2)', 'Activity']);
+    expect(await within(writer).findByText('Book')).toBeInTheDocument();
+    for (const name of ['Allow only me', 'Reduce access', 'Revoke', 'Pause']) expect(within(writer).queryByRole('button', { name })).toBeNull();
     expect(within(writer).getByRole('button', { name: 'Decline all it proposed' })).toBeInTheDocument();
   });
 });
 
 describe('declining everything an agent proposed', () => {
-  it('gives the focus back to the menu button once its dialog closes', async () => {
+  it('gives the focus back to its button once the dialog closes', async () => {
     serve({ '/auth/me/agents/g1/waiting': async () => json({ agentName: 'Writer', userName: 'Ada', data: [], total: 0 }) });
     const dialog = await openDeclining();
     await within(dialog).findByText('Nothing it proposed waits for a decision.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const card = screen.getByRole('listitem', { name: 'Writer' });
-    await waitFor(() => expect(within(card).getByRole('button', { name: 'More' })).toHaveFocus());
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Decline all it proposed' })).toHaveFocus());
   });
 
   const WAITING = '/auth/me/agents/g1/waiting';

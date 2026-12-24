@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { expect } from '@playwright/test';
-import type { APIRequestContext, APIResponse, Page } from '@playwright/test';
+import type { APIRequestContext, APIResponse, Locator, Page } from '@playwright/test';
 import { requirePrerequisite } from './prerequisites';
 
 /** The API address the specs reach. */
@@ -438,4 +438,32 @@ export async function removeClient(page: Page, clientName: string): Promise<void
  */
 export async function revokeTokens(request: APIRequestContext, clientId: string, refreshToken: string): Promise<void> {
   await required('revoke', await request.post(`${API_URL}/oauth/revoke`, { form: { token: refreshToken, client_id: clientId } }));
+}
+
+/**
+ * Opens an agent's row on the account page and shows one of its tabs.
+ *
+ * @param row - The agent's list item, its details folded away.
+ * @param tab - The tab to show.
+ */
+export async function openAgentRow(row: Locator, tab: 'Access' | 'Projects' | 'Activity'): Promise<void> {
+  await row.getByRole('button', { expanded: false }).click();
+  await row.getByRole('tab', { name: new RegExp(`^${tab}`) }).click();
+}
+
+/**
+ * Revokes an agent on the account page, where it then stands among the revoked ones only.
+ *
+ * @param page - The account page's Connected agents section.
+ * @param agentName - The agent to revoke.
+ */
+export async function revokeAgent(page: Page, agentName: string): Promise<void> {
+  const row = page.getByRole('listitem', { name: agentName });
+  await openAgentRow(row, 'Access');
+  await row.getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Revoke' }).click();
+  await expect(page.getByText(`${agentName} no longer has access.`)).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button', { name: /^Revoked/ }).click();
+  await expect(row).toBeVisible();
 }

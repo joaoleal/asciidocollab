@@ -13,6 +13,7 @@ import {
   publicAddress,
   removeClient,
   required,
+  revokeAgent,
   serviceSecretHeader,
   signIn,
   stringAt,
@@ -211,10 +212,7 @@ test('an assistant signs in through the browser for one project, reads only it, 
 
       await test.step('revoking on the account page takes effect on the next request', async () => {
         await page.goto('/dashboard/account?section=agents');
-        const card = page.getByRole('listitem', { name: clientName });
-        await card.getByRole('button', { name: 'Revoke' }).click();
-        await page.getByRole('dialog').getByRole('button', { name: 'Revoke' }).click();
-        await expect(card.getByText('Revoked')).toBeVisible();
+        await revokeAgent(page, clientName);
         const after = await agentRequest(agentContext, 'GET', '/agent/v1/projects', { accessToken });
         expect(after.status).toBe(401);
         const exchangedAgain = await exchangeMcpToken(agentContext, mcpToken);
@@ -268,7 +266,8 @@ test('a renewed token goes on in the same session, and a spent refresh token sho
       });
       expect(newest.status).toBe(400);
       await page.goto('/dashboard/account?section=agents');
-      await expect(page.getByRole('listitem', { name: clientName }).getByText('Revoked')).toBeVisible();
+      await page.getByRole('button', { name: /^Revoked/ }).click();
+      await expect(page.getByRole('listitem', { name: clientName })).toBeVisible();
     } finally {
       await client?.close();
       await removeClient(page, clientName);

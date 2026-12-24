@@ -19,6 +19,7 @@ import {
   listenForCallback,
   publicAddress,
   removeClient,
+  revokeAgent,
   revokeTokens,
   required,
   stringAt,
@@ -234,10 +235,7 @@ test('an assistant given only the MCP address signs in through the browser, edit
 
       await test.step('once the person revokes it, its session and its token are refused', async () => {
         await page.goto('/dashboard/account?section=agents');
-        const card = page.getByRole('listitem', { name });
-        await card.getByRole('button', { name: 'Revoke' }).click();
-        await page.getByRole('dialog').getByRole('button', { name: 'Revoke' }).click();
-        await expect(card.getByText('Revoked')).toBeVisible();
+        await revokeAgent(page, name);
 
         // The call that finds the access gone answers with an error and ends the session.
         const refused = await session.callTool({ name: 'read_file', arguments: { projectId: bookId, fileId: installId } });

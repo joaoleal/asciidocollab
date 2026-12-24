@@ -70,14 +70,17 @@ export interface OwnAgentGrant {
   readonly editsToday: number;
 }
 
+/** Which grants the list shows: those in one state, or `CONNECTED` for every one not revoked. */
+export type OwnGrantStateFilter = AgentGrantState | 'CONNECTED';
+
 /** What the Connected agents list asks for. */
 export interface ListOwnAgentGrantsInput {
   /** The signed-in user. */
   readonly userId: UserId;
   /** Case-insensitive part of the agent's name; empty for all. */
   readonly query: string;
-  /** Only grants in this state; null for every state. */
-  readonly state: AgentGrantState | null;
+  /** Only grants this filter lets through; null for every state. */
+  readonly state: OwnGrantStateFilter | null;
   /** Only grants covering a project whose policy has this mode; null for any. */
   readonly policy: string | null;
   /** The previous page's `next` cursor, or null for the first page. */
@@ -94,6 +97,8 @@ export interface OwnAgentGrantPage {
   readonly total: number;
   /** The cursor the next page starts after, or null on the last page. */
   readonly next: string | null;
+  /** How many match the search and policy, whatever the state filter: still connected, and revoked. */
+  readonly counts: { readonly connected: number; readonly revoked: number };
 }
 
 /** One project of a grant. */
@@ -135,6 +140,12 @@ async function ownGrant(
   return { success: true, value: grant };
 }
 
+/** Whether a state filter lets a grant through. */
+function hasState(grant: AgentGrant, filter: OwnGrantStateFilter | null): boolean {
+  if (filter === null) return true;
+  return filter === 'CONNECTED' ? grant.state !== 'REVOKED' : grant.state === filter;
+}
+
 /** Lists the signed-in user's agent grants: searchable by agent name, filterable by state and project policy, paged. */
 export class ListOwnAgentGrantsUseCase {
   /**
@@ -155,8 +166,8 @@ export class ListOwnAgentGrantsUseCase {
     const today = utcDay(clock.now());
     const defaults = await settings.defaults();
     const matching: OwnAgentGrant[] = [];
+    const counts = { connected: 0, revoked: 0 };
     for (const grant of await grants.listForUser(input.userId)) {
-      if (input.state !== null && grant.state !== input.state) continue;
       const client = await clients.findById(grant.agentClientId);
       const agentName = client?.name ?? '';
       if (needle !== '' && !agentName.toLowerCase().includes(needle)) continue;
@@ -172,6 +183,8 @@ export class ListOwnAgentGrantsUseCase {
         }
         if (!found) continue;
       }
+      counts[grant.state === 'REVOKED' ? 'revoked' : 'connected'] += 1;
+      if (!hasState(grant, input.state)) continue;
       matching.push({ grant, agentName, projectCount: projectIds.length, editsToday: await usage.usedOn(grant.id, today) });
     }
     const paged = keyedPage(
@@ -181,7 +194,7 @@ export class ListOwnAgentGrantsUseCase {
       input.after,
       pageSize(input.limit),
     );
-    return { items: paged.items, total: matching.length, next: paged.next };
+    return { items: paged.items, total: matching.length, next: paged.next, counts };
   }
 }
 

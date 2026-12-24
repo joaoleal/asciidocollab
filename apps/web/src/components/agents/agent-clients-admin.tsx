@@ -68,7 +68,7 @@ function identityWords(client: AgentClientDto): string {
       ? `Its ID page on ${client.idPageHost} was never read.`
       : `Its ID page on ${client.idPageHost} has not been read yet. Review it to see its name and return addresses.`;
   }
-  return `Verified by its ID page on ${client.idPageHost}.`;
+  return client.state === "PENDING" ? `Published by ${client.idPageHost}. Approve it only if you trust that website.` : `Published by ${client.idPageHost}.`;
 }
 
 /**

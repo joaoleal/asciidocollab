@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { PermissionChoices, PermissionOverview, SCOPE_WORDS, accessLevel } from '@/components/agents/agent-permissions';
+import { PermissionChoices, accessLevel, permissionSentence } from '@/components/agents/agent-permissions';
 
 describe('agent permissions', () => {
   it.each([
@@ -12,17 +12,9 @@ describe('agent permissions', () => {
     expect(accessLevel(scopes)).toBe(words);
   });
 
-  it('shows every permission there is, and says in words which are not allowed', () => {
-    render(<PermissionOverview scopes={['files:read']} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(Object.keys(SCOPE_WORDS).length);
-    expect(screen.getByText('Read files').closest('li')).toHaveTextContent('Read files');
-    expect(screen.getByText('Read files').closest('li')).not.toHaveTextContent('Not allowed');
-    expect(screen.getByText('Edit files directly').closest('li')).toHaveTextContent('Not allowed:Edit files directly');
-  });
-
-  it('shows a permission it has no words for among those that change something', () => {
-    render(<PermissionOverview scopes={['something:new']} />);
-    expect(within(screen.getByRole('list', { name: 'Change permissions' })).getByText('something:new')).toBeInTheDocument();
+  it('names permissions in one sentence, reading first, with its own word for one it does not know', () => {
+    expect(permissionSentence(['something:new', 'files:write', 'files:read'])).toBe('Read files, edit files directly, something:new');
+    expect(permissionSentence([])).toBeNull();
   });
 
   it('offers only what was asked for, and reports a tick with its permission', () => {

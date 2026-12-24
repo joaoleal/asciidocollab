@@ -140,6 +140,27 @@ describe('the user’s own agent grants', () => {
     expect(totals).toEqual([0, 0, 1, 0]);
   });
 
+  it('lists the connected grants, paused ones included, apart from the revoked, and counts both', async () => {
+    const world = await oauthWorld();
+    const active = await grantOf(world, new Date('2026-12-01T10:00:00Z'));
+    const second = await grantOf(world, new Date('2026-12-02T10:00:00Z'));
+    const paused = second.pause('USER', NOW);
+    await world.grants.save(paused);
+    const third = await grantOf(world, new Date('2026-12-03T10:00:00Z'));
+    const revoked = third.revoke('USER', NOW);
+    await world.grants.save(revoked);
+    const { deps } = await ownDependencies(world);
+    const list = new ListOwnAgentGrantsUseCase(deps);
+    const connected = await list.execute(listInput({ state: 'CONNECTED' }));
+    expect(connected.items.map((item) => item.grant.id.value)).toEqual([paused.id.value, active.id.value]);
+    expect(connected).toMatchObject({ total: 2, counts: { connected: 2, revoked: 1 } });
+    const gone = await list.execute(listInput({ state: 'REVOKED' }));
+    expect(gone.items.map((item) => item.grant.id.value)).toEqual([revoked.id.value]);
+    expect(gone).toMatchObject({ total: 1, counts: { connected: 2, revoked: 1 } });
+    const none = await list.execute(listInput({ state: 'CONNECTED', query: 'nobody' }));
+    expect(none.counts).toEqual({ connected: 0, revoked: 0 });
+  });
+
   it('pages a grant’s projects by name and searches them', async () => {
     const world = await oauthWorld();
     const { grant } = await connectedAgent(world);

@@ -211,7 +211,7 @@ describe('InstanceAgentsAdmin', () => {
     render(<InstanceAgentsAdmin />);
     const writer = within(await screen.findByRole('listitem', { name: 'Writer' }));
     expect(writer.getByText('Preconfigured')).toBeInTheDocument();
-    expect(writer.getByText('Verified by its ID page on writer.example.com.')).toBeInTheDocument();
+    expect(writer.getByText('Published by writer.example.com.')).toBeInTheDocument();
     expect(writer.getByText('3 connections')).toBeInTheDocument();
     expect(writer.queryByText('http://localhost/callback')).not.toBeInTheDocument();
     fireEvent.click(writer.getByRole('button', { name: 'Details' }));

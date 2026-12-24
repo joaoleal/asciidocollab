@@ -13,11 +13,13 @@ export interface ListPage<Item> {
 }
 
 /** The list shown, and the ways to page, reload and change it. */
-export interface PagedList<Item> {
+export interface PagedList<Item, Page extends ListPage<Item> = ListPage<Item>> {
   /** The rows shown: the first page and every further page asked for since. */
   items: Item[];
   /** How many rows the whole list holds. */
   total: number;
+  /** The page answered last, for what it says beside its rows; null before the first. */
+  latestPage: Page | null;
   /** Whether a further page exists for the list shown. */
   hasMore: boolean;
   /** Whether the latest request is still running. */
@@ -41,7 +43,7 @@ export interface PagedList<Item> {
 }
 
 /** The page after the rows shown, tied to the request for the list it continues. */
-interface NextPage<Item> {
+interface NextPage<Page> {
   /** Where it starts. */
   cursor: string;
   /**
@@ -50,7 +52,7 @@ interface NextPage<Item> {
    * @param cursor - Where the page starts, or null for the first page.
    * @returns The page.
    */
-  fetchPage: (cursor: string | null) => Promise<ListPage<Item>>;
+  fetchPage: (cursor: string | null) => Promise<Page>;
 }
 
 /**
@@ -63,13 +65,13 @@ interface NextPage<Item> {
  * @param describeError - Turns a failed request into the sentence shown.
  * @returns The list shown, with its paging state and the ways to change it.
  */
-export function usePagedList<Item>(
-  fetchPage: (cursor: string | null) => Promise<ListPage<Item>>,
+export function usePagedList<Item, Page extends ListPage<Item> = ListPage<Item>>(
+  fetchPage: (cursor: string | null) => Promise<Page & ListPage<Item>>,
   describeError: (error: unknown) => string,
-): PagedList<Item> {
+): PagedList<Item, Page> {
   const [items, setItems] = useState<Item[]>([]);
-  const [total, setTotal] = useState(0);
-  const [next, setNext] = useState<NextPage<Item> | null>(null);
+  const [latestPage, setLatestPage] = useState<Page | null>(null);
+  const [next, setNext] = useState<NextPage<Page> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0);
@@ -80,7 +82,7 @@ export function usePagedList<Item>(
     describeReference.current = describeError;
   }, [describeError]);
 
-  const load = useCallback(async (read: (cursor: string | null) => Promise<ListPage<Item>>, cursor: string | null) => {
+  const load = useCallback(async (read: (cursor: string | null) => Promise<Page>, cursor: string | null) => {
     const request = ++latestRequest.current;
     setLoading(true);
     setError(null);
@@ -89,7 +91,7 @@ export function usePagedList<Item>(
       const page = await read(cursor);
       if (request !== latestRequest.current) return;
       setItems((current) => (cursor === null ? page.data : [...current, ...page.data]));
-      setTotal(page.total);
+      setLatestPage(page);
       setNext(page.nextCursor === null ? null : { cursor: page.nextCursor, fetchPage: read });
     } catch (error_) {
       if (request === latestRequest.current) setError(describeReference.current(error_));
@@ -110,5 +112,5 @@ export function usePagedList<Item>(
 
   const reload = useCallback(() => load(fetchPage, null), [load, fetchPage]);
 
-  return { items, total, hasMore: next !== null, loading, error, showMore, reload, update: setItems };
+  return { items, total: latestPage?.total ?? 0, latestPage, hasMore: next !== null, loading, error, showMore, reload, update: setItems };
 }

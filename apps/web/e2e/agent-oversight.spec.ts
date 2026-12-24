@@ -1,5 +1,5 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
-import { agentRequest, connectAgent, removeClient, required } from './helpers/agent';
+import { agentRequest, connectAgent, openAgentRow, removeClient, required } from './helpers/agent';
 import { createAdocFile, openProject } from './helpers/editor';
 import { ensureTestUser, loginAdminViaApi } from './helpers/test-user';
 import { cleanupProject, createProject } from './helpers/test-project';
@@ -63,7 +63,7 @@ test('an agent past its limit is paused, everything it proposed is declined at o
     });
 
     await test.step('the account shows its use of the limit and what it did', async () => {
-      await card.getByRole('button', { name: 'Activity', exact: true }).click();
+      await openAgentRow(card, 'Activity');
       await expect(card).toContainText(`${LIMIT} of ${LIMIT} (${bookName})`);
       const activity = card.getByRole('list', { name: 'What it did' });
       await expect(activity.getByText('Agent Proposed Changes').first()).toBeVisible();
@@ -89,13 +89,14 @@ test('an agent past its limit is paused, everything it proposed is declined at o
     await test.step('resumed, it works again; narrowed, it no longer may', async () => {
       await page.goto('/dashboard/account?section=agents');
       await card.getByRole('button', { name: 'Resume' }).click();
-      await expect(card.getByText('Active', { exact: true })).toBeVisible();
+      await expect(card.getByRole('button', { name: 'Pause' })).toBeVisible();
       const file = await agentRequest(agentContext, 'GET', `/agent/v1/projects/${bookId}/files/${fileId}`, { accessToken });
       expect(file.text).toBe(SOURCE);
       const again = await propose([3]);
       expect(again.status, again.text).toBe(201);
 
-      await card.getByRole('button', { name: /^Narrow/ }).click();
+      await openAgentRow(card, 'Access');
+      await card.getByRole('button', { name: 'Reduce access' }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('checkbox', { name: 'Suggest changes and comment' }).uncheck();
       await dialog.getByRole('button', { name: 'Reduce access', exact: true }).click();

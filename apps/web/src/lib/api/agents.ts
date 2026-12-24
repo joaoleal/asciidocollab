@@ -95,6 +95,8 @@ export interface OwnAgentGrantPage {
   total: number;
   /** Cursor of the next page, or null. */
   nextCursor: string | null;
+  /** How many match the search and policy: still connected, and revoked. */
+  counts: { connected: number; revoked: number };
 }
 
 /** One project of a grant. */
@@ -114,8 +116,8 @@ export type GrantProjectCoverage = 'all' | 'covered' | 'removed';
 export interface OwnAgentGrantFilters {
   /** Part of the agent's name. */
   query: string;
-  /** A grant state, or empty for all. */
-  state: '' | 'ACTIVE' | 'PAUSED' | 'REVOKED';
+  /** Those that still have access, paused ones included, or those revoked. */
+  state: 'CONNECTED' | 'REVOKED';
   /** A project policy mode, or empty for any. */
   policy: string;
 }
@@ -135,7 +137,7 @@ export const agentsApi = {
   async listGrants(filters: OwnAgentGrantFilters, cursor: string | null): Promise<OwnAgentGrantPage> {
     const parameters = new URLSearchParams();
     if (filters.query !== '') parameters.set('q', filters.query);
-    if (filters.state !== '') parameters.set('state', filters.state);
+    parameters.set('state', filters.state);
     if (filters.policy !== '') parameters.set('policy', filters.policy);
     if (cursor !== null) parameters.set('cursor', cursor);
     return apiRequest(`/auth/me/agents?${parameters.toString()}`);

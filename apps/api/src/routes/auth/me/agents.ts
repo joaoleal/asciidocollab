@@ -8,7 +8,7 @@ import {
   UserId,
   ValidationError,
 } from '@asciidocollab/domain';
-import type { AgentActivityCursor, AgentGrant, DomainError, OwnAgentGrant, OwnGrantProjectCoverage } from '@asciidocollab/domain';
+import type { AgentActivityCursor, AgentGrant, DomainError, OwnAgentGrant, OwnGrantProjectCoverage, OwnGrantStateFilter } from '@asciidocollab/domain';
 import { AGENT_GRANT_STATES } from '@asciidocollab/primitives';
 import { narrowAgentGrantSchema } from '@asciidocollab/shared';
 import type { AgentActivityPageDto } from '@asciidocollab/shared';
@@ -30,7 +30,7 @@ const ACTIVITY_CURSOR = String.raw`^[1-9]\d{0,8}_\d{1,15}$`;
 /** Query of the Connected agents list. */
 interface GrantListQuery {
   q?: string;
-  state?: (typeof AGENT_GRANT_STATES)[number];
+  state?: OwnGrantStateFilter;
   policy?: string;
   cursor?: string;
   limit?: number;
@@ -117,7 +117,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
           type: 'object',
           properties: {
             q: { type: 'string', maxLength: 200 },
-            state: { type: 'string', enum: [...AGENT_GRANT_STATES] },
+            state: { type: 'string', enum: ['CONNECTED', ...AGENT_GRANT_STATES] },
             policy: { type: 'string', maxLength: 32 },
             cursor: PAGE_CURSOR,
             limit: { type: 'integer', minimum: 1, maximum: PAGE_MAX },
@@ -139,6 +139,7 @@ export async function ownAgentsRoutes(app: FastifyInstance): Promise<void> {
         data: page.items.map((item) => listItem(item)),
         total: page.total,
         nextCursor: page.next,
+        counts: page.counts,
       });
     },
   );

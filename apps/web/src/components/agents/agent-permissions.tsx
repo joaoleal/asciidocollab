@@ -1,7 +1,6 @@
 "use client";
 
 import { useId } from "react";
-import { Check, Minus } from "lucide-react";
 import { Label } from "@/components/ui/label";
 
 /** Each scope said in plain words. */
@@ -56,36 +55,17 @@ export function accessLevel(scopes: readonly string[]): string {
   return changing.every((scope) => scope === "review:write") ? "Reads and suggests" : "Makes changes itself";
 }
 
-/** Props of the permission overview. */
-interface PermissionOverviewProperties {
-  /** What the agent may do. */
-  scopes: readonly string[];
-}
-
-/** Everything an agent could be allowed, with what this one may do ticked and the rest dimmed, so both are seen at once. */
-export function PermissionOverview({ scopes }: PermissionOverviewProperties) {
-  return (
-    <div className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-      {groupsOf([...new Set([...Object.keys(SCOPE_WORDS), ...scopes])]).map((group) => (
-        <div key={group.title}>
-          <p className="mb-1 text-xs font-semibold text-muted-foreground">{group.title}</p>
-          <ul className="space-y-0.5" aria-label={`${group.title} permissions`}>
-            {group.scopes.map((scope) => {
-              const allowed = scopes.includes(scope);
-              const Mark = allowed ? Check : Minus;
-              return (
-                <li key={scope} className={allowed ? "flex items-center gap-2" : "flex items-center gap-2 text-muted-foreground"}>
-                  <Mark aria-hidden="true" className={allowed ? "h-4 w-4 shrink-0 text-primary" : "h-4 w-4 shrink-0 opacity-60"} />
-                  {!allowed && <span className="sr-only">Not allowed:</span>}
-                  <span>{SCOPE_WORDS[scope] ?? scope}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-    </div>
-  );
+/**
+ * Joins scopes into one sentence, the ones that only read first.
+ *
+ * @param scopes - The scopes to name.
+ * @returns The sentence without a full stop, or null when there are none.
+ */
+export function permissionSentence(scopes: readonly string[]): string | null {
+  const words = groupsOf(scopes).flatMap((group) => group.scopes.map((scope) => SCOPE_WORDS[scope] ?? scope));
+  if (words.length === 0) return null;
+  // Every phrase starts with a verb; only the first keeps its capital.
+  return words.map((phrase, index) => (index === 0 ? phrase : phrase.charAt(0).toLowerCase() + phrase.slice(1))).join(", ");
 }
 
 /** Props of the permission ticks. */
@@ -103,7 +83,7 @@ interface PermissionChoicesProperties {
   onToggle: (scope: string, on: boolean) => void;
 }
 
-/** A tick per permission, in the same two groups as the overview. */
+/** A tick per permission, what only reads apart from what changes something. */
 export function PermissionChoices({ offered, chosen, onToggle }: PermissionChoicesProperties) {
   const prefix = useId();
   return (

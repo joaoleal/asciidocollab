@@ -1,34 +1,32 @@
 "use client";
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Bot, ChevronDown, ChevronRight, Plug, ShieldOff } from "lucide-react";
+import { ChevronDown, ChevronRight, Plug, ShieldOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Pressable } from "@/components/ui/pressable";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { ConfirmationDialog } from "@/components/confirmation-dialog";
 import { AgentActivityPanel } from "@/components/agents/agent-activity-panel";
 import { agentFailureMessage } from "@/components/agents/agent-failure-message";
-import { PermissionOverview, accessLevel } from "@/components/agents/agent-permissions";
+import { SCOPE_WORDS, accessLevel, permissionSentence } from "@/components/agents/agent-permissions";
 import { DeclineAllDialog } from "@/components/agents/decline-all-dialog";
 import { NarrowAgentDialog } from "@/components/agents/narrow-agent-dialog";
 import { agentsApi } from "@/lib/api/agents";
 import { usePagedList } from "@/hooks/use-paged-list";
-import type { GrantProjectCoverage, OwnAgentGrant, OwnAgentGrantFilters, OwnGrantProject } from "@/lib/api/agents";
+import { formatRelativeTime } from "@/lib/format-relative-time";
+import type { GrantProjectCoverage, OwnAgentGrant, OwnAgentGrantFilters, OwnAgentGrantPage, OwnGrantProject } from "@/lib/api/agents";
 
-/** The filters a fresh section starts with: none, so the whole list can be shown. */
-const NO_FILTERS: OwnAgentGrantFilters = { query: "", state: "", policy: "" };
+/** The filters a fresh section starts with: every agent that still has access. */
+const NO_FILTERS: OwnAgentGrantFilters = { query: "", state: "CONNECTED", policy: "" };
 
-const STATE_OPTIONS = [
-  { value: "", label: "Any state" },
-  { value: "ACTIVE", label: "Active" },
-  { value: "PAUSED", label: "Paused" },
-  { value: "REVOKED", label: "Revoked" },
-] as const;
+/** How long before its access ends a row starts to say so, in ms: seven days. */
+const ENDS_SOON_MS = 7 * 86_400_000;
 
 const POLICY_OPTIONS = [
   { value: "", label: "Any project policy" },
@@ -43,12 +41,6 @@ const COVERAGE_OPTIONS = [
   { value: "removed", label: "Removed" },
 ] as const;
 
-const STATE_WORDS: Readonly<Record<OwnAgentGrant["state"], string>> = {
-  ACTIVE: "Active",
-  PAUSED: "Paused",
-  REVOKED: "Revoked",
-};
-
 /**
  * Formats an ISO instant for a person in their own locale.
  *
@@ -59,13 +51,39 @@ function when(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** One short fact about a grant: its name small above its value. */
+/**
+ * Counts projects in words.
+ *
+ * @param count - Zero or more.
+ * @returns "1 project", "2 projects".
+ */
+function projectWords(count: number): string {
+  return count === 1 ? "1 project" : `${count} projects`;
+}
+
+/**
+ * Says what is out of the ordinary about a connected agent; most rows have nothing to say.
+ *
+ * @param grant - One that may be paused, or near its end.
+ * @returns A few words, or null.
+ */
+function exceptionWords(grant: OwnAgentGrant): string | null {
+  if (grant.state === "PAUSED") return grant.pauseReason === "QUOTA" ? "Paused (limit reached)" : "Paused";
+  if (grant.state === "REVOKED") return null;
+  const left = new Date(grant.expiresAt).getTime() - Date.now();
+  if (left <= 0) return "Access ended";
+  if (left > ENDS_SOON_MS) return null;
+  const days = Math.ceil(left / 86_400_000);
+  return days === 1 ? "Ends within a day" : `Ends in ${days} days`;
+}
+
+/** One fact about a grant: its name beside its value. */
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{name}</dt>
-      <dd>{children}</dd>
-    </div>
+    <>
+      <dt className="text-muted-foreground">{name}</dt>
+      <dd className="min-w-0">{children}</dd>
+    </>
   );
 }
 
@@ -92,7 +110,7 @@ function describeGrantsFailure(error: unknown): string {
 /**
  * One grant's projects: searchable, filterable by whether the grant still covers them, and paged.
  */
-function GrantProjects({ grantId }: { grantId: string }) {
+function GrantProjects({ grantId, coveredCount }: { grantId: string; coveredCount: number }) {
   const [query, setQuery] = useState("");
   const [coverage, setCoverage] = useState<GrantProjectCoverage>("all");
   const fetchProjects = useCallback(
@@ -104,10 +122,11 @@ function GrantProjects({ grantId }: { grantId: string }) {
     describeProjectsFailure,
   );
 
+  const complete = query === "" && coverage === "all";
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-48 flex-1">
+        <div className="min-w-40 flex-1">
           <Input
             className="h-9"
             aria-label="Search its projects"
@@ -123,7 +142,6 @@ function GrantProjects({ grantId }: { grantId: string }) {
           onChange={setCoverage}
           options={COVERAGE_OPTIONS}
         />
-        <span className="text-sm text-muted-foreground">{total} projects</span>
       </div>
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
@@ -148,6 +166,11 @@ function GrantProjects({ grantId }: { grantId: string }) {
       {!loading && projects.length === 0 && error === null && (
         <p className="text-sm text-muted-foreground">No project matches.</p>
       )}
+      {!loading && projects.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {complete ? `${coveredCount} covered, ${Math.max(0, total - coveredCount)} removed` : `${projectWords(total)} found`}
+        </p>
+      )}
       {hasMore && (
         <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
           Show more of its projects
@@ -157,39 +180,103 @@ function GrantProjects({ grantId }: { grantId: string }) {
   );
 }
 
-/** Props of one grant's card. */
-interface GrantCardProperties {
+/** What an opened row can show. */
+type GrantView = "access" | "projects" | "activity";
+
+/** Props of the facts about a grant. */
+interface GrantAccessProperties {
   /** The grant shown. */
   grant: OwnAgentGrant;
+  /** Whether the change of who may ask it for work is under way. */
+  switching: boolean;
+  /** Lets other editors ask it for work, or stops that. */
+  onSwitchRequests: () => void;
+}
+
+/** What a grant allows, where and until when, and who may ask its agent for work. */
+function GrantAccess({ grant, switching, onSwitchRequests }: GrantAccessProperties) {
+  const refused = permissionSentence(Object.keys(SCOPE_WORDS).filter((scope) => !grant.scopes.includes(scope)));
+  return (
+    <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
+      <Fact name="May">{permissionSentence(grant.scopes)}</Fact>
+      {refused !== null && (
+        <Fact name="May not">
+          <span className="text-muted-foreground">{refused}</span>
+        </Fact>
+      )}
+      <Fact name="Paths">
+        {grant.pathPatterns.length === 0 ? "Whole projects" : <span className="break-all font-mono text-xs">{grant.pathPatterns.join(", ")}</span>}
+      </Fact>
+      <Fact name="Access ends">{when(grant.expiresAt)}</Fact>
+      <Fact name="Last used">{when(grant.lastUsedAt)}</Fact>
+      <Fact name="Edits today">{`${grant.editsToday} of ${grant.quotas.editsPerDay}`}</Fact>
+      <Fact name="Requests">
+        <span className="flex flex-wrap items-center gap-2">
+          <span>{grant.allowRequestsFromEditors ? "From every editor of its projects" : "Only from you"}</span>
+          <Button
+            size="compact"
+            variant="outline"
+            busy={switching}
+            tooltip={
+              grant.allowRequestsFromEditors
+                ? "Then only you can ask it for work in comments and tasks."
+                : "Then other editors of its projects can ask it for work in comments and tasks. What it may do stays the same."
+            }
+            onClick={onSwitchRequests}
+          >
+            {grant.allowRequestsFromEditors ? "Allow only me" : "Allow other editors"}
+          </Button>
+        </span>
+      </Fact>
+    </dl>
+  );
+}
+
+/** Props of one grant's row. */
+interface GrantRowProperties {
+  /** The grant shown. */
+  grant: OwnAgentGrant;
+  /** Whether its details are shown below it. */
+  open: boolean;
+  /** Called to show its details, or fold them away. */
+  onToggle: () => void;
   /**
    * Called with the grant as changed, so the list shows its new state.
    *
    * @param changed - The grant after the change.
    */
   onChanged: (changed: OwnAgentGrant) => void;
+  /** Called once its access is revoked, which takes it out of this list. */
+  onRevoked: () => void;
 }
 
 /**
- * One grant: its agent, state, how far its access goes, each permission it has or lacks, and the facts about it, with its
- * projects, activity and what its owner can change. A revoked one keeps only what still matters: its projects, its activity
- * and declining everything it proposed, since that outlives its access.
+ * One agent: a row with how far its access goes and anything out of the ordinary, which opens to its access, projects,
+ * activity and what its owner can change. A revoked one keeps only what still matters: its projects, its activity and
+ * declining everything it proposed, since that outlives its access.
  */
-function GrantCard({ grant, onChanged }: GrantCardProperties) {
+function GrantRow({ grant, open, onToggle, onChanged, onRevoked }: GrantRowProperties) {
+  const detailsId = useId();
   const [busy, setBusy] = useState<"pause" | "resume" | "revoke" | "requests" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmRevoke, setConfirmRevoke] = useState(false);
-  const [showProjects, setShowProjects] = useState(false);
-  const [showActivity, setShowActivity] = useState(false);
-  const [dialog, setDialog] = useState<"narrow" | "decline-all" | null>(null);
+  const [view, setView] = useState<GrantView | null>(null);
+  const [dialog, setDialog] = useState<"narrow" | "decline-all" | "revoke" | null>(null);
   const revoked = grant.state === "REVOKED";
+  const shownView = view ?? (revoked ? "projects" : "access");
+  const exception = exceptionWords(grant);
+  const Arrow = open ? ChevronDown : ChevronRight;
 
   async function change(action: "pause" | "resume" | "revoke") {
     setBusy(action);
     setError(null);
     try {
       const { data } = await agentsApi.changeGrant(grant.id, action);
-      onChanged({ ...grant, ...data });
-      setConfirmRevoke(false);
+      if (action === "revoke") {
+        setDialog(null);
+        onRevoked();
+      } else {
+        onChanged({ ...grant, ...data });
+      }
     } catch (error_) {
       setError(agentFailureMessage(error_, `${action} this agent`));
     } finally {
@@ -210,69 +297,25 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
     }
   }
 
+  const summary = [revoked ? null : accessLevel(grant.scopes), projectWords(grant.projectCount), `used ${formatRelativeTime(grant.lastUsedAt)}`];
   return (
-    <li className="space-y-3 rounded-md border p-4" aria-label={grant.agentName}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Bot aria-hidden="true" className="h-4 w-4" />
-        <span className="font-medium">{grant.agentName}</span>
-        <Badge variant={grant.state === "ACTIVE" ? "default" : "secondary"}>
-          {STATE_WORDS[grant.state]}
-          {grant.pauseReason === "QUOTA" ? " (limit reached)" : ""}
-        </Badge>
-        {!revoked && <Badge variant="outline">{accessLevel(grant.scopes)}</Badge>}
-      </div>
-      {!revoked && <PermissionOverview scopes={grant.scopes} />}
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 border-t pt-3 text-sm sm:grid-cols-3">
-        {!revoked && (
-          <>
-            <Fact name="Projects">{grant.projectCount}</Fact>
-            <Fact name="Paths">
-              {grant.pathPatterns.length === 0 ? "Whole projects" : <span className="break-all font-mono text-xs">{grant.pathPatterns.join(", ")}</span>}
-            </Fact>
-            <Fact name="Access ends">{when(grant.expiresAt)}</Fact>
-            <Fact name="Edits today">{`${grant.editsToday} of ${grant.quotas.editsPerDay}`}</Fact>
-            <Fact name="Requests from other editors">{grant.allowRequestsFromEditors ? "Allowed" : "Only from you"}</Fact>
-          </>
-        )}
-        <Fact name="Last used">{when(grant.lastUsedAt)}</Fact>
-      </dl>
-      {error !== null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          size="compact"
-          variant="outline"
-          icon={showProjects ? <ChevronDown /> : <ChevronRight />}
-          tooltip={showProjects ? "Hide the projects it can work in" : "Show the projects it can work in"}
-          onClick={() => setShowProjects((shown) => !shown)}
-          aria-expanded={showProjects}
+    <li aria-label={grant.agentName}>
+      <div className="flex items-center gap-3 pr-3">
+        <Pressable
+          className="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3 hover:bg-accent/40"
+          aria-expanded={open}
+          aria-controls={open ? detailsId : undefined}
+          onClick={onToggle}
         >
-          Projects
-        </Button>
-        <Button
-          size="compact"
-          variant="outline"
-          icon={showActivity ? <ChevronDown /> : <ChevronRight />}
-          tooltip={showActivity ? "Hide what it is doing and did lately" : "Show what it is doing and did lately"}
-          onClick={() => setShowActivity((shown) => !shown)}
-          aria-expanded={showActivity}
-        >
-          Activity
-        </Button>
-        {!revoked && (
-          <Button
-            size="compact"
-            variant="outline"
-            opens="dialog"
-            tooltip="Take away permissions, projects, paths or time. Giving something back needs a new consent."
-            onClick={() => setDialog("narrow")}
-          >
-            Reduce access
-          </Button>
-        )}
+          <Arrow aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-x-2">
+              <span className="break-words font-medium">{grant.agentName}</span>
+              {exception !== null && <Badge variant="secondary">{exception}</Badge>}
+            </span>
+            <span className="block text-xs text-muted-foreground">{summary.filter((part) => part !== null).join(" · ")}</span>
+          </span>
+        </Pressable>
         {grant.state === "ACTIVE" && (
           <Button
             size="compact"
@@ -285,52 +328,72 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
           </Button>
         )}
         {grant.state === "PAUSED" && (
-          <Button size="compact" variant="outline" busy={busy === "resume"} onClick={() => void change("resume")}>
+          <Button size="compact" variant="outline" tooltip="Let it work again, with the access it had." busy={busy === "resume"} onClick={() => void change("resume")}>
             Resume
           </Button>
         )}
-        {!revoked && (
-          <Button
-            size="compact"
-            variant="outline"
-            opens="dialog"
-            tooltip="End its access for good. Using it again needs a new connection."
-            onClick={() => setConfirmRevoke(true)}
-          >
-            Revoke
-          </Button>
-        )}
-        {revoked ? (
-          <Button size="compact" variant="outline" opens="dialog" onClick={() => setDialog("decline-all")}>
-            Decline all it proposed
-          </Button>
-        ) : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="compact" variant="outline" opens="menu" busy={busy === "requests"}>
-                More
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
-              <DropdownMenuItem onSelect={() => void switchRequests()}>
-                <div>
-                  <p>{grant.allowRequestsFromEditors ? "Stop requests from others" : "Allow requests from others"}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {grant.allowRequestsFromEditors
-                      ? "Then only you can ask it for work in comments and tasks."
-                      : "Then other editors of its projects can ask it for work in comments and tasks. What it may do stays the same."}
-                  </p>
-                </div>
-              </DropdownMenuItem>
-              <DropdownMenuItem opens="dialog" onSelect={() => setDialog("decline-all")}>
-                Decline all it proposed
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
       </div>
-      {showProjects && <GrantProjects key={grant.updatedAt} grantId={grant.id} />}
-      {showActivity && <AgentActivityPanel grant={grant} />}
+      {error !== null && dialog !== "revoke" && (
+        <p role="alert" className="px-3 pb-2 text-destructive sm:pl-10">
+          {error}
+        </p>
+      )}
+      {open && (
+        <div id={detailsId} className="space-y-3 pb-3 pl-3 pr-3 sm:pl-10">
+          <SegmentedControl<GrantView>
+            kind="tabs"
+            label={`About ${grant.agentName}`}
+            value={shownView}
+            onChange={setView}
+            options={(["access", "projects", "activity"] as const)
+              .filter((option) => !revoked || option !== "access")
+              .map((option) => ({
+                value: option,
+                label: { access: "Access", projects: `Projects (${grant.projectCount})`, activity: "Activity" }[option],
+                id: `${detailsId}-${option}`,
+                controls: `${detailsId}-panel`,
+              }))}
+          />
+          <div role="tabpanel" id={`${detailsId}-panel`} aria-labelledby={`${detailsId}-${shownView}`}>
+            {shownView === "access" && <GrantAccess grant={grant} switching={busy === "requests"} onSwitchRequests={() => void switchRequests()} />}
+            {shownView === "projects" && <GrantProjects key={grant.updatedAt} grantId={grant.id} coveredCount={grant.projectCount} />}
+            {shownView === "activity" && <AgentActivityPanel grant={grant} />}
+          </div>
+          <div className="flex flex-wrap gap-2 border-t pt-3">
+            {!revoked && (
+              <Button
+                size="compact"
+                variant="outline"
+                opens="dialog"
+                tooltip="Take away permissions, projects, paths or time. Giving something back needs a new consent."
+                onClick={() => setDialog("narrow")}
+              >
+                Reduce access
+              </Button>
+            )}
+            <Button
+              size="compact"
+              variant="outline"
+              opens="dialog"
+              tooltip="Turn down every suggestion and action of it that still waits for a decision."
+              onClick={() => setDialog("decline-all")}
+            >
+              Decline all it proposed
+            </Button>
+            {!revoked && (
+              <Button
+                size="compact"
+                variant="outline"
+                opens="dialog"
+                tooltip="End its access for good. Using it again needs a new connection."
+                onClick={() => setDialog("revoke")}
+              >
+                Revoke
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {dialog === "narrow" && (
         <NarrowAgentDialog
           grant={grant}
@@ -351,8 +414,13 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
         />
       )}
       <ConfirmationDialog
-        open={confirmRevoke}
-        onOpenChange={setConfirmRevoke}
+        open={dialog === "revoke"}
+        onOpenChange={(shown) => {
+          if (!shown) {
+            setDialog(null);
+            setError(null);
+          }
+        }}
         icon={ShieldOff}
         title={`Revoke ${grant.agentName}?`}
         description="It loses access to every project of this grant at once; its open streams close."
@@ -368,13 +436,16 @@ function GrantCard({ grant, onChanged }: GrantCardProperties) {
 }
 
 /**
- * The account's Connected agents section: the way to connect an assistant, then every grant the user gave,
- * searchable, filterable by state and by project policy, and paged. Revoke all stays disabled until the
+ * The account's Connected agents section: the way to connect an assistant, then a row for every grant the user gave,
+ * the revoked ones apart, searchable, filterable by project policy, and paged. One row is open at a time. Revoke all stays disabled until the
  * complete, current list of grants it revokes is on screen, and sends exactly that list so the server
  * refuses if it changed.
  */
 export function ConnectedAgentsSection() {
   const [filters, setFilters] = useState<OwnAgentGrantFilters>(NO_FILTERS);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [revokedName, setRevokedName] = useState<string | null>(null);
+  const notice = useRef<HTMLParagraphElement>(null);
   const [confirmAll, setConfirmAll] = useState(false);
   const [revokingAll, setRevokingAll] = useState(false);
   const [revokeAllError, setRevokeAllError] = useState<string | null>(null);
@@ -383,28 +454,37 @@ export function ConnectedAgentsSection() {
   const {
     items: grants,
     total,
+    latestPage,
     hasMore,
     loading,
     error,
     showMore,
     reload,
     update,
-  } = usePagedList<OwnAgentGrant>(fetchGrants, describeGrantsFailure);
+  } = usePagedList<OwnAgentGrant, OwnAgentGrantPage>(fetchGrants, describeGrantsFailure);
 
-  const live = grants.filter((grant) => grant.state !== "REVOKED");
-  const filtered = filters.query !== "" || filters.state !== "" || filters.policy !== "";
+  // The row that held the focus is gone, so the notice takes it.
+  useEffect(() => {
+    if (revokedName !== null) notice.current?.focus();
+  }, [revokedName]);
+
+  const connectedShown = filters.state === "CONNECTED";
+  const filtered = filters.query !== "" || filters.policy !== "";
   let revokeAllReason: string | null = null;
   if (loading) revokeAllReason = "Wait until the list has loaded";
   else if (error !== null) revokeAllReason = "The list could not be loaded";
   else if (filtered) revokeAllReason = "Clear the search and filters to see every agent it revokes";
   else if (hasMore) revokeAllReason = "Show every agent first";
-  else if (live.length === 0) revokeAllReason = "No agent is connected";
+  else if (grants.length === 0) revokeAllReason = "No agent is connected";
+
+  let emptyWords = connectedShown ? "No agent is connected." : "No agent was revoked.";
+  if (filtered) emptyWords = "No agent matches.";
 
   async function revokeAll() {
     setRevokingAll(true);
     setRevokeAllError(null);
     try {
-      await agentsApi.revokeAll(live.map((grant) => ({ id: grant.id, updatedAt: grant.updatedAt })));
+      await agentsApi.revokeAll(grants.map((grant) => ({ id: grant.id, updatedAt: grant.updatedAt })));
       setConfirmAll(false);
       await reload();
     } catch (error_) {
@@ -433,7 +513,7 @@ export function ConnectedAgentsSection() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-48 flex-1">
+          <div className="min-w-40 flex-1">
             <Input
               className="h-9"
               aria-label="Search agents"
@@ -442,12 +522,18 @@ export function ConnectedAgentsSection() {
               onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))}
             />
           </div>
-          <Select<OwnAgentGrantFilters["state"]>
-            aria-label="State"
-            layout="hug"
+          <SegmentedControl<OwnAgentGrantFilters["state"]>
+            size="form"
+            label="Which agents"
             value={filters.state}
-            onChange={(state) => setFilters((current) => ({ ...current, state }))}
-            options={STATE_OPTIONS}
+            onChange={(state) => {
+              setRevokedName(null);
+              setFilters((current) => ({ ...current, state }));
+            }}
+            options={[
+              { value: "CONNECTED", label: latestPage === null ? "Connected" : `Connected (${latestPage.counts.connected})` },
+              { value: "REVOKED", label: latestPage === null ? "Revoked" : `Revoked (${latestPage.counts.revoked})` },
+            ]}
           />
           <Select<string>
             aria-label="Project policy"
@@ -463,34 +549,53 @@ export function ConnectedAgentsSection() {
             {error}
           </p>
         )}
-        <p className="text-sm text-muted-foreground">
-          {grants.length} of {total} shown
-        </p>
-        <ul className="space-y-3" aria-label="Connected agents">
-          {grants.map((grant) => (
-            <GrantCard key={grant.id} grant={grant} onChanged={replace} />
-          ))}
-        </ul>
-        {loading && <p className="text-sm text-muted-foreground">Loading your connected agents…</p>}
-        {!loading && grants.length === 0 && error === null && (
-          <p className="text-sm text-muted-foreground">{filtered ? "No agent matches." : "No agent is connected."}</p>
+        {revokedName !== null && (
+          <p ref={notice} tabIndex={-1} role="status" className="text-sm focus:outline-none">
+            {`${revokedName} no longer has access. It is under Revoked, where you can decline what it proposed.`}
+          </p>
         )}
-        <div className="flex flex-wrap gap-2">
-          {hasMore && (
-            <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
-              Show more agents
+        <div className="flex min-h-6 items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">
+            {grants.length} of {total} shown
+          </p>
+          {connectedShown && (
+            <Button size="compact" variant="outline" opens="dialog" disabledReason={revokeAllReason} onClick={() => setConfirmAll(true)}>
+              Revoke all
             </Button>
           )}
-          <Button variant="destructive" opens="dialog" disabledReason={revokeAllReason} onClick={() => setConfirmAll(true)}>
-            Revoke all
-          </Button>
         </div>
+        {grants.length > 0 && (
+          <ul className="divide-y overflow-hidden rounded-md border text-sm" aria-label="Connected agents">
+            {grants.map((grant) => (
+              <GrantRow
+                key={grant.id}
+                grant={grant}
+                open={openId === grant.id}
+                onToggle={() => setOpenId((current) => (current === grant.id ? null : grant.id))}
+                onChanged={replace}
+                onRevoked={() => {
+                  setRevokedName(grant.agentName);
+                  void reload();
+                }}
+              />
+            ))}
+          </ul>
+        )}
+        {loading && <p className="text-sm text-muted-foreground">Loading your connected agents…</p>}
+        {!loading && grants.length === 0 && error === null && (
+          <p className="text-sm text-muted-foreground">{emptyWords}</p>
+        )}
+        {hasMore && (
+          <Button size="compact" variant="outline" busy={loading} onClick={showMore}>
+            Show more agents
+          </Button>
+        )}
         <ConfirmationDialog
           open={confirmAll}
           onOpenChange={setConfirmAll}
           icon={ShieldOff}
           title="Revoke every connected agent?"
-          description={`Revokes the ${live.length} agents listed: ${live.map((grant) => grant.agentName).join(", ")}.`}
+          description={`Revokes the ${grants.length} agents listed: ${grants.map((grant) => grant.agentName).join(", ")}.`}
           tone="destructive"
           risk="Each loses access at once and needs a new consent to connect again."
           confirmLabel="Revoke all"

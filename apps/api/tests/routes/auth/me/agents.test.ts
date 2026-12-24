@@ -86,7 +86,7 @@ beforeEach(() => {
 
 describe('GET /auth/me/agents', () => {
   it('lists the user’s grants with agent, scopes, paths, expiry and use', async () => {
-    listOwnGrants.mockResolvedValue({ items: [{ grant, agentName: 'Writer', projectCount: 2, editsToday: 4 }], total: 1, next: null });
+    listOwnGrants.mockResolvedValue({ items: [{ grant, agentName: 'Writer', projectCount: 2, editsToday: 4 }], total: 1, next: null, counts: { connected: 1, revoked: 3 } });
     const app = await buildTestServer();
     const response = await app.inject({ method: 'GET', url: '/auth/me/agents?q=wri&state=ACTIVE&policy=ALLOWED&limit=10' });
     expect(response.statusCode).toBe(200);
@@ -107,8 +107,17 @@ describe('GET /auth/me/agents', () => {
       ],
       total: 1,
       nextCursor: null,
+      counts: { connected: 1, revoked: 3 },
     });
     expect(listOwnGrants).toHaveBeenCalledWith(expect.objectContaining({ query: 'wri', state: 'ACTIVE', policy: 'ALLOWED', limit: 10 }));
+    await app.close();
+  });
+
+  it('lists every grant that is still connected, paused ones included, when asked', async () => {
+    listOwnGrants.mockResolvedValue({ items: [], total: 0, next: null, counts: { connected: 0, revoked: 0 } });
+    const app = await buildTestServer();
+    expect(await statusOf(app, { method: 'GET', url: '/auth/me/agents?state=CONNECTED' })).toBe(200);
+    expect(listOwnGrants).toHaveBeenCalledWith(expect.objectContaining({ state: 'CONNECTED' }));
     await app.close();
   });
 
@@ -119,7 +128,7 @@ describe('GET /auth/me/agents', () => {
   });
 
   it('hands a page’s cursor to the list as it came, and refuses one that is no cursor', async () => {
-    listOwnGrants.mockResolvedValue({ items: [], total: 0, next: null });
+    listOwnGrants.mockResolvedValue({ items: [], total: 0, next: null, counts: { connected: 0, revoked: 0 } });
     const app = await buildTestServer();
     expect(await statusOf(app, { method: 'GET', url: `/auth/me/agents?cursor=${NAMED_CURSOR}` })).toBe(200);
     expect(listOwnGrants).toHaveBeenCalledWith(expect.objectContaining({ after: NAMED_CURSOR }));

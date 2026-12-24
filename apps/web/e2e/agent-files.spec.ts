@@ -1,6 +1,6 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { agentRequest, connectAgent, removeClient, required, stringAt } from './helpers/agent';
+import { agentRequest, connectAgent, openAgentRow, removeClient, required, stringAt } from './helpers/agent';
 import { createAdocFile, openProject } from './helpers/editor';
 import { initializeViaUi, requireEmptyRemote } from './helpers/git';
 import { TEST_USER, ensureTestUser, loginAdminViaApi } from './helpers/test-user';
@@ -89,7 +89,7 @@ test('an agent creates, deletes and uploads files and asks for a push, within wh
       await expect(tree('draft.adoc')).toHaveCount(0, { timeout: 15_000 });
       await page.goto('/dashboard/account?section=agents');
       const card = page.getByRole('listitem', { name: clientName });
-      await card.getByRole('button', { name: 'Activity', exact: true }).click();
+      await openAgentRow(card, 'Activity');
       await expect(card.getByRole('list', { name: 'What it did' }).getByText('Agent Deleted File').first()).toBeVisible();
     });
 
