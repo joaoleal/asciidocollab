@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { PlacedFile, ProjectFileStore, StagedFile } from '@asciidocollab/domain';
 import { ProjectId, FilePath, FileConflictError, hasReservedMetadataSegment } from '@asciidocollab/domain';
 import { Result } from '@asciidocollab/domain';
+import { removeTree } from './remove-tree';
 import { writeFileAtomically } from './write-file-atomically';
 
 /** Filesystem implementation of ProjectFileStore. Files are stored under storageRoot/<projectId>/. */
@@ -155,13 +156,13 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
   /** Recursively removes the directory and all its contents. */
   async removeDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<void> {
     const absPath = this.resolveSafe(projectId, directoryPath);
-    await rm(absPath, { recursive: true, force: true });
+    await removeTree(absPath);
   }
 
   /** Removes the entire project directory tree, called on project deletion. */
   async removeProject(projectId: ProjectId): Promise<void> {
     const projectDirectory = this.projectDirectory(projectId);
-    await rm(projectDirectory, { recursive: true, force: true });
+    await removeTree(projectDirectory);
   }
 
   /** Returns a readable stream for the file, or null if the file does not exist. */
