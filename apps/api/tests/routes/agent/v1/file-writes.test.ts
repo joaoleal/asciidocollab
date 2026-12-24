@@ -6,6 +6,7 @@ import {
   BaseVersionRequiredError,
   BinaryVersionMismatchError,
   FileConflictError,
+  TextTooLargeToEditError,
   FileNodeId,
   PendingActionId,
   ProjectId,
@@ -152,6 +153,16 @@ describe('POST /agent/v1/projects/:projectId/files', () => {
     expect(response.statusCode).toBe(413);
     expect(response.json().refusal.reason).toBe('limit');
     expect(server.stubs.createFile).not.toHaveBeenCalled();
+  });
+
+  it('says that text too large to be edited can be uploaded as a plain file', async () => {
+    server.stubs.createFile.mockResolvedValue({ success: false, error: new TextTooLargeToEditError(4_194_304) });
+    const response = await create({ path: 'docs/data.csv', content: 'a,b' });
+    expect(response.statusCode).toBe(413);
+    expect(response.json().refusal).toEqual({
+      reason: 'limit',
+      detail: 'Text of this format can be edited up to 4194304 bytes. Upload the file instead: it is stored as a plain file that nobody can edit here.',
+    });
   });
 
   it('answers 409 when a file is already there', async () => {

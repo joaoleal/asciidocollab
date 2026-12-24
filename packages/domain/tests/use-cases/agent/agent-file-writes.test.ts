@@ -9,6 +9,8 @@ import {
   GetAgentPendingAction,
   GitOperationInProgressError,
   MoveAgentFile,
+  MAX_EDITABLE_TEXT_BYTES,
+  TextTooLargeToEditError,
   UploadTooLargeError,
   ValidationError,
 } from '../../../src';
@@ -167,6 +169,30 @@ describe('CreateAgentFile', () => {
     const world = await fileWorld();
     expect(await errorOf(create(world, '.git/config'))).toBeInstanceOf(ValidationError);
     expect(await errorOf(create(world, 'chapters/'))).toBeInstanceOf(ValidationError);
+  });
+
+  it('refuses text too large to be edited, which would be stored as a plain file, on every instance', async () => {
+    const world = await fileWorld();
+    const files = { ...world.files, validation: { check: world.files.validation.check, limitBytes: async () => 2 * MAX_EDITABLE_TEXT_BYTES } };
+    const large = 'x'.repeat(MAX_EDITABLE_TEXT_BYTES + 1);
+    expect(await errorOf(create(world, 'data.csv', large, files))).toEqual(new TextTooLargeToEditError(MAX_EDITABLE_TEXT_BYTES));
+    // Counted in bytes: half as many characters of two bytes each.
+    expect(await errorOf(create(world, 'notes.txt', 'é'.repeat(MAX_EDITABLE_TEXT_BYTES / 2 + 1), files))).toBeInstanceOf(TextTooLargeToEditError);
+    await world.settings.setMode('approval_required');
+    expect(await errorOf(create(world, 'data.csv', large, files))).toBeInstanceOf(TextTooLargeToEditError);
+    expect(await world.nodeAt('data.csv')).toBeUndefined();
+    expect(await world.usage.usedOn(GRANT, DAY)).toBe(0);
+  });
+
+  it.each([
+    ['data.csv', MAX_EDITABLE_TEXT_BYTES],
+    ['book.adoc', MAX_EDITABLE_TEXT_BYTES + 1],
+  ])('creates %s of %i bytes, which can be edited', async (path, length) => {
+    const world = await fileWorld();
+    const files = { ...world.files, validation: { check: world.files.validation.check, limitBytes: async () => 2 * MAX_EDITABLE_TEXT_BYTES } };
+    const result = await valueOf(create(world, path, 'x'.repeat(length), files));
+    if (result.kind !== 'applied') throw new Error('expected the file to be created');
+    expect(await world.documents.findByFileNodeId(result.value.fileNodeId)).not.toBeNull();
   });
 
   it('refuses text larger than the upload limit before doing anything', async () => {

@@ -124,7 +124,7 @@ connected.
 
 | Method & path | Scope | Notes |
 |---|---|---|
-| `POST /agent/v1/projects/{p}/files` | `files:create` | text file `{ path, content }`, `path` inside the grant's paths; `201` or `202` (approval-required instance) |
+| `POST /agent/v1/projects/{p}/files` | `files:create` | text file `{ path, content }`, `path` inside the grant's paths; `201` or `202` (approval-required instance); more than 4 MiB of text that is neither AsciiDoc nor a theme → `413`, since it could not be edited afterwards: the answer says that uploading stores it as a plain file |
 | `POST /agent/v1/projects/{p}/uploads` | `files:create` | raw body, `Content-Type`, `?path=` inside the grant's paths; through `UploadAsset` with content sniffing; an SVG outside the safe subset → `415` with the reason, never modified (FR-099); a path that becomes a text document takes only `text/plain`, `text/asciidoc`, `text/csv` or `text/markdown` (any other declared type, `text/xml` included, → `415`), and every writer's document is stored as one of those four, anything else as `text/plain`; limit = instance upload size, checked from `Content-Length` before reading; `415` mismatch, `413` size |
 | `PUT /agent/v1/projects/{p}/files/{f}/content` | `files:write` + `files:delete` | binary replace, `If-Match` required; `200` / `202` / `403 project_switch` per delete-and-move choice (FR-100); the bytes go in only while the file still has the `If-Match` digest, so of two concurrent replaces one lands and the other gets `412` with the version that did, and none of its bytes |
 | `POST /agent/v1/projects/{p}/staged-assets` | `review:write` | stage a binary for a suggestion (FR-101) |

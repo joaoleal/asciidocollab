@@ -3,12 +3,14 @@ import type { FileNode } from '../../entities/file-node';
 import { ValidationError } from '../../errors/common/validation-error';
 import type { DomainError } from '../../errors/domain-error';
 import { FileConflictError } from '../../errors/file-tree/file-conflict';
+import { TextTooLargeToEditError } from '../../errors/content/text-too-large-to-edit';
 import { UploadTooLargeError } from '../../errors/content/upload-too-large';
 import type { AgentAuthorizationAllowed } from '../../services/agent-authorizer';
 import type { Result } from '../../types/result';
 import { isAsciiDocumentFileName } from '../../value-objects/files/asciidoc-file-name';
 import { pathAllowedByPatterns } from '../../value-objects/agent/path-pattern';
 import { MimeType } from '../../value-objects/files/mime-type';
+import { fitsEditableTextSize, MAX_EDITABLE_TEXT_BYTES } from '../../value-objects/files/project-file-kind';
 import type { FileNodeId } from '../../value-objects/ids/file-node-id';
 import type { ProjectId } from '../../value-objects/ids/project-id';
 import type { ReferenceWarning } from '../file-tree/reference-rewrite';
@@ -119,13 +121,15 @@ export class CreateAgentFile {
     return writeGuarded(this.dependencies, request, projectId, question, allowed.value, hold, (again) => this.create(request, input, named.value, folder, again));
   }
 
-  /** Refuses a name of a format that is no text, and text over the upload limit. */
+  /** Refuses a name of a format that is no text, text over the upload limit, and text too large to be edited afterwards. */
   private async problemOf(named: AgentNamedPath, content: string): Promise<DomainError | null> {
     if (!isTextFilePath(named.relative)) {
       return new ValidationError('A file of this format is uploaded, not created as text');
     }
     const limit = await this.dependencies.validation.limitBytes();
-    return Buffer.byteLength(content, 'utf8') > limit ? new UploadTooLargeError(limit) : null;
+    const size = Buffer.byteLength(content, 'utf8');
+    if (size > limit) return new UploadTooLargeError(limit);
+    return fitsEditableTextSize(named.relative, size) ? null : new TextTooLargeToEditError(MAX_EDITABLE_TEXT_BYTES);
   }
 
   /** Hands the file to the people's creation and settles it. */
