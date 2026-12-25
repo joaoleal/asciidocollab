@@ -183,12 +183,12 @@ Secrets are NEVER in YAML files. They are provided via environment variables onl
 
 ## File Locations
 
-| File | Purpose |
-|------|---------|
-| `apps/api/src/config/schema.ts` | Convict schema definition (single source of truth) |
-| `apps/api/src/config/index.ts` | Config loader (YAML + env var merging) |
-| `apps/api/src/config/formats.ts` | Custom convict formats (hostname, required-string) |
-| `apps/api/config/default.yaml` | Base defaults for all non-secret values |
-| `apps/api/config/development.yaml` | Development environment overrides |
-| `apps/api/config/production.yaml` | Production environment overrides |
-| `apps/api/config/test.yaml` | Test environment overrides |
+| File                               | Purpose                                            |
+|------------------------------------|----------------------------------------------------|
+| `apps/api/src/config/schema.ts`    | Convict schema definition (single source of truth) |
+| `apps/api/src/config/index.ts`     | Config loader (YAML + env var merging)             |
+| `apps/api/src/config/formats.ts`   | Custom convict formats (hostname, required-string) |
+| `apps/api/config/default.yaml`     | Base defaults for all non-secret values            |
+| `apps/api/config/development.yaml` | Development environment overrides                  |
+| `apps/api/config/production.yaml`  | Production environment overrides                   |
+| `apps/api/config/test.yaml`        | Test environment overrides                         |

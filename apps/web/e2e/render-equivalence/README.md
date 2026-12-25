@@ -19,12 +19,12 @@ unambiguously a rendering difference, never a broken environment.
 Read this table before adding, weakening or "fixing" any check here. The gates are not
 interchangeable, and three of them cannot answer the question the fourth answers.
 
-| Gate | Compares | Proves | Cannot prove |
-|---|---|---|---|
-| **Canonical reference build** (`web-format-reference.spec.ts`) | in-app web-format render **vs a pinned external Asciidoctor toolchain** | the render is *right* — the only external fidelity oracle the web format has ever had | that a change did nothing; its enumerated divergence list can absorb a real change |
-| **Previous-engine regression** (`web-format-equivalence.spec.ts`) | in-app render **vs output captured from the engine before it was changed** | the change altered *nothing* — including ids and provenance | that the render is right: it is the app compared with its own earlier self |
-| **Cross-format agreement** (`cross-format-agreement.spec.ts`) | web-format render **vs page-format (PDF) render** of the same source | the two previews say the same thing | anything about either format's fidelity — both could be wrong identically |
-| **Page-format parity** (`../pdf-parity/`, pre-existing, unchanged) | in-app PDF **vs an external reference PDF** | the page-formatted path was **not disturbed** by work done here | anything at all about the web-format engine |
+| Gate                                                               | Compares                                                                   | Proves                                                                                | Cannot prove                                                                       |
+|--------------------------------------------------------------------|----------------------------------------------------------------------------|---------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
+| **Canonical reference build** (`web-format-reference.spec.ts`)     | in-app web-format render **vs a pinned external Asciidoctor toolchain**    | the render is *right* — the only external fidelity oracle the web format has ever had | that a change did nothing; its enumerated divergence list can absorb a real change |
+| **Previous-engine regression** (`web-format-equivalence.spec.ts`)  | in-app render **vs output captured from the engine before it was changed** | the change altered *nothing* — including ids and provenance                           | that the render is right: it is the app compared with its own earlier self         |
+| **Cross-format agreement** (`cross-format-agreement.spec.ts`)      | web-format render **vs page-format (PDF) render** of the same source       | the two previews say the same thing                                                   | anything about either format's fidelity — both could be wrong identically          |
+| **Page-format parity** (`../pdf-parity/`, pre-existing, unchanged) | in-app PDF **vs an external reference PDF**                                | the page-formatted path was **not disturbed** by work done here                       | anything at all about the web-format engine                                        |
 
 The division of labour that matters:
 
@@ -43,11 +43,11 @@ It is the obvious candidate — it is a real reference-parity suite, it already 
 covers AsciiDoc rendering. It still cannot be the web-format gate, for a reason no amount of extra
 fixtures would fix:
 
-| | Page-format parity suite | Web-format preview |
-|---|---|---|
-| Engine | `@asciidocollab/asciidoc-pdf` — Asciidoctor vendored into ruby.wasm | the `asciidoctor` npm package (JS) |
-| Loads the JS engine? | **Never** | it *is* the JS engine |
-| Compares | in-app PDF vs external reference PDF | — |
+|                      | Page-format parity suite                                            | Web-format preview                 |
+|----------------------|---------------------------------------------------------------------|------------------------------------|
+| Engine               | `@asciidocollab/asciidoc-pdf` — Asciidoctor vendored into ruby.wasm | the `asciidoctor` npm package (JS) |
+| Loads the JS engine? | **Never**                                                           | it *is* the JS engine              |
+| Compares             | in-app PDF vs external reference PDF                                | —                                  |
 
 The two engines share no code. A change to the JS engine cannot make the PDF suite fail, so its green
 result carries no information about the web format whatsoever. Matching reported core versions between
@@ -216,16 +216,16 @@ body: a `<style>`, `<meta>` or `<link>` written by a leading `+++` passthrough i
 falls outside the comparison. Their position relative to the body is the parser's decision rather than
 the render's, so they are compared as a group at the front.
 
-| Aspect | Treatment |
-|---|---|
-| Inter-element whitespace and indentation | normalised away |
-| Attribute **order** | normalised away |
-| Character-entity spelling (`&#8217;` vs the literal character) | normalised away (the parser decodes both) |
-| Attribute **values** | compared |
-| Element names, structure, hierarchy, text | compared |
-| `id` attributes | **compared exactly — never normalised** |
-| `data-source-line` / `data-source-file` | **compared exactly** |
-| Whitespace inside `<pre>`, `<code>` and `.adc-diagram` | **compared exactly** — there it is content |
+| Aspect                                                         | Treatment                                  |
+|----------------------------------------------------------------|--------------------------------------------|
+| Inter-element whitespace and indentation                       | normalised away                            |
+| Attribute **order**                                            | normalised away                            |
+| Character-entity spelling (`&#8217;` vs the literal character) | normalised away (the parser decodes both)  |
+| Attribute **values**                                           | compared                                   |
+| Element names, structure, hierarchy, text                      | compared                                   |
+| `id` attributes                                                | **compared exactly — never normalised**    |
+| `data-source-line` / `data-source-file`                        | **compared exactly**                       |
+| Whitespace inside `<pre>`, `<code>` and `.adc-diagram`         | **compared exactly** — there it is content |
 
 Identifiers and provenance sit outside normalisation because, unlike whitespace, **they carry
 behaviour**. A changed heading id leaves the visible text identical while silently breaking every
@@ -256,20 +256,20 @@ not on this list is a failure — either an unaccounted-for difference or a rend
 
 Reproduced as inputs, so they are not divergences at all:
 
-| Input | How |
-|---|---|
-| Assembled `include::` bodies | the reference converts the same assembled source, produced by the app's own include assembler with the app's seed attributes |
+| Input                                            | How                                                                                                                                                                                                                                                               |
+|--------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Assembled `include::` bodies                     | the reference converts the same assembled source, produced by the app's own include assembler with the app's seed attributes                                                                                                                                      |
 | Seeded attributes (`showtitle`, `icons`, `stem`) | passed to the reference conversion unchanged. A corpus request that ever grew a project root — which would make the worker seed an inherited attribute scope this harness does not reproduce — fails loudly rather than silently converting with fewer attributes |
 
 Normalised, one named pass each:
 
-| Pass | Exists for | Gives up |
-|---|---|---|
-| **strip source provenance** | `data-source-line` / `data-source-file`, added by the worker for scroll-sync | nothing here — they are asserted exactly by the regression gate, which is the gate that owns them |
-| **strip synthetic identifiers** | the `__src_…` ids the worker mints for blocks the author left unidentified | nothing — the prefix is reserved, so an author's anchor and an engine-derived id are untouched and compared exactly |
-| **unmap image endpoint targets** | the worker rewrites project-relative image targets onto the authenticated image endpoint | the base only. An app-side target that was never mapped is an **error**, not a match — the pass undoes the rewrite, so without that its absence would look like agreement |
-| **reduce highlighted source blocks to their code** | the app colours source blocks with highlight.js after conversion, and the two engines disagree about which highlighter is even in effect (the corpus declares `rouge`, which the reference engine has an adapter for and the JS engine has not) | the token spans and the highlighter's name. The code's exact characters and indentation, its `data-lang`, and everything in the block that is not a token — callout markers especially — are kept and compared |
-| **canonicalise diagram blocks** | the app emits an inert `.adc-diagram` placeholder for the main thread to draw; the reference, with no diagram extension, renders a listing block | the wrapper each toolchain chose. Both sides become `<adc-diagram type="TYPE">SOURCE</adc-diagram>`, so a changed type or a changed source still fails. The declared type does not survive conversion, so the reference reports its parsed block styles alongside its HTML rather than either side inventing the type |
+| Pass                                               | Exists for                                                                                                                                                                                                                                      | Gives up                                                                                                                                                                                                                                                                                                              |
+|----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **strip source provenance**                        | `data-source-line` / `data-source-file`, added by the worker for scroll-sync                                                                                                                                                                    | nothing here — they are asserted exactly by the regression gate, which is the gate that owns them                                                                                                                                                                                                                     |
+| **strip synthetic identifiers**                    | the `__src_…` ids the worker mints for blocks the author left unidentified                                                                                                                                                                      | nothing — the prefix is reserved, so an author's anchor and an engine-derived id are untouched and compared exactly                                                                                                                                                                                                   |
+| **unmap image endpoint targets**                   | the worker rewrites project-relative image targets onto the authenticated image endpoint                                                                                                                                                        | the base only. An app-side target that was never mapped is an **error**, not a match — the pass undoes the rewrite, so without that its absence would look like agreement                                                                                                                                             |
+| **reduce highlighted source blocks to their code** | the app colours source blocks with highlight.js after conversion, and the two engines disagree about which highlighter is even in effect (the corpus declares `rouge`, which the reference engine has an adapter for and the JS engine has not) | the token spans and the highlighter's name. The code's exact characters and indentation, its `data-lang`, and everything in the block that is not a token — callout markers especially — are kept and compared                                                                                                        |
+| **canonicalise diagram blocks**                    | the app emits an inert `.adc-diagram` placeholder for the main thread to draw; the reference, with no diagram extension, renders a listing block                                                                                                | the wrapper each toolchain chose. Both sides become `<adc-diagram type="TYPE">SOURCE</adc-diagram>`, so a changed type or a changed source still fails. The declared type does not survive conversion, so the reference reports its parsed block styles alongside its HTML rather than either side inventing the type |
 
 The reference toolchain is deliberately built **without** `rouge`: the app has no rouge either, so
 installing it would make the reference emit Ruby-side token markup the app never produces, and the
@@ -290,11 +290,11 @@ a normalisation widened until nothing can fail looks exactly like one that works
 The two formats are different media, so there is no byte- or DOM-level comparison between them.
 Agreement is judged on the three things **both** can express, and on nothing else:
 
-| Dimension | Web format | Page format |
-|---|---|---|
-| Rendered text, in document order | the rendered markup's text content | the extracted text layer, read in content-stream order and normalised the way the page-format parity suite normalises it (trimmed, internal whitespace collapsed, empty lines dropped) |
-| Heading hierarchy and numbering | `<h1>`…`<h6>` levels, and the section number, which the engine puts in the heading's text | the document outline — the page format's own statement of its section tree — with its titles and depths |
-| Cross-reference target set | every `href="#…"`, and whether the id it names exists | every internal link annotation's named destination, and whether it resolves to a page |
+| Dimension                        | Web format                                                                                | Page format                                                                                                                                                                            |
+|----------------------------------|-------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Rendered text, in document order | the rendered markup's text content                                                        | the extracted text layer, read in content-stream order and normalised the way the page-format parity suite normalises it (trimmed, internal whitespace collapsed, empty lines dropped) |
+| Heading hierarchy and numbering  | `<h1>`…`<h6>` levels, and the section number, which the engine puts in the heading's text | the document outline — the page format's own statement of its section tree — with its titles and depths                                                                                |
+| Cross-reference target set       | every `href="#…"`, and whether the id it names exists                                     | every internal link annotation's named destination, and whether it resolves to a page                                                                                                  |
 
 Everything else is out: **fonts, spacing, colour, page breaks and layout**. Those are page-format
 concerns with no web-format counterpart, and the page-format parity suite is the right oracle for
@@ -320,16 +320,16 @@ Two extraction choices follow from the same reasoning and are worth knowing befo
 Each way the two media draw the *same* content differently is a named reconciliation, never a
 comparison loosened until the corpus passes. Four rewrite the web side, four the page side:
 
-| Reconciliation | Side | Exists for | Gives up |
-|---|---|---|---|
-| **ordered-list markers** | web | the page format writes `1.` / `a.` into its text layer; the browser draws them from CSS counters, so the markup has no text there | nothing — the marker is reconstructed from the list's numbering style and the item's position, so a renumbered or re-styled list still fails. Dropping the page format's markers instead would stop comparing list counting altogether |
-| **callout numbers** | both | written `(1)` beside the code and `1` in the callout list by the web format, and as a circled digit by the page format | the shape only. Both become `(1)`, so a changed or misnumbered callout still fails |
-| **footnote definition labels** | web | the web format labels a definition `1.`, the page format `[1]` | the shape only; the number is kept and compared |
-| **quote attribution** | web | the page format writes an attribution as one line, `— author, citation`; the web format breaks the line | the line break, which is layout. The author and the citation are both kept |
-| **list marker glyphs** | page | a bullet (`•`, `◦`, `▪`) or a checkbox (`☐`, `☑`) drawn in the marker position, where the web format has no text at all | the glyphs, and with them the checkbox *state*: the web preview draws no checkbox (`asciidoc-preview.css` paints admonition icons but not `fa-square-o`), so a checked and an unchecked task are indistinguishable there. Ordered markers are **not** in this rule — the numbering counts something |
-| **admonition type** | both | with `icons=font` — the app's default for every project, so every run of this gate — neither side writes the word NOTE anywhere: the web format draws an empty `<i class="fa icon-note">` from CSS, the page format draws a glyph that lands in the text layer at its icon font's private-use slot | nothing. Both are reduced to `[NOTE]` — from the marker's class on the web side, from the slot on the page side — so a note that became a caution fails. Without it the six admonitions in the corpus are indistinguishable from one another |
-| **other icon-font glyphs** | page | any remaining private-use code point is an icon that names nothing this gate compares | those code points only, so ordinary text — including an admonition's spelled-out label, which is what either side emits when `icons` is unset — is untouched |
-| **running footer** | page | the page number the engine draws in the bottom margin; page breaks are not compared, and the number is a statement about where one fell | the page number, and only that. The rule is narrow on purpose — it drops a line only when it is the last on its page, its text is exactly that page's number, **and** it was drawn in the half-inch margin band where no body content can be, so a table cell or a list item that happens to read `2` on page 2 is kept |
+| Reconciliation                 | Side | Exists for                                                                                                                                                                                                                                                                                         | Gives up                                                                                                                                                                                                                                                                                                                |
+|--------------------------------|------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **ordered-list markers**       | web  | the page format writes `1.` / `a.` into its text layer; the browser draws them from CSS counters, so the markup has no text there                                                                                                                                                                  | nothing — the marker is reconstructed from the list's numbering style and the item's position, so a renumbered or re-styled list still fails. Dropping the page format's markers instead would stop comparing list counting altogether                                                                                  |
+| **callout numbers**            | both | written `(1)` beside the code and `1` in the callout list by the web format, and as a circled digit by the page format                                                                                                                                                                             | the shape only. Both become `(1)`, so a changed or misnumbered callout still fails                                                                                                                                                                                                                                      |
+| **footnote definition labels** | web  | the web format labels a definition `1.`, the page format `[1]`                                                                                                                                                                                                                                     | the shape only; the number is kept and compared                                                                                                                                                                                                                                                                         |
+| **quote attribution**          | web  | the page format writes an attribution as one line, `— author, citation`; the web format breaks the line                                                                                                                                                                                            | the line break, which is layout. The author and the citation are both kept                                                                                                                                                                                                                                              |
+| **list marker glyphs**         | page | a bullet (`•`, `◦`, `▪`) or a checkbox (`☐`, `☑`) drawn in the marker position, where the web format has no text at all                                                                                                                                                                            | the glyphs, and with them the checkbox *state*: the web preview draws no checkbox (`asciidoc-preview.css` paints admonition icons but not `fa-square-o`), so a checked and an unchecked task are indistinguishable there. Ordered markers are **not** in this rule — the numbering counts something                     |
+| **admonition type**            | both | with `icons=font` — the app's default for every project, so every run of this gate — neither side writes the word NOTE anywhere: the web format draws an empty `<i class="fa icon-note">` from CSS, the page format draws a glyph that lands in the text layer at its icon font's private-use slot | nothing. Both are reduced to `[NOTE]` — from the marker's class on the web side, from the slot on the page side — so a note that became a caution fails. Without it the six admonitions in the corpus are indistinguishable from one another                                                                            |
+| **other icon-font glyphs**     | page | any remaining private-use code point is an icon that names nothing this gate compares                                                                                                                                                                                                              | those code points only, so ordinary text — including an admonition's spelled-out label, which is what either side emits when `icons` is unset — is untouched                                                                                                                                                            |
+| **running footer**             | page | the page number the engine draws in the bottom margin; page breaks are not compared, and the number is a statement about where one fell                                                                                                                                                            | the page number, and only that. The rule is narrow on purpose — it drops a line only when it is the last on its page, its text is exactly that page's number, **and** it was drawn in the half-inch margin band where no body content can be, so a table cell or a list item that happens to read `2` on page 2 is kept |
 
 Two corpus documents are deliberately **not** in the shared set, and the reason is recorded in
 `EXCLUDED_FROM_CROSS_FORMAT` so that dropping one is a visible decision:

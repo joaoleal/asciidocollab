@@ -18,17 +18,17 @@ The renderer runs through `npx` at a version pinned in the `Makefile`, so nothin
 
 ## Files
 
-| File | What it holds |
-| --- | --- |
-| `spec.c4` | The vocabulary: colours, element kinds, tags, relationship kinds |
-| `model.c4` | People, apps, stores, outside services, and what they say to each other |
-| `packages.c4` | The libraries, the domain's use cases and ports, the adapters, and every workspace dependency |
-| `deployment.c4` | The production compose stack |
-| `ci.c4` | The CI and website workflows, with a view each |
-| `views.c4` | The other views |
-| `likec4.config.json` | The project's title, right-angled edges everywhere, and solid as the default line |
-| `.likec4/` | Saved layouts: pinned positions and connectors, one file per view |
-| `Makefile` | Rendering the above |
+| File                 | What it holds                                                                                 |
+|----------------------|-----------------------------------------------------------------------------------------------|
+| `spec.c4`            | The vocabulary: colours, element kinds, tags, relationship kinds                              |
+| `model.c4`           | People, apps, stores, outside services, and what they say to each other                       |
+| `packages.c4`        | The libraries, the domain's use cases and ports, the adapters, and every workspace dependency |
+| `deployment.c4`      | The production compose stack                                                                  |
+| `ci.c4`              | The CI and website workflows, with a view each                                                |
+| `views.c4`           | The other views                                                                               |
+| `likec4.config.json` | The project's title, right-angled edges everywhere, and solid as the default line             |
+| `.likec4/`           | Saved layouts: pinned positions and connectors, one file per view                             |
+| `Makefile`           | Rendering the above                                                                           |
 
 ## The views
 

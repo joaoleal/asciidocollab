@@ -159,17 +159,17 @@ or their own Bitbucket Data Center server with an access token. To change someth
 add it to `docker/.env` and run `docker compose -f docker/docker-compose.prod.yml up -d`.
 `generate-secrets.sh` keeps these lines when it runs again.
 
-| Variable | Default | What it does |
-|---|---|---|
-| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` | `github.com,gitlab.com,bitbucket.org` | Hosts repositories may be on |
-| `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` | empty | Allowlisted hosts that may be on your private network, like a self-managed `gitlab.internal` at `10.0.12.7`. Add each to the allowlist too |
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` | `disabled` stops users from naming their own Bitbucket Data Center server |
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | empty | Networks such a server may never be in, like `10.0.5.0/24` |
-| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` | empty | For servers with a certificate from your own CA: put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>` |
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | empty | Set it to `https://<your domain>` to have providers announce pushes. The provider must be able to reach that address. When empty, the worker checks for new commits itself |
-| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` | `500` | Largest repository that can be imported |
-| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` | `10485760` | Files from this size on are stored with Git LFS |
-| `ASCIIDOCOLLAB_GIT_OAUTH_<PROVIDER>_CLIENT_ID`, `..._CLIENT_SECRET` | empty | Adds "connect with" sign-in for `GITHUB`, `GITLAB` or `BITBUCKET`. Register `https://<your domain>/api/git/oauth/<provider>/callback` as the redirect URL, with the provider in lower case |
+| Variable                                                            | Default                               | What it does                                                                                                                                                                               |
+|---------------------------------------------------------------------|---------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`                            | `github.com,gitlab.com,bitbucket.org` | Hosts repositories may be on                                                                                                                                                               |
+| `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS`                                  | empty                                 | Allowlisted hosts that may be on your private network, like a self-managed `gitlab.internal` at `10.0.12.7`. Add each to the allowlist too                                                 |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`                         | `enabled`                             | `disabled` stops users from naming their own Bitbucket Data Center server                                                                                                                  |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`                      | empty                                 | Networks such a server may never be in, like `10.0.5.0/24`                                                                                                                                 |
+| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`                                  | empty                                 | For servers with a certificate from your own CA: put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>`                                                                         |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL`                         | empty                                 | Set it to `https://<your domain>` to have providers announce pushes. The provider must be able to reach that address. When empty, the worker checks for new commits itself                 |
+| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB`                                | `500`                                 | Largest repository that can be imported                                                                                                                                                    |
+| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES`                             | `10485760`                            | Files from this size on are stored with Git LFS                                                                                                                                            |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<PROVIDER>_CLIENT_ID`, `..._CLIENT_SECRET` | empty                                 | Adds "connect with" sign-in for `GITHUB`, `GITLAB` or `BITBUCKET`. Register `https://<your domain>/api/git/oauth/<provider>/callback` as the redirect URL, with the provider in lower case |
 
 Every other git setting (the worker identity, concurrency, refresh intervals, OAuth scopes and
 endpoints, proxy variables, ...) reaches its container the same way: add it to `docker/.env`. The
@@ -227,13 +227,13 @@ git providers, over a network of its own.
 Everything is served from one origin, so session cookies stay first-party and
 CORS never enters the picture:
 
-| Path                                                         | Service            |
-|--------------------------------------------------------------|--------------------|
-| `/collab*`                                                   | collab (WebSocket) |
-| `/api*`, `/auth*`, `/admin*`, `/projects*`                   | api                |
-| `/oauth*`, `/.well-known/oauth-*` (assistants signing in)    | api                |
-| `/mcp*` (MCP assistants)                                     | mcp                |
-| everything else, including `/agent-consent`                  | web                |
+| Path                                                      | Service            |
+|-----------------------------------------------------------|--------------------|
+| `/collab*`                                                | collab (WebSocket) |
+| `/api*`, `/auth*`, `/admin*`, `/projects*`                | api                |
+| `/oauth*`, `/.well-known/oauth-*` (assistants signing in) | api                |
+| `/mcp*` (MCP assistants)                                  | mcp                |
+| everything else, including `/agent-consent`               | web                |
 
 The api also serves `/agent/v1` and `/internal/agent/exchange`, for the MCP server
 alone. The edge has no route to either, so from outside both end at the web app's

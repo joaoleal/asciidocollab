@@ -35,10 +35,10 @@ Some fixtures cannot have their reference rendered from `source/`, because the e
 cannot consume `source/` as written. Those carry an extra directory holding the input the reference
 was actually built from:
 
-| Fixture | Directory | Why `source/` will not do |
-| --- | --- | --- |
-| `citations` | `reference-src/` | The reference keeps asciidoctor-bibtex macro syntax, not our shim syntax. |
-| `math`, `diagrams` | `reference-build/` | Figures are already rasterised to committed `.gen/*.svg` (producing them needs a browser). |
+| Fixture             | Directory          | Why `source/` will not do                                                                   |
+|---------------------|--------------------|---------------------------------------------------------------------------------------------|
+| `citations`         | `reference-src/`   | The reference keeps asciidoctor-bibtex macro syntax, not our shim syntax.                   |
+| `math`, `diagrams`  | `reference-build/` | Figures are already rasterised to committed `.gen/*.svg` (producing them needs a browser).  |
 | `theme-fonts-woff2` | `reference-build/` | Prawn embeds TTF/OTF only and cannot read WOFF2 at all, so the fonts are decoded to `.ttf`. |
 
 A `reference-build/` is **self-contained**: every render option is a document attribute in its own
@@ -72,14 +72,14 @@ visible from the other side.
 
 ## Manifest format (`manifest.json`)
 
-| Field | Type | Meaning |
-|-------|------|---------|
-| `name` | string | Human-readable fixture name (used in the test title). |
-| `description` | string | What this fixture exercises (theme, includes, diagrams, citations, …). |
-| `mainFile` | string | Entry AsciiDoc file, relative to `source/`. |
-| `scale` | number | Render scale used to rasterize both PDFs before diffing (e.g. `2`). Applied identically to actual and reference. |
-| `tolerance.pixelThreshold` | number 0–1 | Per-pixel colour-distance sensitivity. Smaller is stricter; larger ignores bigger colour differences (absorbs antialiasing). |
-| `tolerance.maxMismatchRatio` | number 0–1 | Maximum fraction of mismatched pixels a page may contain before it is judged out of parity. |
+| Field                        | Type       | Meaning                                                                                                                      |
+|------------------------------|------------|------------------------------------------------------------------------------------------------------------------------------|
+| `name`                       | string     | Human-readable fixture name (used in the test title).                                                                        |
+| `description`                | string     | What this fixture exercises (theme, includes, diagrams, citations, …).                                                       |
+| `mainFile`                   | string     | Entry AsciiDoc file, relative to `source/`.                                                                                  |
+| `scale`                      | number     | Render scale used to rasterize both PDFs before diffing (e.g. `2`). Applied identically to actual and reference.             |
+| `tolerance.pixelThreshold`   | number 0–1 | Per-pixel colour-distance sensitivity. Smaller is stricter; larger ignores bigger colour differences (absorbs antialiasing). |
+| `tolerance.maxMismatchRatio` | number 0–1 | Maximum fraction of mismatched pixels a page may contain before it is judged out of parity.                                  |
 
 Every fixture **records its own tolerance** so the accepted divergence is explicit and reviewable —
 the harness applies no hidden global fudge factor. Choose the tightest tolerance the fixture can hold:
