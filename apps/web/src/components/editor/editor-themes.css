@@ -50,7 +50,14 @@
   background: hsl(var(--destructive) / 0.06);
 }
 
-/* A rename that did not go through: the reason wraps onto a line of its own, so all of it can be read. */
+/* The box takes the focus when the button that had it is gone. */
+.asciidoc-editor .cm-ad-rename-suggestion:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -1px;
+}
+
+/* A rename that did not go through: the border says so, as the red is too dark to read as text on the dark theme.
+ * The reason wraps onto a line of its own, so all of it can be read. */
 .asciidoc-editor .cm-ad-rename-suggestion[data-failed='true'] {
   flex-wrap: wrap;
   border-color: hsl(var(--destructive) / 0.55);
@@ -58,7 +65,43 @@
 .asciidoc-editor .cm-ad-rename-suggestion-failure {
   flex: 1 0 100%;
   white-space: normal;
-  color: hsl(var(--destructive));
+  font-weight: 600;
+}
+
+/* The places that a rename or undo left unchanged: whole sentences, one for each file. */
+.asciidoc-editor .cm-ad-rename-suggestion[data-left='true'] {
+  flex-wrap: wrap;
+}
+.asciidoc-editor .cm-ad-rename-suggestion[data-left='true'][data-failed='false'] {
+  border-color: hsl(var(--warning) / 0.55);
+}
+.asciidoc-editor .cm-ad-rename-suggestion-left {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-height: 12rem;
+  overflow-y: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.asciidoc-editor .cm-ad-rename-suggestion-left-heading {
+  margin: 0;
+  font-weight: 600;
+}
+.asciidoc-editor .cm-ad-rename-suggestion-left ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  list-style: disc;
+}
+.asciidoc-editor .cm-ad-rename-suggestion-left summary {
+  width: fit-content;
+  padding: 0 0.25rem;
+  cursor: pointer;
+  border-radius: 0.25rem;
+  color: hsl(var(--muted-foreground));
+}
+.asciidoc-editor .cm-ad-rename-suggestion-left summary:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
 }
 
 /* Message: a single, never-wrapping line — long identifiers clip (with a title tooltip) rather than

@@ -18,6 +18,8 @@ export interface ApplyRenameDeps {
   symbolKind: RenameSymbolKind;
   /** Whether the renamed definition is a section heading (its id is a derived section id). */
   renamedDefinitionIsSection: boolean;
+  /** Whether an earlier try of this rename may have reached some files. */
+  retry: boolean;
   /** The name to rewrite from. */
   oldName: string;
   /** The name to rewrite to. */
@@ -32,6 +34,7 @@ export interface ApplyRenameDeps {
    * @param input.newName - The name to rewrite to.
    * @param input.definitionAlreadyRenamed - Whether the definition already carries the new name.
    * @param input.renamedDefinitionIsSection - Whether the retyped definition is a section heading.
+   * @param input.continuesRename - Whether this repeats or takes back a rename that may have reached some files.
    * @returns The rename outcome.
    */
   renameSymbol: (
@@ -42,6 +45,7 @@ export interface ApplyRenameDeps {
       newName: string;
       definitionAlreadyRenamed?: boolean;
       renamedDefinitionIsSection?: boolean;
+      continuesRename?: boolean;
     },
   ) => Promise<RenameSymbolResult>;
 }
@@ -68,15 +72,33 @@ function toRefactorResult(raw: RenameSymbolResult): RefactorResult {
  * @returns The forward result and a single-action undo.
  */
 export async function applyRename(deps: ApplyRenameDeps): Promise<AppliedRefactor> {
-  const { projectId, symbolKind, renamedDefinitionIsSection, oldName, newName, renameSymbol } = deps;
+  const { projectId, symbolKind, renamedDefinitionIsSection, retry, oldName, newName, renameSymbol } = deps;
   // Forward: the author already retyped the definition, so only the old-name references remain to
   // rewrite (definitionAlreadyRenamed). `renamedDefinitionIsSection` lets the server independently
   // reach the same collision verdict for a heading (whose retyped definition it never counts). Undo is
-  // a normal rename of the new name back to the old (the definition then legitimately carries the old
-  // name again), so it needs neither flag.
-  const raw = await renameSymbol(projectId, { symbolKind, oldName, newName, definitionAlreadyRenamed: true, renamedDefinitionIsSection });
+  // a normal rename of the new name back to the old, which takes the definition along, so it needs
+  // neither flag. Once the definition carries the old name again (an undo that left other places
+  // unchanged), another try has to say so, or the server would refuse the old name as taken. An undo and
+  // a retry also say that they continue a rename, or a default that has the name would refuse them.
+  const raw = await renameSymbol(projectId, {
+    symbolKind,
+    oldName,
+    newName,
+    definitionAlreadyRenamed: true,
+    renamedDefinitionIsSection,
+    ...(retry && { continuesRename: true }),
+  });
   return {
     result: toRefactorResult(raw),
-    undo: async () => toRefactorResult(await renameSymbol(projectId, { symbolKind, oldName: newName, newName: oldName })),
+    undo: async (definitionRestored) =>
+      toRefactorResult(
+        await renameSymbol(projectId, {
+          symbolKind,
+          oldName: newName,
+          newName: oldName,
+          continuesRename: true,
+          ...(definitionRestored && { definitionAlreadyRenamed: true }),
+        }),
+      ),
   };
 }

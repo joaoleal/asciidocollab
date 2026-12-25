@@ -204,6 +204,17 @@ describe('POST /projects/:projectId/symbol-rename', () => {
     await app.close();
   });
 
+  test('200 — an undo gets past a default that still has the old name', async () => {
+    const { app, store } = await buildServer({ role: 'editor' });
+    store.set('/book.adoc', ':release: 2\n\n{release}\n');
+    store.set('/chapter.adoc', 'ifndef::edition[:edition: 1]\n');
+    const names = { symbolKind: 'attribute', oldName: 'release', newName: 'edition' };
+    expect(await rename(app, names)).toHaveProperty('statusCode', 400);
+    expect(await rename(app, { ...names, continuesRename: true })).toHaveProperty('statusCode', 200);
+    expect(store.get('/book.adoc')).toBe(':edition: 2\n\n{edition}\n');
+    await app.close();
+  });
+
   test('403 — a viewer is forbidden and nothing is written', async () => {
     const { app, writes } = await buildServer({ role: 'viewer' });
     const response = await rename(app, { symbolKind: 'anchor', oldName: 'intro', newName: 'overview' });

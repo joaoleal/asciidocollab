@@ -360,7 +360,7 @@ export async function rewriteReferencesForPathChanges(
     });
     warnings.push(...latest.left);
     if (outcome.kind === 'left') {
-      warnings.push({ path: fromPath, message: `Could not rewrite the references in ${fromPath}: ${outcome.reason}` });
+      warnings.push({ path: fromPath, message: `Could not rewrite the references in ${fromPath}: ${outcome.reason}.` });
       continue;
     }
     // A reference that someone removed meanwhile gets no warning, as a warning is taken for one still at the old path.

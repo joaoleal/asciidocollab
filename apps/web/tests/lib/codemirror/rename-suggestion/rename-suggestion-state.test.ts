@@ -278,6 +278,26 @@ describe('rename suggestion state machine', () => {
     view.destroy();
   });
 
+  test.each([
+    ['at the end of the document', 'Text.\n\n:edition:'],
+    ['with text after it', 'Text.\n\n:edition:\nMore text here.\n'],
+  ])('makes no offer for a definition %s that is deleted during the lookup', async (_where, document_) => {
+    const answers: ((usages: SymbolUsage[]) => void)[] = [];
+    const findSymbolUsages = jest.fn(() => new Promise<SymbolUsage[]>((resolve) => answers.push(resolve)));
+    const { config } = makeConfig({ findSymbolUsages });
+    const view = mount(document_, config);
+    view.dispatch({ selection: { anchor: 10 } });
+    view.dispatch({ changes: { from: 8, to: 15, insert: 'release' }, selection: { anchor: 10 } });
+    await jest.advanceTimersByTimeAsync(2000);
+    view.dispatch({ changes: { from: 7, to: 16 } });
+    answers[0]([u('F', 'definition', 7), u('G', 'xref', 5)]);
+    await flush();
+    answers[1]([]);
+    await flush();
+    expect(shown(view)).toBeNull();
+    view.destroy();
+  });
+
   test('a failed collision lookup clears the revalidating offer instead of leaving it stuck', async () => {
     // findSymbolUsages resolves for the old name but rejects for the freshly-typed new name.
     const findSymbolUsages = jest.fn(async (_p: string, name: string): Promise<SymbolUsage[]> => {
@@ -417,7 +437,7 @@ describe('rename suggestion state machine', () => {
 
     view.dispatch({ effects: undoRequestEffect.of(null) });
     await flush();
-    expect(renameSymbol).toHaveBeenLastCalledWith('p1', { symbolKind: 'attribute', oldName: 'release', newName: 'edition' });
+    expect(renameSymbol).toHaveBeenLastCalledWith('p1', { symbolKind: 'attribute', oldName: 'release', newName: 'edition', continuesRename: true });
     expect(shown(view)).toBeNull();
     view.destroy();
   });
@@ -954,6 +974,375 @@ describe('a rename the server does not carry out', () => {
     await flush();
     expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(shown(view)).toBeNull();
+    view.destroy();
+  });
+});
+
+const answer = (rewrittenFiles: number, ...warnings: string[]): RenameSymbolResult => ({ rewrittenFiles, updatedReferences: rewrittenFiles, warnings });
+const leftTexts = () => [...document.querySelectorAll('[data-testid="rename-suggestion-left"] li')].map((item) => item.textContent);
+
+/** Opens the offer `edition → release` with the server's answers to come, in order. */
+async function openOffer(answers: Array<RenameSymbolResult | Error>, overrides: Partial<RenameSuggestionConfig> = {}) {
+  const renameSymbol = jest.fn(async (): Promise<RenameSymbolResult> => {
+    const next = answers.shift();
+    if (next === undefined) throw new Error('no answer prepared');
+    if (next instanceof Error) throw next;
+    return next;
+  });
+  const { config } = makeConfig({ renameSymbol, refreshMs: 100, ...overrides });
+  const view = mount(':edition:\n:colour:\n\nbody text here\n', config);
+  beginRename(view);
+  await jest.advanceTimersByTimeAsync(2000);
+  expect(shown(view)?.status).toBe('visible');
+  return { view, renameSymbol };
+}
+/** The collaboration server puts the old name back into the open document. */
+const definitionComesBack = (view: EditorView) => view.dispatch({ changes: { from: 1, to: 8, insert: 'edition' } });
+
+describe('a rename that left some places unchanged', () => {
+  const TYPING = '1 place in chapters/01-welcome.adoc was left unchanged: someone was typing there.';
+  const UNCONFIRMED = 'Could not rename in chapters/02-setup.adoc: the collaboration server did not confirm the change.';
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+
+  test('names each place and why, and still offers the undo', async () => {
+    const { view } = await openOffer([answer(2, TYPING, UNCONFIRMED)]);
+    await press('apply');
+    expect(widget()?.textContent).toContain('Some places need a look:');
+    expect(leftTexts()).toEqual([TYPING, UNCONFIRMED]);
+    view.dispatch({ selection: { anchor: 25 } });
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(leftTexts()).toEqual([TYPING, UNCONFIRMED]);
+    expect(document.querySelector('[data-testid="rename-suggestion-undo"]')).not.toBeNull();
+    view.destroy();
+  });
+
+  test('does not say it was renamed when nothing was, and can be tried again', async () => {
+    const { view } = await openOffer([answer(0, UNCONFIRMED), answer(1)]);
+    await press('apply');
+    expect(shown(view)?.status).toBe('unconfirmed');
+    expect(widget()?.textContent).not.toContain('Renamed');
+    expect(failureText()).toBe('The rename could not be completed.');
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+
+    await press('apply');
+    expect(widget()?.textContent).toContain('Renamed');
+    expect(failureText()).toBeUndefined();
+    expect(leftTexts()).toEqual([]);
+    view.destroy();
+  });
+
+  test('keeps the places to check when a retry or undo fails', async () => {
+    const { view } = await openOffer([answer(0, UNCONFIRMED), new TypeError('Failed to fetch'), new TypeError('Failed to fetch')]);
+    await press('apply');
+    await press('apply');
+    expect(failureText()).toContain('could not be reached');
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+    await press('undo');
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+    view.destroy();
+  });
+
+  test('says that no use was left when the server found none', async () => {
+    const { view } = await openOffer([answer(0)]);
+    await press('apply');
+    expect(widget()?.textContent).toContain('No use of edition is left to rename');
+    expect(document.querySelector('[data-testid="rename-suggestion-undo"]')).not.toBeNull();
+    view.destroy();
+  });
+
+  test.each<[string, Record<string, SymbolUsage[]>]>([
+    ['all of it was made', {}],
+    ['a part of it was made', { edition: [u('G', 'xref', 5)] }],
+    ['a default got the new name', { edition: [u('G', 'xref', 5)], release: [u('F', 'definition', 0), u('H', 'definition', 7)] }],
+  ])('keeps the reasons and the undo of a rename that was not confirmed, also when %s', async (_case, after) => {
+    let uses: Record<string, SymbolUsage[]> = { edition: [u('H', 'definition', 7), u('G', 'xref', 5)] };
+    const { view } = await openOffer([answer(0, UNCONFIRMED), new TypeError('Failed to fetch'), answer(2)], {
+      findSymbolUsages: async (_project, name) => uses[name] ?? [],
+    });
+    await press('apply');
+    uses = after;
+    view.dispatch({ effects: contentChangedRefreshEffect.of(null) });
+    view.dispatch({ selection: { anchor: 25 } });
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+    await press('apply'); // a second try that fails takes neither button away
+    expect(failureText()).toContain('could not be reached');
+    await press('undo');
+    expect(shown(view)).toBeNull();
+    view.destroy();
+  });
+
+  test('offers another try but no undo for a heading that was not confirmed', async () => {
+    const renameSymbol = jest.fn(async () => answer(0, UNCONFIRMED));
+    const { config } = makeConfig({ renameSymbol, findSymbolUsages: async (_project, name) => (name === '_intro' ? [u('G', 'xref', 5)] : []) });
+    const view = mount('== Intro\n', config);
+    view.dispatch({ selection: { anchor: 5 } });
+    view.dispatch({ changes: { from: 3, to: 8, insert: 'Overview' }, selection: { anchor: 5 } });
+    await jest.advanceTimersByTimeAsync(2000);
+    await press('apply');
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+    expect(document.querySelector('[data-testid="rename-suggestion-apply"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="rename-suggestion-undo"]')).toBeNull();
+    view.destroy();
+  });
+
+  test('stays open after an undo that left a place, and undoes the rest on another try', async () => {
+    const { view, renameSymbol } = await openOffer([answer(3), answer(2, TYPING), answer(0, TYPING), answer(1)]);
+    await press('apply');
+    await press('undo');
+    definitionComesBack(view);
+    expect(widget()?.textContent).toContain('Undone');
+    expect(leftTexts()).toEqual([TYPING]);
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(leftTexts()).toEqual([TYPING]);
+
+    // The definition reads the old name again, so the server is asked for the other places only.
+    await press('undo');
+    expect(renameSymbol).toHaveBeenLastCalledWith('p1', expect.objectContaining({ oldName: 'release', newName: 'edition', definitionAlreadyRenamed: true }));
+    expect(widget()?.textContent).toContain('Undone');
+    expect(leftTexts()).toEqual([TYPING]);
+
+    await press('undo');
+    expect(shown(view)).toBeNull();
+    view.destroy();
+  });
+
+  test('keeps the rename when an undo changed nothing', async () => {
+    const { view, renameSymbol } = await openOffer([answer(3), answer(0, UNCONFIRMED), answer(3)]);
+    await press('apply');
+    await press('undo');
+    expect(shown(view)?.status).toBe('applied');
+    expect(failureText()).toBe('The undo could not be completed.');
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+    await press('undo');
+    expect(renameSymbol).toHaveBeenLastCalledWith('p1', { symbolKind: 'attribute', oldName: 'release', newName: 'edition', continuesRename: true });
+    expect(shown(view)).toBeNull();
+    view.destroy();
+  });
+
+  test('explains a refused second try of an undo beside the places that are left', async () => {
+    const { view } = await openOffer([answer(3), answer(2, TYPING), new TypeError('Failed to fetch')]);
+    await press('apply');
+    await press('undo');
+    await press('undo');
+    expect(failureText()).toContain('could not be reached');
+    expect(leftTexts()).toEqual([TYPING]);
+    view.destroy();
+  });
+
+  test('makes way for a new offer when the author renames the definition again after a partial undo', async () => {
+    const { view } = await openOffer([answer(3), answer(2, TYPING)], {
+      findSymbolUsages: async (_project, name) => (name === 'edition' ? [u('G', 'xref', 5)] : []),
+    });
+    await press('apply');
+    await press('undo');
+    definitionComesBack(view);
+    view.dispatch({ selection: { anchor: 5 } });
+    view.dispatch({ changes: { from: 1, to: 8, insert: 'version' }, selection: { anchor: 5 } });
+    expect(widget()).toBeNull();
+    view.destroy();
+  });
+
+  test('is told also when another offer opened while the undo ran', async () => {
+    let finish!: (result: RenameSymbolResult) => void;
+    const { view, renameSymbol } = await openOffer([answer(3)]);
+    await press('apply');
+    renameSymbol.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await press('undo');
+    view.dispatch({
+      effects: setSuggestionEffect.of({
+        candidate: { kind: 'attribute', oldName: 'colour', newName: 'color', definitionRange: { from: 10, to: 18 } },
+        usageCount: 1, fileCount: 1, status: 'visible', collision: false, revalidating: false,
+      }),
+    });
+    finish(answer(2, TYPING));
+    await flush();
+    expect(leftTexts()).toEqual([TYPING]);
+    view.destroy();
+  });
+
+  test('keeps the undo when a retry finds another name in the definition', async () => {
+    const { view, renameSymbol } = await openOffer([answer(0, UNCONFIRMED)]);
+    await press('apply');
+    view.dispatch({ changes: { from: 8, to: 8, insert: 's' }, selection: { anchor: 9 } });
+    await press('apply');
+    expect(renameSymbol).toHaveBeenCalledTimes(1);
+    expect(failureText()).toBe('The definition does not read “release” any more.');
+    expect(document.querySelector('[data-testid="rename-suggestion-undo"]')).not.toBeNull();
+    view.destroy();
+  });
+
+  test('an undo knows the old attribute name in another letter case', async () => {
+    const { view, renameSymbol } = await openOffer([answer(3), answer(2)]);
+    await press('apply');
+    view.dispatch({ changes: { from: 1, to: 8, insert: 'Edition' } });
+    await press('undo');
+    expect(renameSymbol).toHaveBeenLastCalledWith('p1', expect.objectContaining({ definitionAlreadyRenamed: true }));
+    view.destroy();
+  });
+
+  test('is told also when the box was closed while the undo ran', async () => {
+    let finish!: (result: RenameSymbolResult) => void;
+    const { view, renameSymbol } = await openOffer([answer(3)]);
+    await press('apply');
+    renameSymbol.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await press('undo');
+    await press('dismiss');
+    finish(answer(2, TYPING));
+    await flush();
+    expect(leftTexts()).toEqual([TYPING]);
+    view.destroy();
+  });
+  test('keeps the places a rename left apart from an undo that failed', async () => {
+    const { view } = await openOffer([answer(2, TYPING), new TypeError('Failed to fetch'), answer(0, UNCONFIRMED)]);
+    await press('apply');
+    await press('undo');
+    expect(widget()?.textContent).toMatch(/^Renamed.*need a look:.*typing there\..*could not be reached/);
+    await press('undo');
+    expect(widget()?.textContent).toMatch(/^Renamed.*need a look:.*typing there\..*The undo could not be completed\..*02-setup/);
+    view.destroy();
+  });
+
+  test('is told also when the change shows up before the server fails to confirm it', async () => {
+    let finish!: (result: RenameSymbolResult) => void;
+    let uses: SymbolUsage[] = [u('F', 'definition', 0), u('G', 'xref', 5)];
+    const { view, renameSymbol } = await openOffer([], {
+      findSymbolUsages: async (_project, name) => (name === 'edition' ? uses : []),
+    });
+    renameSymbol.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await press('apply');
+    uses = [];
+    view.dispatch({ effects: contentChangedRefreshEffect.of(null) });
+    await jest.advanceTimersByTimeAsync(100);
+    await flush();
+    finish(answer(0, UNCONFIRMED));
+    await flush();
+    expect(leftTexts()).toEqual([UNCONFIRMED]);
+    expect(document.querySelector('[data-testid="rename-suggestion-undo"]')).not.toBeNull();
+    view.destroy();
+  });
+
+  test('comes back at the definition when the text above it changed after the box was closed', async () => {
+    let finish!: (result: RenameSymbolResult) => void;
+    const { view, renameSymbol } = await openOffer([answer(3)]);
+    await press('apply');
+    renameSymbol.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await press('undo');
+    await press('dismiss');
+    view.dispatch({ changes: { from: 0, insert: 'A line above.\n\n' } });
+    view.dispatch({ changes: { from: 16, to: 23, insert: 'edition' } });
+    finish(answer(2, TYPING));
+    await flush();
+    const at = shown(view)!.candidate.definitionRange;
+    expect(view.state.doc.lineAt(at.to).text).toBe(':edition:');
+    renameSymbol.mockResolvedValueOnce(answer(1));
+    await press('undo');
+    expect(renameSymbol).toHaveBeenLastCalledWith('p1', expect.objectContaining({ definitionAlreadyRenamed: true }));
+    view.destroy();
+  });
+  test('stays after a partial undo when the cursor goes to another definition on the line', async () => {
+    const renameSymbol = jest.fn<Promise<RenameSymbolResult>, []>().mockResolvedValueOnce(answer(2)).mockResolvedValueOnce(answer(1, TYPING));
+    const { config } = makeConfig({ renameSymbol, findSymbolUsages: async (_project, name) => (name === 'intro' ? [u('G', 'xref', 5)] : []) });
+    const view = mount('[[intro]][[start]]\n', config);
+    view.dispatch({ selection: { anchor: 4 } });
+    view.dispatch({ changes: { from: 2, to: 7, insert: 'opening' }, selection: { anchor: 4 } });
+    await jest.advanceTimersByTimeAsync(2000);
+    await press('apply');
+    await press('undo');
+    view.dispatch({ changes: { from: 2, to: 9, insert: 'intro' } });
+    view.dispatch({ selection: { anchor: 13 } });
+    view.dispatch({ changes: { from: view.state.doc.length, insert: 'A line by someone else.' } });
+    expect(leftTexts()).toEqual([TYPING]);
+    view.destroy();
+  });
+  test('a retry asks the definition itself when the cursor is elsewhere', async () => {
+    const { view, renameSymbol } = await openOffer([answer(0, UNCONFIRMED)]);
+    await press('apply');
+    view.dispatch({ changes: { from: 1, to: 8, insert: 'version' } });
+    view.dispatch({ selection: { anchor: 25 } });
+    await press('apply');
+    expect(renameSymbol).toHaveBeenCalledTimes(1);
+    expect(failureText()).toBe('The definition does not read “release” any more.');
+    view.destroy();
+  });
+
+  test('stays when the author goes to another definition, until that one has an offer', async () => {
+    const { view } = await openOffer([answer(2, TYPING)], {
+      findSymbolUsages: async (_project, name) => (name === 'edition' || name === 'colour' ? [u('G', 'xref', 5)] : []),
+    });
+    await press('apply');
+    view.dispatch({ selection: { anchor: 12 } });
+    expect(leftTexts()).toEqual([TYPING]);
+    view.dispatch({ changes: { from: 11, to: 17, insert: 'color' }, selection: { anchor: 12 } });
+    expect(leftTexts()).toEqual([TYPING]);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(shown(view)).toMatchObject({ status: 'visible', candidate: { oldName: 'colour', newName: 'color' } });
+    view.destroy();
+  });
+  test.each<['apply' | 'undo', RenameSymbolResult[]]>([
+    ['apply', [answer(0, UNCONFIRMED)]],
+    ['undo', [answer(3), answer(2, TYPING)]],
+  ])('another definition renamed during a second %s gets its offer', async (button, answers) => {
+    const { view, renameSymbol } = await openOffer(answers, {
+      findSymbolUsages: async (_project, name) => (name === 'edition' || name === 'colour' ? [u('G', 'xref', 5)] : []),
+    });
+    await press('apply');
+    if (button === 'undo') await press('undo');
+    let finish!: (result: RenameSymbolResult) => void;
+    renameSymbol.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await press(button);
+    view.dispatch({ selection: { anchor: 12 } });
+    view.dispatch({ changes: { from: 11, to: 17, insert: 'color' }, selection: { anchor: 12 } });
+    // The undo ends when the offer is there, the rename while the name is being typed.
+    if (button === 'undo') await jest.advanceTimersByTimeAsync(2000);
+    finish(answer(1));
+    await flush();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(shown(view)).toMatchObject({ status: 'visible', candidate: { oldName: 'colour', newName: 'color' } });
+    view.destroy();
+  });
+
+  test('stays when the author goes to another definition after a retry failed', async () => {
+    const { view } = await openOffer([answer(0, UNCONFIRMED), new TypeError('Failed to fetch')]);
+    await press('apply');
+    await press('apply');
+    view.dispatch({ selection: { anchor: 12 } });
+    expect(failureText()).toContain('could not be reached');
+    expect(document.querySelector('[data-testid="rename-suggestion-undo"]')).not.toBeNull();
+    view.destroy();
+  });
+
+  test('a lookup that ends after the rename does not replace its undo, also when the definition moved', async () => {
+    let answerLookup: (() => void) | undefined;
+    let slow = false;
+    const { config } = makeConfig({
+      renameSymbol: async () => answer(3),
+      refreshMs: 100,
+      findSymbolUsages: async (_project, name) => {
+        if (slow) await new Promise<void>((resolve) => { answerLookup = resolve; });
+        slow = false;
+        return name === 'edition' ? [u('G', 'xref', 5)] : [];
+      },
+    });
+    const view = mount('= Book\n:edition:\n', config);
+    view.dispatch({ selection: { anchor: 10 } });
+    view.dispatch({ changes: { from: 8, to: 15, insert: 'release' }, selection: { anchor: 10 } });
+    await jest.advanceTimersByTimeAsync(2000);
+    slow = true;
+    view.dispatch({ effects: contentChangedRefreshEffect.of(null) });
+    await jest.advanceTimersByTimeAsync(100);
+    await press('apply');
+    view.dispatch({ changes: { from: 6, insert: '\nAda' } });
+    answerLookup?.();
+    await flush();
+    expect(shown(view)?.status).toBe('applied');
     view.destroy();
   });
 });

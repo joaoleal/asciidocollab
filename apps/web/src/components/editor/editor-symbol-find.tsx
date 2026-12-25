@@ -93,7 +93,7 @@ export function EditorSymbolFind({
         </Button>
       </div>
 
-      <ul className="scroll-area max-h-60 overflow-y-auto rounded-md border py-1" aria-label="Usages">
+      <ul className="scroll-area max-h-60 shrink-0 overflow-y-auto rounded-md border py-1" aria-label="Usages">
         {renderUsages(loading, usages, onNavigate)}
       </ul>
     </>

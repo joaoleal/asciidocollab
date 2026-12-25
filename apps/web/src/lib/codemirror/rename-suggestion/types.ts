@@ -33,10 +33,11 @@ export interface RenameCandidate {
 }
 
 /**
- * Lifecycle of a suggestion: a live offer, or one already applied (showing its Undo affordance).
- * Whether the offer is blocked is carried by the sibling `collision` flag, not encoded here.
+ * Lifecycle of a suggestion: a live offer (`visible`), one already applied (showing its Undo affordance),
+ * one that no file was confirmed for (`unconfirmed`, showing Retry and Undo), one the server found no use
+ * to rename for (`unused`), or one whose undo left some places unchanged (`undone`). Whether the offer is blocked is carried by the sibling `collision` flag, not encoded here.
  */
-export type RenameSuggestionStatus = 'visible' | 'applied';
+export type RenameSuggestionStatus = 'visible' | 'applied' | 'unconfirmed' | 'unused' | 'undone';
 
 /** The inline offer presented to the author, derived from an actionable candidate + usage lookup. */
 export interface RenameSuggestion {
@@ -58,6 +59,13 @@ export interface RenameSuggestion {
   revalidating: boolean;
   /** Why the last apply (or, on an applied rename, the last undo) did not go through. Absent when none failed. */
   failure?: string;
+  /** One sentence for each file with places that this failure left unchanged. */
+  failureLeft?: readonly string[];
+  /**
+   * One sentence for each file with places that the rename (or, on an undone one, the undo) left
+   * unchanged, although it reached others. Absent when it reached them all.
+   */
+  left?: readonly string[];
 }
 
 /** Outcome of applying a refactor, surfaced back to the editor. */
@@ -77,6 +85,12 @@ export interface RefactorResult {
 export interface AppliedRefactor {
   /** The outcome of the forward rename. */
   result: RefactorResult;
-  /** Reverses the rename as a single action, resolving to the inverse outcome. */
-  undo: () => Promise<RefactorResult>;
+  /**
+   * Reverses the rename as a single action.
+   *
+   * @param definitionRestored - Whether the definition already has the old name back, so that only the
+   *   other uses are to be renamed.
+   * @returns The inverse outcome.
+   */
+  undo: (definitionRestored: boolean) => Promise<RefactorResult>;
 }

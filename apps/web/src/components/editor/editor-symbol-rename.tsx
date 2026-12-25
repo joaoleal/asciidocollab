@@ -21,10 +21,16 @@ interface EditorSymbolRenameProperties {
 
 /** Builds the human-readable summary of a completed rename. */
 function summarize(result: RenameSymbolResult): string {
+  const { warnings } = result;
+  if (result.rewrittenFiles === 0) {
+    return warnings.length > 0
+      ? 'The rename could not be completed:'
+      : 'Nothing was renamed: there was no place to change.';
+  }
   const files = `${result.rewrittenFiles} file${result.rewrittenFiles === 1 ? '' : 's'}`;
   const occurrences = `${result.updatedReferences} occurrence${result.updatedReferences === 1 ? '' : 's'}`;
-  const warnings = result.warnings.length > 0 ? ` ${result.warnings.length} warning(s).` : '';
-  return `Renamed across ${files} (${occurrences}).${warnings}`;
+  const left = warnings.length > 0 ? ' Some places need a look:' : '';
+  return `Renamed across ${files} (${occurrences}).${left}`;
 }
 
 /** What still keeps the rename from running, or null when nothing does. */
@@ -58,7 +64,7 @@ export function EditorSymbolRename({
           value={newName}
           onChange={(event) => onNewNameChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') onRename();
+            if (event.key === 'Enter' && blockedBy === null) onRename();
           }}
           className="min-w-0 flex-1 h-9 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
@@ -67,7 +73,17 @@ export function EditorSymbolRename({
         </Button>
       </div>
 
-      {result && <p className="text-sm text-muted-foreground">{summarize(result)}</p>}
+      {/* Always on the page, so that a screen reader hears the outcome when it appears. */}
+      <p role="status" className={result ? 'text-sm text-muted-foreground' : 'sr-only'}>
+        {result && summarize(result)}
+      </p>
+      {result && result.warnings.length > 0 && (
+        <ul aria-label="Places that need a look" className="-mt-2 shrink-0 list-disc space-y-1 pl-5 text-sm [overflow-wrap:anywhere]">
+          {result.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

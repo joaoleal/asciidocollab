@@ -1,5 +1,5 @@
 import { EditorState } from '@codemirror/state';
-import { definitionAtCursor } from '@/lib/codemirror/rename-suggestion/rename-detector';
+import { definitionAtCursor, definesInRange } from '@/lib/codemirror/rename-suggestion/rename-detector';
 import {
   inheritedAttributesField,
   setInheritedAttributesEffect,
@@ -139,5 +139,28 @@ describe('definitionAtCursor on Markdown and two-line titles and one a condition
     ['ifdef::draft[== Set|up]\n', '_setup', { from: 0, to: 22 }],
   ])('names the section of %j', (document, name, range) => {
     expect(definitionAtCursor(stateWithCaret(document))).toEqual({ kind: 'heading', name, range });
+  });
+});
+
+const defines = (document: string, from: number, to: number, kind: 'attribute' | 'anchor' | 'heading', name: string) =>
+  definesInRange(EditorState.create({ doc: document }), { from, to }, kind, name);
+
+describe('definesInRange', () => {
+  test('finds a definition of each kind, wherever the cursor is', () => {
+    expect(defines('Text.\n:edition: 3\n', 6, 15, 'attribute', 'edition')).toBe(true);
+    expect(defines('{set:edition:3}\n', 0, 15, 'attribute', 'edition')).toBe(true);
+    expect(defines('Text.\n\n== Edition\n', 7, 17, 'heading', '_edition')).toBe(true);
+    expect(defines('Text.\n', 0, 40, 'attribute', 'edition')).toBe(false);
+  });
+
+  test('looks past a neighbour before the definition and a line inserted there', () => {
+    expect(defines('[[first]][[intro]]\n', 9, 18, 'anchor', 'intro')).toBe(true);
+    expect(defines('[[first]][[intro]]\n', 9, 18, 'anchor', 'first')).toBe(false);
+    expect(defines(':other: x\n:edition: 3\n', 0, 19, 'attribute', 'edition')).toBe(true);
+  });
+
+  test('compares attribute names in any letter case, and anchors exactly', () => {
+    expect(defines(':Edition: 3\n', 0, 9, 'attribute', 'edition')).toBe(true);
+    expect(defines('[[Intro]]\n', 0, 9, 'anchor', 'intro')).toBe(false);
   });
 });

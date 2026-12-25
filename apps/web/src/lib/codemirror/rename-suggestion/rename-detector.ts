@@ -59,7 +59,31 @@ function documentSymbols(text: Text, seed?: ReadonlyMap<string, string>): Projec
  * @returns The definition under the cursor, or null.
  */
 export function definitionAtCursor(state: EditorState): DefinitionMatch | null {
-  const head = state.selection.main.head;
+  return definitionAt(state, state.selection.main.head);
+}
+
+/**
+ * Tells whether a definition of a name stands in a range, wherever the cursor is. The range may hold others
+ * too: a line that someone inserts right before a definition becomes a part of the range it was tracked by.
+ *
+ * @param state - The current editor state.
+ * @param range - Where to look; the part past the end of the document is ignored.
+ * @param kind - The kind of symbol. Attribute names are the same in any letter case.
+ * @param name - The name to look for.
+ * @returns True when one of the definitions that start in the range has the name.
+ */
+export function definesInRange(state: EditorState, range: DocumentRange, kind: SymbolKind, name: string): boolean {
+  const spelled = (text: string) => (kind === 'attribute' ? text.toLowerCase() : text);
+  for (let at = range.from; at <= Math.min(range.to, state.doc.length); at += 1) {
+    const definition = definitionAt(state, at);
+    // Not a neighbour that ends where the range starts, as the first of `[[a]][[b]]` does.
+    if (definition && definition.range.from >= range.from && spelled(definition.name) === spelled(name)) return true;
+  }
+  return false;
+}
+
+/** The symbol definition token that covers a position, or null when none does. */
+function definitionAt(state: EditorState, head: number): DefinitionMatch | null {
   const line = state.doc.lineAt(head);
   const text = line.text;
   const pos = head - line.from;

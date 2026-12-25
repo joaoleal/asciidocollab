@@ -104,6 +104,7 @@ export async function projectRefactoringRoutes(app: FastifyInstance): Promise<vo
       newName: string;
       definitionAlreadyRenamed?: boolean;
       renamedDefinitionIsSection?: boolean;
+      continuesRename?: boolean;
     };
   }>(
     '/projects/:projectId/symbol-rename',
@@ -120,6 +121,7 @@ export async function projectRefactoringRoutes(app: FastifyInstance): Promise<vo
             newName: { type: 'string', minLength: 1, maxLength: 200 },
             definitionAlreadyRenamed: { type: 'boolean' },
             renamedDefinitionIsSection: { type: 'boolean' },
+            continuesRename: { type: 'boolean' },
           },
         },
       },
@@ -164,6 +166,7 @@ export async function projectRefactoringRoutes(app: FastifyInstance): Promise<vo
             newName: request.body.newName,
             definitionAlreadyRenamed: request.body.definitionAlreadyRenamed ?? false,
             renamedDefinitionIsSection: request.body.renamedDefinitionIsSection ?? false,
+            continuesRename: request.body.continuesRename ?? false,
           },
           requestContextFrom(request),
         );

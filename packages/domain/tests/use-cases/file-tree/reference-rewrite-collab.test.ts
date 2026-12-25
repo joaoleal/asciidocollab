@@ -542,7 +542,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
 
     expect(result.rewrittenFiles).toBe(0);
     expect(result.warnings.map((warning) => warning.message)).toEqual([
-      'Could not rewrite the references in book.adoc: someone changed the text meanwhile, and no place to rewrite is left in it',
+      'Could not rewrite the references in book.adoc: someone changed the text meanwhile, and no place to rewrite is left in it.',
     ]);
   });
 });

@@ -270,6 +270,26 @@ describe('RenameSymbolUseCase', () => {
     }
   });
 
+  it('an undo takes a default of the old name for its own, but refuses another attribute of that name', async () => {
+    const undo = { symbolKind: 'attribute', oldName: 'revision', newName: 'edition', continuesRename: true } as const;
+    const put = (path: string, text: string) => fileStore.write(projectId, FilePath.create(path), Buffer.from(text));
+    // The rename left the default, so it still has the old name.
+    await put('/book.adoc', ':revision: 2\n\nThe {revision}.\n');
+    await put('/chapter.adoc', 'ifndef::edition[:edition: 1]\n');
+    expect(await useCase.execute(editorId, projectId, { ...undo, continuesRename: false })).toMatchObject({ success: false });
+    expect(await useCase.execute(editorId, projectId, undo)).toMatchObject({ success: true });
+    expect(await read('/book.adoc')).toBe(':edition: 2\n\nThe {edition}.\n');
+
+    // A first try brought both definitions back, and left a reference.
+    await put('/book.adoc', ':edition: 2\n\nThe {revision}.\n');
+    expect(await useCase.execute(editorId, projectId, { ...undo, definitionAlreadyRenamed: true })).toMatchObject({ success: true });
+    expect(await read('/book.adoc')).toBe(':edition: 2\n\nThe {edition}.\n');
+
+    await put('/book.adoc', ':revision: 2\n');
+    await put('/chapter.adoc', ':edition: 1\n');
+    expect(await useCase.execute(editorId, projectId, undo)).toMatchObject({ success: false });
+  });
+
   it('with definitionAlreadyRenamed, STILL blocks a genuine merge when the old name is also still defined', async () => {
     // Both `:edition:` and `:revision:` exist as distinct attributes: the flag must not be able to
     // merge them (guards against a caller misusing the flag to bypass the server conflict check).
@@ -556,7 +576,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     expect(editor.texts.get(bookYjs.value)).toBe(':author: Ada\n\n----\nHi {name}.\n----\n');
     if (!result.success) throw result.error;
     expect(result.value.updatedReferences).toBe(1);
-    expect(result.value.warnings).toEqual([expect.stringContaining('1 place to rewrite in /book.adoc could not be found again')]);
+    expect(result.value.warnings).toEqual(['1 place in book.adoc could not be found again: someone changed the text meanwhile.']);
   });
 
   it('keeps up with someone who types on for a while, and finds what they typed', async () => {
@@ -611,7 +631,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     expect(result.value).toEqual({
       rewrittenFiles: 1,
       updatedReferences: 1,
-      warnings: ['1 place to rewrite in /book.adoc could not be found again: someone changed the text meanwhile'],
+      warnings: ['1 place in book.adoc could not be found again: someone changed the text meanwhile.'],
     });
   });
 
@@ -621,7 +641,31 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     const result = await rename('name', 'author');
     if (!result.success) throw result.error;
     expect(result.value.updatedReferences).toBe(5);
-    expect(result.value.warnings).toEqual([expect.stringContaining('1 place to rewrite in /book.adoc')]);
+    expect(result.value.warnings).toEqual(['1 place in book.adoc was left unchanged: someone was typing there.']);
+  });
+
+  it('says in one sentence that places were typed in and others are gone', async () => {
+    await openBook('{name}, {name} and {name}.\n');
+    editor.whileSending = (text, request) => {
+      if (request < 4) return `${text}.`;
+      return request === 4 ? text.replace('{name}, ', '') : text.replace('and {', 'and {my-');
+    };
+    const result = await rename('name', 'author');
+    if (!result.success) throw result.error;
+    expect(result.value.updatedReferences).toBe(1);
+    expect(result.value.warnings).toEqual(['2 places in book.adoc were left unchanged or could not be found again: someone was typing there.']);
+  });
+
+  it.each(['fetch failed', 'apply-edits failed with status 503'])('says in plain words that the collaboration server did not take the change (%s)', async (technical) => {
+    await openBook('Hi {name}.\n');
+    editor.deliveryError = new Error(technical);
+    const result = await rename('name', 'author');
+    if (!result.success) throw result.error;
+    expect(result.value).toEqual({
+      rewrittenFiles: 0,
+      updatedReferences: 0,
+      warnings: ['Could not rename in book.adoc: the collaboration server did not confirm the change, so check whether it was made.'],
+    });
   });
 
   it('says so when someone was typing in every place', async () => {
@@ -629,7 +673,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     editor.whileSending = (text, request) => (request < 5 ? `${text}.` : text.replace('{', '{my-'));
     const result = await rename('name', 'author');
     if (!result.success) throw result.error;
-    expect(result.value.warnings).toEqual(['Could not rename in /book.adoc: someone was typing in every place to rewrite']);
+    expect(result.value.warnings).toEqual(['Could not rename in book.adoc: someone was typing in every place to rewrite.']);
   });
 
   it('stops at a file that could not be written, and leaves the definition so that the rename can be done again', async () => {
@@ -672,7 +716,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     const result = await rename('edition', 'revision');
     expect(write.mock.calls.map(([, path]) => path.value)).toEqual(['/book.adoc']);
     if (!result.success) throw result.error;
-    expect(result.value.warnings).toEqual(['Could not rename in /chapter.adoc: the file is gone']);
+    expect(result.value.warnings).toEqual(['Could not rename in chapter.adoc: the file is gone.']);
   });
 
   it('goes through the live document of a file that is opened between the scan and the write', async () => {

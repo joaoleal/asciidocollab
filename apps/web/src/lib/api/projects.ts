@@ -248,6 +248,7 @@ export async function renameSymbol(
     newName: string;
     definitionAlreadyRenamed?: boolean;
     renamedDefinitionIsSection?: boolean;
+    continuesRename?: boolean;
   },
 ): Promise<RenameSymbolResult> {
   const response = await fetch(`${API_BASE_URL}/projects/${projectId}/symbol-rename`, {

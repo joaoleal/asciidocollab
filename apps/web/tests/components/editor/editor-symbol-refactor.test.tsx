@@ -34,6 +34,14 @@ function setup(overrides: Partial<React.ComponentProps<typeof EditorSymbolRefact
   return { findUsages, renameSymbol, onNavigate, onRenamed, onClose };
 }
 
+/** Renames `intro` to `overview` in the dialog, with the given answer from the server. */
+async function renameWith(answer: RenameSymbolResult) {
+  setup({ renameSymbol: jest.fn(async () => answer) });
+  await screen.findByText('book.adoc');
+  fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'overview' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+}
+
 describe('EditorSymbolRefactor', () => {
   test('renders nothing when closed', () => {
     const { container } = render(
@@ -162,15 +170,50 @@ describe('EditorSymbolRefactor', () => {
     );
   });
 
-  test('reports warnings in the rename summary', async () => {
-    const withWarnings = jest.fn(
-      async (): Promise<RenameSymbolResult> => ({ rewrittenFiles: 1, updatedReferences: 1, warnings: ['could not rewrite x'] }),
-    );
-    setup({ renameSymbol: withWarnings });
+  const LEFT = [
+    '1 place in chapters/01-welcome.adoc was left unchanged: someone was typing there.',
+    'Could not rename in chapters/02-setup.adoc: the collaboration server did not confirm the change.',
+  ];
+
+  test('names every place a rename left unchanged, and says why', async () => {
+    await renameWith({ rewrittenFiles: 1, updatedReferences: 1, warnings: LEFT });
+    const list = await screen.findByRole('list', { name: 'Places that need a look' });
+    expect([...list.querySelectorAll('li')].map((item) => item.textContent)).toEqual(LEFT);
+    expect(screen.getByRole('status')).toHaveTextContent('Renamed across 1 file (1 occurrence). Some places need a look:');
+  });
+
+  test('does not say that a rename happened when nothing was changed', async () => {
+    await renameWith({ rewrittenFiles: 0, updatedReferences: 0, warnings: LEFT });
+    expect(await screen.findByText('The rename could not be completed:')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Places that need a look' })).toBeInTheDocument();
+  });
+
+  test('says that there was no place to change', async () => {
+    await renameWith({ rewrittenFiles: 0, updatedReferences: 0, warnings: [] });
+    expect(await screen.findByText('Nothing was renamed: there was no place to change.')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Places that need a look' })).not.toBeInTheDocument();
+  });
+
+  test('Enter does not send a rename that the button refuses', async () => {
+    const { renameSymbol } = setup(); // the new name starts as the current one
+    await screen.findByText('book.adoc');
+    fireEvent.keyDown(screen.getByLabelText('New name'), { key: 'Enter' });
+    expect(renameSymbol).not.toHaveBeenCalled();
+  });
+
+  test('the places that were left stay listed when the next rename is refused', async () => {
+    const renameSymbol = jest
+      .fn<Promise<RenameSymbolResult>, []>()
+      .mockResolvedValueOnce({ rewrittenFiles: 1, updatedReferences: 1, warnings: LEFT })
+      .mockRejectedValueOnce(new Error('not now'));
+    setup({ renameSymbol });
     await screen.findByText('book.adoc');
     fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'overview' } });
     fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
-    expect(await screen.findByText(/1 warning/)).toBeInTheDocument();
+    await screen.findByText(/Renamed across/);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('not now');
+    expect(screen.getByRole('list', { name: 'Places that need a look' })).toBeInTheDocument();
   });
 
   test('Escape closes the dialog from either input', async () => {

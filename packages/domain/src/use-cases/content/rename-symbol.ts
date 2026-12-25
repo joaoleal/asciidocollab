@@ -74,6 +74,12 @@ export interface RenameSymbolInput {
    * of being off by one for headings. Defaults to false. Ignored outside `definitionAlreadyRenamed`.
    */
   renamedDefinitionIsSection?: boolean;
+  /**
+   * Whether this repeats or takes back a rename that may have reached some files. A default
+   * (`ifndef::name[:name: x]`) that has `newName` then belongs to the renamed attribute, because an earlier
+   * try renamed it or left it, so it is no other symbol of that name. Defaults to false.
+   */
+  continuesRename?: boolean;
 }
 
 /** Outcome of a successful rename. */
@@ -160,7 +166,7 @@ export class RenameSymbolUseCase {
       return { success: false, error: new PermissionDeniedError() };
     }
 
-    const { symbolKind, oldName, newName, definitionAlreadyRenamed = false, renamedDefinitionIsSection = false } = input;
+    const { symbolKind, oldName, newName, definitionAlreadyRenamed = false, renamedDefinitionIsSection = false, continuesRename = false } = input;
     if (!isValidNewName(symbolKind, newName)) {
       return { success: false, error: new ValidationError(`Invalid ${symbolKind} name: "${newName}"`) };
     }
@@ -215,7 +221,8 @@ export class RenameSymbolUseCase {
       // a section whose id an explicit `[[id]]`/`[#id]` already declares, so one logical id is never
       // counted twice (which would falsely trip the merge guard below).
       const definitions = definitionSymbols(symbols, symbolKind);
-      if (hasConflictingDefinition(symbols, symbolKind, matchesNew, matchesOld)) conflictingNewDefinition = true;
+      const ownDefaults = new Set(continuesRename ? symbols.filter((symbol) => isDefaultDefinition(content, symbol, matchesNew)) : []);
+      if (hasConflictingDefinition(symbols.filter((symbol) => !ownDefaults.has(symbol)), symbolKind, matchesNew, matchesOld)) conflictingNewDefinition = true;
       // A section heading's auto-derived id is per-document: another file's independent `== Same Title`
       // that happens to derive the same id is a DISTINCT section, not the old symbol lingering — and
       // the rename never rewrites section headings (only references + explicit-anchor/attribute
@@ -230,7 +237,7 @@ export class RenameSymbolUseCase {
       // client's collision check ignores it too, so counting it here would make Apply silently fail on
       // a rename the suggestion presented as valid. Explicit-anchor duplicates of the new name still
       // count (and the client blocks those as collisions), so a genuine anchor merge is still refused.
-      newNameDefinitions += definitions.filter((symbol) => symbol.kind !== 'section' && matchesNew(symbol.name)).length;
+      newNameDefinitions += definitions.filter((symbol) => symbol.kind !== 'section' && matchesNew(symbol.name) && !ownDefaults.has(symbol)).length;
 
       const edits = computeEdits(symbolKind, oldName, newName, content, symbols, matchesOld);
       if (edits.length === 0) continue;
@@ -272,12 +279,12 @@ export class RenameSymbolUseCase {
     let rewrittenFiles = 0;
     const warnings: string[] = [];
     for (const file of staged) {
-      const path = file.node.path.value;
+      const path = stripLeadingSlash(file.node.path.value);
       const outcome = await rewriteFile(contentDeps, projectId, file);
       if (outcome.kind === 'left') {
         // The files before it stay renamed, but the rename as a whole failed and can be tried again.
         if (outcome.error) throw outcome.error;
-        warnings.push(`Could not rename in ${path}: ${outcome.reason}`);
+        warnings.push(`Could not rename in ${path}: ${outcome.reason}.`);
         continue;
       }
       const gone = goneWarning(outcome, path);

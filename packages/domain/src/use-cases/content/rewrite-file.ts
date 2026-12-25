@@ -125,7 +125,10 @@ async function rewriteInRounds(deps: RewriteFileDeps, projectId: ProjectId, file
         ...(round === MAX_ROUNDS && { baseText: current.content }),
       });
       // No write to the file instead: a live document would overwrite it with its next write-back.
-      if (!applied.success) return { kind: 'left', reason: applied.error.message };
+      if (!applied.success) {
+        deps.logger?.warn('Could not change a live document', { path: file.node.path.value, error: applied.error.message });
+        return { kind: 'left', reason: 'the collaboration server did not confirm the change, so check whether it was made' };
+      }
       if (applied.value.kind === 'applied') return rewritten(applied.value.leftOut);
       current = { ...current, content: applied.value.text };
       continue;
@@ -146,7 +149,7 @@ async function rewriteInRounds(deps: RewriteFileDeps, projectId: ProjectId, file
 }
 
 /**
- * Says which places of a rewritten file were not found again.
+ * Says which places of a rewritten file were not changed, and why.
  *
  * @param outcome - What became of the file.
  * @param path - The file's path, for the reader.
@@ -154,6 +157,11 @@ async function rewriteInRounds(deps: RewriteFileDeps, projectId: ProjectId, file
  */
 export function goneWarning(outcome: FileRewriteOutcome, path: string): string | null {
   if (outcome.kind === 'left' || outcome.gone === 0) return null;
-  const places = outcome.gone === 1 ? '1 place' : `${outcome.gone} places`;
-  return `${places} to rewrite in ${path} could not be found again: someone changed the text meanwhile`;
+  const { gone, typedIn } = outcome;
+  const were = gone === 1 ? 'was' : 'were';
+  const places = `${gone === 1 ? '1 place' : `${gone} places`} in ${path}`;
+  if (typedIn === 0) return `${places} could not be found again: someone changed the text meanwhile.`;
+  return typedIn === gone
+    ? `${places} ${were} left unchanged: someone was typing there.`
+    : `${places} ${were} left unchanged or could not be found again: someone was typing there.`;
 }
