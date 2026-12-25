@@ -53,6 +53,7 @@ git clone https://github.com/asciidocollab/asciidocollab.git
 cd asciidocollab
 ./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
 $EDITOR docker/.env   # add your SMTP details
+./docker/build-pdf-engine.sh   # 15 to 25 minutes the first time
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 

@@ -10,6 +10,7 @@ Everything Docker-related lives in this folder:
 | `Dockerfile`                  | Multi-stage build; one image per service                              |
 | `Caddyfile`                   | Edge proxy: TLS, security headers, path routing                       |
 | `generate-secrets.sh`         | Generates `docker/.env` and the internal mTLS PKI                     |
+| `build-pdf-engine.sh`         | Builds the PDF engine the web image serves                            |
 | `git-worker-egress-policy.md` | Network-layer egress allowlist for the git-worker container           |
 
 ---
@@ -39,8 +40,13 @@ cd asciidocollab
 # Add your SMTP details — the only values you must fill in by hand.
 $EDITOR docker/.env
 
+# Builds the PDF engine, in Docker: 15-25 minutes the first time.
+./docker/build-pdf-engine.sh
+
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
+
+Without the engine the stack still starts, but nobody can export or preview a PDF.
 
 Caddy obtains a certificate on first start; the first request may take a few
 seconds. Watch progress with:
@@ -60,6 +66,7 @@ an air-gapped network. Give the generator the address instead of a domain:
 
 ```bash
 ./docker/generate-secrets.sh --domain 192.168.1.10
+./docker/build-pdf-engine.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
@@ -375,6 +382,7 @@ A backup you have never restored is a guess. Test the restore path.
 ```bash
 git pull
 ./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
+./docker/build-pdf-engine.sh    # ends at once unless the engine changed
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
