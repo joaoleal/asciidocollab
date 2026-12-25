@@ -67,7 +67,7 @@ not hand-edit it — it is fully re-syncable from its pinned inputs.
 
 ### How the build works
 
-`ruby/build-wasm.sh` does three things:
+`ruby/build-wasm.sh` does four things:
 
 1. **Vendors** the pinned gem closure from the frozen lockfile (`force_ruby_platform`, no dependency
    drift).
@@ -75,7 +75,9 @@ not hand-edit it — it is fully re-syncable from its pinned inputs.
    an `extconf.rb` build recipe enters the tree, the build aborts rather than shipping something that
    cannot load in the sandbox. The sole exception is the `js` host bridge, whose extension is compiled
    to wasm and statically linked in.
-3. **Compiles** CRuby with `rbwasm` and bakes the full stdlib + gem closure into the engine's in-image
+3. **Replaces** the gem's hyphenation patterns for American English, Portuguese, Spanish and Upper Sorbian,
+   which allow non-commercial use only, with openly licensed ones (`ruby/shims/text-hyphen/`).
+4. **Compiles** CRuby with `rbwasm` and bakes the full stdlib + gem closure into the engine's in-image
    virtual filesystem under `/usr` via wasi-vfs, emitting a single self-contained `asciidoctor-pdf.wasm`.
 
 The `pdf-engine` stage of `docker/Dockerfile` runs it for the web image, and `scripts/dev.sh` builds that
@@ -97,6 +99,12 @@ pnpm --filter @asciidocollab/asciidoc-pdf build:wasm      # → bash ruby/build-
 > opt in with `WASM_STRIP_HOST_HEADERS=1` if the js wasm compile fails with `'ruby/config.h' file not
 > found`. CI builds this via `ruby/setup-ruby` (see the `pdf-wasm` job), whose `/opt/hostedtoolcache`
 > prefix keeps it off the default include path.
+
+### Licenses
+
+The engine holds software under many licenses. `assets/engine-notices/NOTICE.txt` collects them, and the
+web app serves it beside the engine. After a change to the closure run `generate:engine-notices`. After a
+new `ruby_wasm` version, first copy that release's `NOTICE` to `vendor/ruby.wasm/`.
 
 ### Optional: PDF optimize (hexapdf) is intentionally unbaked
 

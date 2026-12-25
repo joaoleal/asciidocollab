@@ -30,6 +30,8 @@
     "check:base14-fonts": "node scripts/generate-base14-fonts.mjs --check",
     "generate:admonition-icons": "node scripts/generate-admonition-icons.mjs",
     "check:admonition-icons": "node scripts/generate-admonition-icons.mjs --check",
+    "generate:engine-notices": "node scripts/generate-engine-notices.mjs",
+    "check:engine-notices": "node scripts/generate-engine-notices.mjs --check",
     "generate:rouge-palette": "node scripts/generate-rouge-palette.mjs",
     "check:rouge-palette": "node scripts/generate-rouge-palette.mjs --check",
     "test": "jest",

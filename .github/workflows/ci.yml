@@ -1009,12 +1009,12 @@ jobs:
       #
       # scripts/ci/artifacts.sh now holds the list, the per-check reasoning, and the strict/lenient
       # contract; scripts/ci/gate.sh runs it as Job 9 whenever the vendored gem tree is present — which
-      # is not gated on RUN_WASM, since none of the five needs the compiled engine, only the gem
+      # is not gated on RUN_WASM, since none of them needs the compiled engine, only the gem
       # sources. `CI=1` here makes it strict: the gems and the host Ruby must both be present, and a
       # check that cannot run is a failure rather than a skip.
       #
-      # Two things it must keep having: the vendored gem tree the build above produced (all five checks
-      # read it), and the Ruby that `ruby/setup-ruby` put on PATH at the top of this job —
+      # Two things it must keep having: the vendored gem tree the build above produced (every check
+      # reads it), and the Ruby that `ruby/setup-ruby` put on PATH at the top of this job —
       # `check:rouge-palette` REQUIREs the vendored rouge and asks it for its own taxonomy, lexer
       # registry and theme styles (scripts/rouge-palette-dump.rb) rather than parsing its source, so
       # the gems alone are not enough. Moving this step to a job without Ruby would break it.

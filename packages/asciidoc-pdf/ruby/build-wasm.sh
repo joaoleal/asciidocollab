@@ -110,6 +110,20 @@ if [ -n "$native_hits" ]; then
 fi
 echo "    OK — no host-loaded native extensions found."
 
+# ── 2a. Replace the hyphenation patterns we may not distribute ────────────────────────────────────
+# The gem's files for these languages allow non-commercial use only; shims/text-hyphen holds openly
+# licensed ones. A gem that no longer has a file where we expect it stops the build, so the old
+# patterns cannot ship.
+echo "==> Replacing the hyphenation patterns that have a non-commercial license"
+hyphen_languages="$(echo "$GEM_VENDOR_DIR"/ruby/*/gems/text-hyphen-*/lib/text/hyphen/language)"
+for patterns in "$RUBY_DIR"/shims/text-hyphen/*.rb; do
+  file="$(basename "$patterns")"
+  [ -f "$hyphen_languages/1.9/$file" ] || { echo "ERROR: no $hyphen_languages/1.9/$file to replace." >&2; exit 2; }
+  cp "$patterns" "$hyphen_languages/1.9/$file"
+  # Its copy for Ruby 1.8, which nothing loads.
+  rm -f "$hyphen_languages/1.8/$file"
+done
+
 # ── 2b. Drop the host CRuby headers so the wasm compile below uses the wasm headers ───────────────
 # LOAD-BEARING (verified by experiment) — do not drop. The js host bridge is the one gem with a C
 # extension, and it is compiled TWICE against different Ruby headers: for the host during the
