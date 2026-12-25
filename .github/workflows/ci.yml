@@ -315,7 +315,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
-          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
       - name: Build shared packages (Prisma client + declaration files)
         run: pnpm --filter '!@asciidocollab/web' -r build
@@ -578,7 +578,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
-          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
       # The comparison reads page counts, text layers and rasterized ink through poppler's CLI.
       - name: Install poppler-utils (PDF text/raster inspection)
@@ -679,7 +679,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
-          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
       # Every spec here compares inside a real browser page (the normalisation and the cross-format
       # reconciliation run through `page.evaluate`), so a browser is a prerequisite, not a detail.
@@ -858,7 +858,7 @@ jobs:
         with:
           lookup-only: true
           path: packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
-          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
   # ── Build the client-side Asciidoctor-PDF WebAssembly engine ───────────────
   # Runs only when the wasm inputs changed, when a committed gem-derived artifact or its generator
@@ -927,7 +927,7 @@ jobs:
           path: |
             packages/asciidoc-pdf/ruby/build
             packages/asciidoc-pdf/ruby/rubies
-          key: rbwasm-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: rbwasm-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
       - name: Build asciidoctor-pdf.wasm (ruby.wasm toolchain)
         run: bash scripts/ci/wasm.sh
@@ -941,7 +941,7 @@ jobs:
           path: |
             packages/asciidoc-pdf/ruby/build
             packages/asciidoc-pdf/ruby/rubies
-          key: rbwasm-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: rbwasm-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
       - name: Upload wasm engine artifact
         uses: actions/upload-artifact@v7
@@ -973,7 +973,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
-          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'scripts/ci/wasm.sh') }}
+          key: pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'scripts/ci/wasm.sh') }}
 
       # The line between "the engine is ready" and everything after it. Downstream jobs restore this
       # run's engine when — and only when — this step ran, which is after the artifact exists and
