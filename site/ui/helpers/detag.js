@@ -8,4 +8,10 @@
  * @param html - The title as Antora converted it.
  * @returns The title without tags, safe in text and in a quoted attribute.
  */
-module.exports = (html) => (typeof html === 'string' ? html.replace(/<[^>]*>/g, '').replaceAll('"', '&quot;') : '');
+module.exports = (html) => (typeof html === 'string' ? withoutTags(html).replaceAll('"', '&quot;') : '');
+
+/** Cuts at every `<`, so none can remain, not even one of a broken tag. */
+function withoutTags(html) {
+  const [start, ...rest] = html.split('<');
+  return start + rest.map((piece) => piece.slice(piece.indexOf('>') + 1)).join('');
+}
