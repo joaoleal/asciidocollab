@@ -12,20 +12,19 @@ import {
 describe('HttpCollaborativeContentEditor', () => {
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
   const yjsStateId = YjsStateId.create('11111111-e29b-41d4-a716-446655440111');
-  const replacements = [{ find: 'include::intro.adoc[]', replace: 'include::overview.adoc[]' }];
+  const edits = { baseVersion: 'sha256:abc', edits: [{ from: 9, to: 14, insert: 'overview' }] };
 
-  it('POSTs the replacements to the collab apply-edits endpoint and returns the apply count on 200', async () => {
-    const fetchMock = jest.fn().mockResolvedValue(Response.json({ applied: 2 }, { status: 200 }));
+  it('POSTs the edits to the collab apply-edits endpoint and answers applied on 200', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, leftOut: 0 }, { status: 200 }));
     const editor = new HttpCollaborativeContentEditor({
       baseUrl: 'http://127.0.0.1:4003/',
       secret: 's3cret',
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    const result = await editor.applyReplacements(projectId, yjsStateId, replacements);
+    const result = await editor.applyEdits(projectId, yjsStateId, edits);
 
-    expect(result.success).toBe(true);
-    if (result.success) expect(result.value).toBe(2);
+    expect(result).toEqual({ success: true, value: { kind: 'applied', leftOut: 0 } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     // Trailing slash on baseUrl is normalised so the path is not doubled.
@@ -36,18 +35,33 @@ describe('HttpCollaborativeContentEditor', () => {
     expect(JSON.parse(init.body)).toEqual({
       projectId: projectId.value,
       yjsStateId: yjsStateId.value,
-      replacements,
+      ...edits,
     });
   });
 
+  it('sends the text along when the edits may be moved, and tells how many were left out', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, leftOut: 1 }, { status: 200 }));
+    const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+    expect(await editor.applyEdits(projectId, yjsStateId, { ...edits, baseText: 'text' })).toEqual({ success: true, value: { kind: 'applied', leftOut: 1 } });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ ...edits, baseText: 'text' });
+  });
+
+  it('hands back the text of a document that moved on from the version the edits are for', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ changed: true, text: 'live' }, { status: 200 }));
+    const editor = new HttpCollaborativeContentEditor({ baseUrl: 'http://127.0.0.1:4003', fetch: fetchMock });
+
+    expect(await editor.applyEdits(projectId, yjsStateId, edits)).toEqual({ success: true, value: { kind: 'changed', text: 'live' } });
+  });
+
   it('omits the secret header when none is configured', async () => {
-    const fetchMock = jest.fn().mockResolvedValue(Response.json({ applied: 1 }, { status: 200 }));
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, leftOut: 0 }, { status: 200 }));
     const editor = new HttpCollaborativeContentEditor({
       baseUrl: 'http://127.0.0.1:4003',
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    await editor.applyReplacements(projectId, yjsStateId, replacements);
+    await editor.applyEdits(projectId, yjsStateId, edits);
     expect(fetchMock.mock.calls[0][1].headers['x-collab-internal-secret']).toBeUndefined();
   });
 
@@ -58,7 +72,7 @@ describe('HttpCollaborativeContentEditor', () => {
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    const result = await editor.applyReplacements(projectId, yjsStateId, replacements);
+    const result = await editor.applyEdits(projectId, yjsStateId, edits);
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.message).toContain('503');
   });
@@ -70,33 +84,41 @@ describe('HttpCollaborativeContentEditor', () => {
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    const result = await editor.applyReplacements(projectId, yjsStateId, replacements);
+    const result = await editor.applyEdits(projectId, yjsStateId, edits);
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.message).toContain('ECONNREFUSED');
   });
 
-  it('short-circuits with zero applied and makes no request when there are no replacements', async () => {
+  it('makes no request when there are no edits', async () => {
     const fetchMock = jest.fn();
     const editor = new HttpCollaborativeContentEditor({
       baseUrl: 'http://127.0.0.1:4003',
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
 
-    const result = await editor.applyReplacements(projectId, yjsStateId, []);
-    expect(result.success).toBe(true);
-    if (result.success) expect(result.value).toBe(0);
+    const result = await editor.applyEdits(projectId, yjsStateId, { ...edits, edits: [] });
+    expect(result).toEqual({ success: true, value: { kind: 'applied', leftOut: 0 } });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('returns an error when apply-edits responds 200 with a malformed body (no numeric applied)', async () => {
-    const fetchMock = jest.fn().mockResolvedValue(Response.json({ nope: true }, { status: 200 }));
+  it('returns an error when apply-edits responds 200 with a malformed body', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ applied: 1 }, { status: 200 }));
     const editor = new HttpCollaborativeContentEditor({
       baseUrl: 'http://127.0.0.1:4003',
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
-    const result = await editor.applyReplacements(projectId, yjsStateId, replacements);
+    const result = await editor.applyEdits(projectId, yjsStateId, edits);
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.message).toContain('malformed');
+  });
+
+  it('returns an error (never throws) when the answer of apply-edits breaks off', async () => {
+    const editor = new HttpCollaborativeContentEditor({
+      baseUrl: 'http://127.0.0.1:4003',
+      fetch: jest.fn().mockResolvedValue(new Response('{"changed":true,"text":"= Bo', { status: 200 })),
+    });
+    const result = await editor.applyEdits(projectId, yjsStateId, edits);
+    expect(result.success).toBe(false);
   });
 
   it('constructs an mTLS fetch when tls is provided and no explicit fetch', () => {
@@ -110,13 +132,13 @@ describe('HttpCollaborativeContentEditor', () => {
   });
 
   it('prefers an injected fetch over tls', async () => {
-    const fetchMock = jest.fn().mockResolvedValue(Response.json({ applied: 1 }, { status: 200 }));
+    const fetchMock = jest.fn().mockResolvedValue(Response.json({ ok: true, leftOut: 0 }, { status: 200 }));
     const editor = new HttpCollaborativeContentEditor({
       baseUrl: 'https://collab.internal:4003',
       tls: { cert: Buffer.from('cert'), key: Buffer.from('key'), ca: Buffer.from('ca') },
       fetch: fetchMock as unknown as typeof globalThis.fetch,
     });
-    await editor.applyReplacements(projectId, yjsStateId, replacements);
+    await editor.applyEdits(projectId, yjsStateId, edits);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

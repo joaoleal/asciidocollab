@@ -23,9 +23,7 @@ import { DocumentId } from '../../../src/value-objects/ids/document-id';
 import { ContentId } from '../../../src/value-objects/ids/content-id';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { MimeType } from '../../../src/value-objects/files/mime-type';
-import type { CollaborativeContentEditor, ContentReplacement } from '../../../src/ports/storage/collaborative-content-editor';
-import type { CollaborativeContentReader } from '../../../src/ports/storage/collaborative-content-reader';
-import type { Result } from '../../../src/types/result';
+import { InMemoryCollaborativeContentEditor } from '../../ports/storage/in-memory-collaborative-content-editor';
 import { InMemoryProjectRenderConfigRepository } from '../../ports/project/in-memory-project-render-config.repository';
 import { ProjectRenderConfig } from '../../../src/entities/project-render-config';
 import { ProjectRenderConfigId } from '../../../src/value-objects/ids/project-render-config-id';
@@ -439,22 +437,6 @@ describe('RenameSymbolUseCase', () => {
 // the Yjs source of truth (CollaborativeContentEditor), not the file store — otherwise the rename is
 // invisible to the editor and clobbered by the next writeback. A file that is NOT open keeps the
 // direct file-store write. Mirrors the file-rename rewrite's collab routing.
-class FakeCollaborativeContentEditor implements CollaborativeContentEditor {
-  calls: Array<{ yjsStateId: string; replacements: ContentReplacement[] }> = [];
-  // When unset, every call reports each replacement as applied once (success). Override to force a
-  // failure or a zero-applied (live-content-diverged) outcome.
-  override?: Result<number, Error>;
-
-  async applyReplacements(
-    _projectId: ProjectId,
-    yjsStateId: YjsStateId,
-    replacements: ReadonlyArray<ContentReplacement>,
-  ): Promise<Result<number, Error>> {
-    this.calls.push({ yjsStateId: yjsStateId.value, replacements: [...replacements] });
-    return this.override ?? { success: true, value: replacements.length };
-  }
-}
-
 describe('RenameSymbolUseCase — collaborative source of truth', () => {
   // book.adoc is OPEN (has a collaborative Document); chapter.adoc is CLOSED. Both reference {edition}.
   const BOOK_ATTR = ':edition: 2\n\nThis is the {edition} edition.\n\ninclude::chapter.adoc[]\n';
@@ -466,7 +448,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
   let fileStore: InMemoryProjectFileStore;
   let auditRepo: InMemoryAuditLogRepository;
   let documentRepo: InMemoryDocumentRepository;
-  let editor: FakeCollaborativeContentEditor;
+  let editor: InMemoryCollaborativeContentEditor;
   let useCase: RenameSymbolUseCase;
 
   const read = async (path: string): Promise<string> =>
@@ -482,7 +464,16 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
         MimeType.create('text/asciidoc'),
       ),
     );
+    editor.texts.set(bookYjs.value, await read('/book.adoc'));
   }
+
+  const rename = (oldName: string, newName: string, symbolKind: 'attribute' | 'anchor' = 'attribute') =>
+    useCase.execute(editorId, projectId, { symbolKind, oldName, newName });
+
+  const openBook = async (content: string) => {
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(content));
+    await giveBookACollaborativeDocument();
+  };
 
   beforeEach(async () => {
     memberRepo = new InMemoryProjectMemberRepository();
@@ -490,7 +481,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     fileStore = new InMemoryProjectFileStore();
     auditRepo = new InMemoryAuditLogRepository();
     documentRepo = new InMemoryDocumentRepository();
-    editor = new FakeCollaborativeContentEditor();
+    editor = new InMemoryCollaborativeContentEditor();
     useCase = new RenameSymbolUseCase(memberRepo, fileNodeRepo, fileStore, auditRepo, undefined, documentRepo, editor);
 
     await fileNodeRepo.save(new FileNode(rootId, projectId, null, 'Root', FileNodeType.create('folder'), FilePath.create('/')));
@@ -513,10 +504,7 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     // OPEN file (book.adoc): rewritten via the Yjs source of truth, file store left to the writeback.
     expect(editor.calls).toHaveLength(1);
     expect(editor.calls[0].yjsStateId).toBe(bookYjs.value);
-    let applied = BOOK_ATTR;
-    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
-    expect(applied).toContain(':revision: 2');
-    expect(applied).toContain('{revision} edition');
+    expect(editor.texts.get(bookYjs.value)).toBe(BOOK_ATTR.replaceAll('edition:', 'revision:').replace('{edition}', '{revision}'));
     expect(await read('/book.adoc')).toBe(BOOK_ATTR); // file store NOT written for the open file
 
     // CLOSED file (chapter.adoc): written straight to the file store.
@@ -524,31 +512,185 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     expect(await read('/chapter.adoc')).not.toContain('{edition}');
   });
 
-  it('gives the live document the whole include of a listing to replace, not each {name} of the code in it', async () => {
-    await giveBookACollaborativeDocument();
-    const book = ':edition: 2\n\n----\ninclude::\\{edition}/{edition}/{edition}.rb[]\nputs "${edition}"\n----\n';
-    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(book));
-
-    await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
-    let applied = book;
-    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
-    expect(applied).toBe(':revision: 2\n\n----\ninclude::\\{edition}/{revision}/{revision}.rb[]\nputs "${edition}"\n----\n');
+  it('renames in the include of a listing, not each {name} of the code in it', async () => {
+    await openBook(':edition: 2\n\n----\ninclude::\\{edition}/{edition}/{edition}.rb[]\nputs "${edition}"\n----\n');
+    await rename('edition', 'revision');
+    expect(editor.texts.get(bookYjs.value)).toBe(
+      ':revision: 2\n\n----\ninclude::\\{edition}/{revision}/{revision}.rb[]\nputs "${edition}"\n----\n',
+    );
   });
 
-  it('gives the live document a default with its condition before the plain entry its text contains', async () => {
-    await giveBookACollaborativeDocument();
-    const book = 'ifdef::web[]\n:edition: 2\nendif::[]\nifndef::edition[:edition: 1]\n';
-    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(book));
+  it('renames a default together with its condition, next to the plain entry its text contains', async () => {
+    await openBook('ifdef::web[]\n:edition: 2\nendif::[]\nifndef::edition[:edition: 1]\n');
+    await rename('edition', 'revision');
+    expect(editor.texts.get(bookYjs.value)).toBe('ifdef::web[]\n:revision: 2\nendif::[]\nifndef::revision[:revision: 1]\n');
+  });
 
-    await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
-    let applied = book;
-    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
-    expect(applied).toBe('ifdef::web[]\n:revision: 2\nendif::[]\nifndef::revision[:revision: 1]\n');
+  it('leaves the same text in a code sample and in a sentence alone', async () => {
+    await openBook(':name: Ada\n\nHi {name}, urn:name:42 and `+{name}+`.\n\n----\nconst hi = `${name}`;\n:name: x\n----\n');
+    const result = await rename('name', 'author');
+    expect(result).toEqual({ success: true, value: { rewrittenFiles: 1, updatedReferences: 2, warnings: [] } });
+    expect(editor.texts.get(bookYjs.value)).toBe(
+      ':author: Ada\n\nHi {author}, urn:name:42 and `+{name}+`.\n\n----\nconst hi = `${name}`;\n:name: x\n----\n',
+    );
+  });
+
+  it('leaves the same text of an anchor in a code sample alone, and renames both references on a line', async () => {
+    await openBook('[[intro]]\nSee <<intro>> and <<intro>>.\n\n----\n[[intro]]\n<<intro>>\n----\n');
+    await rename('intro', 'overview', 'anchor');
+    expect(editor.texts.get(bookYjs.value)).toBe('[[overview]]\nSee <<overview>> and <<overview>>.\n\n----\n[[intro]]\n<<intro>>\n----\n');
+  });
+
+  it('finds the places again when someone types above them between the scan and the write', async () => {
+    await openBook('Hi {name}.\n\n:name: Ada\n');
+    editor.whileSending = (text, request) => (request < 3 ? `Line ${request} 🎉\n\n${text}` : text);
+    const result = await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toBe('Line 2 🎉\n\nLine 1 🎉\n\nHi {author}.\n\n:author: Ada\n');
+    expect(result).toEqual({ success: true, value: { rewrittenFiles: 1, updatedReferences: 2, warnings: [] } });
+  });
+
+  it('leaves what became a code sample between the scan and the write, and says so', async () => {
+    await openBook(':name: Ada\n\nHi {name}.\n');
+    editor.whileSending = (_text, request) => (request === 1 ? ':name: Ada\n\n----\nHi {name}.\n----\n' : _text);
+    const result = await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toBe(':author: Ada\n\n----\nHi {name}.\n----\n');
+    if (!result.success) throw result.error;
+    expect(result.value.updatedReferences).toBe(1);
+    expect(result.value.warnings).toEqual([expect.stringContaining('1 place to rewrite in /book.adoc could not be found again')]);
+  });
+
+  it('keeps up with someone who types on for a while, and finds what they typed', async () => {
+    await openBook(':name: Ada\n\nHi {name} and {name}.\n');
+    editor.whileSending = (text, request) => {
+      if (request === 3) return text.replace(' and {name}', ' and {me}');
+      return request < 5 ? `${text}{name}${request}\n`.replace('Hi', 'Hi,') : text;
+    };
+    const result = await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toBe(':author: Ada\n\nHi,,, {author} and {me}.\n{author}1\n{author}2\n{author}4\n');
+    expect(result).toEqual({ success: true, value: { rewrittenFiles: 1, updatedReferences: 5, warnings: [] } });
+  });
+
+  it.each([
+    ['a longer name', '{name-x}'],
+    ['an escaped reference', String.raw`\{name}`],
+    ['nothing', ''],
+  ])('leaves a reference that became %s after the first few tries', async (_what, reference) => {
+    await openBook(':name: Ada\n\nHi {name} and {name}.\n');
+    editor.whileSending = (text, request) => (request < 5 ? `${request === 4 ? text.replace('Hi {name}', `Hi ${reference}`) : text}.` : text);
+    await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toBe(`:author: Ada\n\nHi ${reference} and {author}.\n....`);
+  });
+
+  it('finds a place that someone moved, and leaves one that they put in a code sample', async () => {
+    await openBook('Text.\n\nHi {name}.\n');
+    editor.whileSending = (text, request) => {
+      if (request === 3) return 'Hi {name}.\n\nText.\n';
+      if (request === 4) return `{name}\n\n----\n${text}----\n`;
+      return request < 3 ? `${text}.` : text;
+    };
+    await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toBe('{author}\n\n----\nHi {name}.\n\nText.\n----\n');
+  });
+
+  it.each([['a passthrough', '+++Hi {name}.+++'], ['a code sample', '----\nHi {name}.\n----']])('scans again when a text became %s after the first few tries', async (_what, now) => {
+    await openBook(':name: Ada\n\nHi {name}.\n');
+    editor.whileSending = (text, request) => {
+      if (request === 4) return text.replace('Hi {name}.', now);
+      return request < 4 ? `${text}.` : text;
+    };
+    await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toBe(`:author: Ada\n\n${now}\n...`);
+  });
+
+  it('renames in a document that never rests, but for a place that someone types in all the time', async () => {
+    await openBook('Hi {name} and {name}.\n');
+    editor.whileSending = (text) => `Oh. ${text.replace('and {', 'and {my-')}.`;
+    const result = await rename('name', 'author');
+    expect(editor.texts.get(bookYjs.value)).toMatch(/^(?:Oh\. )+Hi \{author\} and \{(?:my-)+name\}\.\n\.+$/);
+    if (!result.success) throw result.error;
+    expect(result.value).toEqual({
+      rewrittenFiles: 1,
+      updatedReferences: 1,
+      warnings: ['1 place to rewrite in /book.adoc could not be found again: someone changed the text meanwhile'],
+    });
+  });
+
+  it('names a place that someone was typing in, also when others typed more of them', async () => {
+    await openBook('{name} and {name}.\n');
+    editor.whileSending = (text, request) => (request < 5 ? `${text}{name}\n` : text.replace('and {', 'and {my-'));
+    const result = await rename('name', 'author');
+    if (!result.success) throw result.error;
+    expect(result.value.updatedReferences).toBe(5);
+    expect(result.value.warnings).toEqual([expect.stringContaining('1 place to rewrite in /book.adoc')]);
+  });
+
+  it('says so when someone was typing in every place', async () => {
+    await openBook('Hi {name}.\n');
+    editor.whileSending = (text, request) => (request < 5 ? `${text}.` : text.replace('{', '{my-'));
+    const result = await rename('name', 'author');
+    if (!result.success) throw result.error;
+    expect(result.value.warnings).toEqual(['Could not rename in /book.adoc: someone was typing in every place to rewrite']);
+  });
+
+  it('stops at a file that could not be written, and leaves the definition so that the rename can be done again', async () => {
+    const writeFile = fileStore.write.bind(fileStore);
+    for (const [digit, name] of [['8', 'a.adoc'], ['9', 'b.adoc']]) {
+      const path = FilePath.create(`/${name}`);
+      await fileNodeRepo.save(new FileNode(FileNodeId.create(`dd0e8400-e29b-41d4-a716-44665544000${digit}`), projectId, rootId, name, FileNodeType.create('file'), path));
+      await fileStore.write(projectId, path, Buffer.from('By {name}.\n'));
+    }
+    jest.spyOn(fileStore, 'write').mockImplementation(async (project, path, content) => {
+      if (path.value === '/a.adoc') throw new Error('disk full');
+      return writeFile(project, path, content);
+    });
+    await openBook(':name: Ada\n');
+    await expect(rename('name', 'author')).rejects.toThrow('disk full');
+    expect(await read('/b.adoc')).toBe('By {name}.\n');
+    expect(editor.texts.get(bookYjs.value)).toBe(':name: Ada\n');
+  });
+
+  it('renames in what a closed file holds at the time of the write, not in what was scanned', async () => {
+    const chapter = FilePath.create('/chapter.adoc');
+    let reads = 0;
+    const readFile = fileStore.read.bind(fileStore);
+    jest.spyOn(fileStore, 'read').mockImplementation(async (project, path) => {
+      // Someone saves the chapter after the scan has read it.
+      if (path.value === '/chapter.adoc' && ++reads === 2) await fileStore.write(project, chapter, Buffer.from('New.\r\n\r\nThe {edition} edition.\r\n'));
+      return readFile(project, path);
+    });
+    await rename('edition', 'revision');
+    expect(await read('/chapter.adoc')).toBe('New.\r\n\r\nThe {revision} edition.\r\n');
+  });
+
+  it('does not bring back a closed file that is deleted between the scan and the write', async () => {
+    let reads = 0;
+    const readFile = fileStore.read.bind(fileStore);
+    jest.spyOn(fileStore, 'read').mockImplementation(async (project, path) =>
+      path.value === '/chapter.adoc' && ++reads === 2 ? null : readFile(project, path),
+    );
+    const write = jest.spyOn(fileStore, 'write');
+    const result = await rename('edition', 'revision');
+    expect(write.mock.calls.map(([, path]) => path.value)).toEqual(['/book.adoc']);
+    if (!result.success) throw result.error;
+    expect(result.value.warnings).toEqual(['Could not rename in /chapter.adoc: the file is gone']);
+  });
+
+  it('goes through the live document of a file that is opened between the scan and the write', async () => {
+    await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from('Nothing.\n'));
+    const findDocument = documentRepo.findByFileNodeId.bind(documentRepo);
+    let lookups = 0;
+    jest.spyOn(documentRepo, 'findByFileNodeId').mockImplementation(async (id) => {
+      if (id.equals(bookId) && ++lookups === 2) await giveBookACollaborativeDocument();
+      return findDocument(id);
+    });
+    await rename('edition', 'revision');
+    expect(editor.texts.get(bookYjs.value)).toContain('the {revision} edition');
+    expect(await read('/book.adoc')).toBe(BOOK_ATTR);
   });
 
   it('does not clobber the file store when the collab editor fails — warns instead', async () => {
     await giveBookACollaborativeDocument();
-    editor.override = { success: false, error: new Error('collab unreachable') };
+    editor.deliveryError = new Error('collab unreachable');
 
     const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
     expect(result.success).toBe(true);
@@ -561,11 +703,10 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
   });
 
   it('does NOT report a phantom success when the collab editor applied zero occurrences (live diverged)', async () => {
-    // The scanned content had the symbol, but by apply time the live Y.Text no longer matches (a
-    // concurrent edit, or a stale-read fallback): applyReplacements succeeds at the transport layer
-    // but replaces 0 occurrences. That file must be warned about, not counted as rewritten.
+    // The scanned content had the symbol, but by apply time the live text no longer does (a concurrent
+    // edit, or a stale-read fallback). That file must be warned about, not counted as rewritten.
     await giveBookACollaborativeDocument();
-    editor.override = { success: true, value: 0 };
+    editor.texts.set(bookYjs.value, 'Nothing to rename.\n');
 
     const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
     expect(result.success).toBe(true);
@@ -577,14 +718,14 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     expect(result.value.warnings.some((w) => w.includes('book.adoc'))).toBe(true);
   });
 
-  it('reports the actual number of occurrences applied by the collab editor, not the staged edit count', async () => {
+  it('reports the number of places changed in the live text, not the number scanned', async () => {
     await giveBookACollaborativeDocument();
-    editor.override = { success: true, value: 5 }; // editor says it replaced 5 live occurrences
+    // The saved file the scan falls back on is older than the live text.
+    editor.texts.set(bookYjs.value, `${BOOK_ATTR}\n{edition} {edition} {edition}\n`);
 
-    const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
-    expect(result.success).toBe(true);
-    if (!result.success) return;
-    // book.adoc (collab, 5 occurrences) + chapter.adoc (file store, 1 occurrence) = 6.
+    const result = await rename('edition', 'revision');
+    if (!result.success) throw result.error;
+    // book.adoc (5 live places) + chapter.adoc (1 in the file store) = 6.
     expect(result.value.updatedReferences).toBe(6);
   });
 
@@ -593,28 +734,19 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     // With a reader wired, the scan must read live content and rename through the collab editor.
     await giveBookACollaborativeDocument();
     await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from('= Book\n\nstale file store, no attribute.\n'));
-    const reader: CollaborativeContentReader = {
-      async readContent(_p, id): Promise<Result<string, Error>> {
-        return id.value === bookYjs.value
-          ? { success: true, value: '= Book\n\n:live: 1\n\nUses {live}.\n' }
-          : { success: false, error: new Error('unknown room') };
-      },
-    };
+    editor.texts.set(bookYjs.value, '= Book\n\n:live: 1\n\nUses {live}.\n');
     const liveUseCase = new RenameSymbolUseCase(
-      memberRepo, fileNodeRepo, fileStore, auditRepo, undefined, documentRepo, editor, reader,
+      memberRepo, fileNodeRepo, fileStore, auditRepo, undefined, documentRepo, editor, editor,
     );
 
     const result = await liveUseCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'live', newName: 'fresh' });
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.value.rewrittenFiles).toBe(1);
-    // The rename was routed through the collab editor, with find strings derived from LIVE content.
+    // The rename was routed through the collab editor, with places found in LIVE content.
     expect(editor.calls).toHaveLength(1);
     expect(editor.calls[0].yjsStateId).toBe(bookYjs.value);
-    let applied = '= Book\n\n:live: 1\n\nUses {live}.\n';
-    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
-    expect(applied).toContain(':fresh: 1');
-    expect(applied).toContain('Uses {fresh}.');
+    expect(editor.texts.get(bookYjs.value)).toBe('= Book\n\n:fresh: 1\n\nUses {fresh}.\n');
   });
 
   it('without collaborative deps, writes the file store as before', async () => {

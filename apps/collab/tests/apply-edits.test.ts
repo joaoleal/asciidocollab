@@ -2,65 +2,16 @@ import { Server, type Extension } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import type { MatchBudget, RegexEngine, YjsStateStore } from '@asciidocollab/domain';
-import { FilePath } from '@asciidocollab/domain';
+import { FilePath, textVersion } from '@asciidocollab/domain';
 import { editInSession, persistedDocumentFixture } from './helpers/persisted-document';
 import { waitUntil } from './helpers/wait-until';
 import {
-  applyReplacementsToYText,
   applyEditsToDocument,
   applyStructuredReplacementToDocument,
   readDocumentContent,
   replaceTextMinimalDiff,
   replaceDocumentContent,
 } from '../src/apply-edits';
-
-function ytextWith(text: string): Y.Text {
-  const document = new Y.Doc();
-  const ytext = document.getText('codemirror');
-  ytext.insert(0, text);
-  return ytext;
-}
-
-describe('applyReplacementsToYText', () => {
-  it('replaces every occurrence of each find', () => {
-    const ytext = ytextWith('a include::intro.adoc[] b include::intro.adoc[] c');
-    const applied = applyReplacementsToYText(ytext, [
-      { find: 'include::intro.adoc[]', replace: 'include::overview.adoc[]' },
-    ]);
-    expect(applied).toBe(2);
-    expect(ytext.toString()).toBe('a include::overview.adoc[] b include::overview.adoc[] c');
-  });
-
-  it('leaves an escaped occurrence, which is text', () => {
-    const ytext = ytextWith(String.raw`\include::intro.adoc[]` + '\ninclude::intro.adoc[]');
-    const applied = applyReplacementsToYText(ytext, [{ find: 'include::intro.adoc[]', replace: 'include::overview.adoc[]' }]);
-    expect(applied).toBe(1);
-    expect(ytext.toString()).toBe(String.raw`\include::intro.adoc[]` + '\ninclude::overview.adoc[]');
-  });
-
-  it('skips a find that is absent — a safe no-op when the live text has diverged', () => {
-    const ytext = ytextWith('nothing to see');
-    expect(applyReplacementsToYText(ytext, [{ find: 'include::x.adoc[]', replace: 'y' }])).toBe(0);
-    expect(ytext.toString()).toBe('nothing to see');
-  });
-
-  it('does not loop forever when replace contains find', () => {
-    const ytext = ytextWith('a');
-    expect(applyReplacementsToYText(ytext, [{ find: 'a', replace: 'aa' }])).toBe(1);
-    expect(ytext.toString()).toBe('aa');
-  });
-
-  it('skips empty-find and identity replacements', () => {
-    const ytext = ytextWith('keep');
-    expect(
-      applyReplacementsToYText(ytext, [
-        { find: '', replace: 'x' },
-        { find: 'keep', replace: 'keep' },
-      ]),
-    ).toBe(0);
-    expect(ytext.toString()).toBe('keep');
-  });
-});
 
 // Runs replaceTextMinimalDiff inside a real Y.Doc transaction (as production code does), against a
 // real Y.Text, and returns spies on the instance's own delete/insert so a test can assert the exact
@@ -383,18 +334,119 @@ describe('applyEditsToDocument', () => {
     };
     const server = new Server({ port: 0, extensions: [extension as unknown as Extension] });
     try {
-      const applied = await applyEditsToDocument(server.hocuspocus, {
+      const at = seed.indexOf('intro');
+      const outcome = await applyEditsToDocument(server.hocuspocus, {
         projectId: '770e8400-e29b-41d4-a716-446655440003',
         yjsStateId: '11111111-e29b-41d4-a716-446655440111',
-        replacements: [{ find: 'include::intro.adoc[]', replace: 'include::overview.adoc[]' }],
+        baseVersion: textVersion(seed),
+        edits: [{ from: at, to: at + 5, insert: 'overview' }],
       });
 
-      expect(applied).toBe(1);
+      expect(outcome).toEqual({ kind: 'applied', leftOut: 0 });
       // disconnect() forces a writeback; it must see the corrected (not the seeded stale) text.
       expect(stored.length).toBeGreaterThan(0);
       expect(stored.at(-1)).toContain('include::overview.adoc[]');
       expect(stored.at(-1)).not.toContain('intro.adoc');
     } finally {
+      await server.destroy();
+    }
+  });
+
+  const document = { projectId: '770e8400-e29b-41d4-a716-446655440003', yjsStateId: '11111111-e29b-41d4-a716-446655440111' };
+
+  it('changes only the places it is given, counted in UTF-16 units, and leaves the same text elsewhere', async () => {
+    const seed = '🎉 {name}{name} `${name}` 🎉 {name}';
+    const { server, stored } = serverSeeded(seed);
+    try {
+      const outcome = await applyEditsToDocument(server.hocuspocus, {
+        ...document,
+        baseVersion: textVersion(seed),
+        edits: [
+          { from: 4, to: 8, insert: '🎈' },
+          { from: 10, to: 14, insert: '' },
+          { from: seed.length, to: seed.length, insert: '\r\nend' },
+        ],
+      });
+      expect(outcome).toEqual({ kind: 'applied', leftOut: 0 });
+      expect(stored.at(-1)).toBe('🎉 {🎈}{} `${name}` 🎉 {name}\nend');
+    } finally {
+      await server.destroy();
+    }
+  });
+
+  it('changes nothing in a text that moved on, and hands that text back', async () => {
+    const { server } = serverSeeded('Hi {name}');
+    const editor = await server.hocuspocus.openDirectConnection(`${document.projectId}/${document.yjsStateId}`);
+    try {
+      await editor.transact((live) => live.getText('codemirror').insert(0, 'Oh. '));
+      const outcome = await applyEditsToDocument(server.hocuspocus, {
+        ...document,
+        baseVersion: textVersion('Hi {name}'),
+        edits: [{ from: 4, to: 8, insert: 'author' }],
+      });
+      expect(outcome).toEqual({ kind: 'changed', text: 'Oh. Hi {name}' });
+      expect(editor.document?.getText('codemirror').toString()).toBe('Oh. Hi {name}');
+    } finally {
+      await editor.disconnect();
+      await server.destroy();
+    }
+  });
+
+  it('moves edits along with what was typed since, when they come with the text they are for', async () => {
+    const { server, stored } = serverSeeded('Hi {name} and {name}');
+    const editor = await server.hocuspocus.openDirectConnection(`${document.projectId}/${document.yjsStateId}`);
+    try {
+      await editor.transact((live) => {
+        live.getText('codemirror').insert(19, '-x');
+        live.getText('codemirror').insert(0, '🎉\r\n');
+      });
+      const outcome = await applyEditsToDocument(server.hocuspocus, {
+        ...document,
+        baseVersion: textVersion('Hi {name} and {name}'),
+        baseText: 'Hi {name} and {name}',
+        edits: [{ from: 4, to: 8, insert: 'author' }, { from: 15, to: 19, insert: 'author' }],
+      });
+      expect(outcome).toEqual({ kind: 'applied', leftOut: 1 });
+      expect(stored.at(-1)).toBe('🎉\r\nHi {author} and {name-x}');
+    } finally {
+      await editor.disconnect();
+      await server.destroy();
+    }
+  });
+
+  it('answers without saving when it changes nothing, so that the text it hands back is not old on arrival', async () => {
+    const { server } = serverSeeded('Hi {name}');
+    const saved = jest.fn(async () => {});
+    server.hocuspocus.configuration.extensions.push({ onStoreDocument: saved });
+    try {
+      const edits = [{ from: 4, to: 8, insert: 'author' }];
+      await applyEditsToDocument(server.hocuspocus, { ...document, baseVersion: textVersion('Hi'), edits });
+      expect(saved).not.toHaveBeenCalled();
+      await applyEditsToDocument(server.hocuspocus, { ...document, baseVersion: textVersion('Hi {name}'), edits });
+      expect(saved).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.destroy();
+    }
+  });
+
+  it('is not undone by an undo in an editor, which takes back only what was typed there', async () => {
+    const { server } = serverSeeded('Hi {name}');
+    const editor = await server.hocuspocus.openDirectConnection(`${document.projectId}/${document.yjsStateId}`);
+    try {
+      const text = editor.document?.getText('codemirror');
+      if (!text) throw new Error('The room is open');
+      const undo = new Y.UndoManager(text, { trackedOrigins: new Set(['typing']) });
+      text.doc?.transact(() => text.insert(0, 'Oh. '), 'typing');
+      await applyEditsToDocument(server.hocuspocus, {
+        ...document,
+        baseVersion: textVersion('Oh. Hi {name}'),
+        edits: [{ from: 8, to: 12, insert: 'author' }],
+      });
+      expect(text.toString()).toBe('Oh. Hi {author}');
+      undo.undo();
+      expect(text.toString()).toBe('Hi {author}');
+    } finally {
+      await editor.disconnect();
       await server.destroy();
     }
   });

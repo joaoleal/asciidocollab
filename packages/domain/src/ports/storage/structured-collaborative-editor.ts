@@ -17,8 +17,8 @@ export interface StructuredReplacementSpec {
  * Port for applying a **selection- and regex-aware** replacement to a document
  * whose authoritative content is the collaborative Yjs document.
  *
- * Unlike {@link CollaborativeContentEditor} (occurrence-global literal
- * replace-all — correct for rename), this re-matches the query against the live
+ * Unlike {@link CollaborativeContentEditor} (edits at places the caller worked
+ * out, refused when the text has changed — for rename), this re-matches the query against the live
  * `Y.Text` **inside the apply transaction** and rewrites only the confirmed
  * spans, so it supports regex capture-group substitution and per-match
  * include/exclude. Re-matching late (rather than trusting scan-time offsets)

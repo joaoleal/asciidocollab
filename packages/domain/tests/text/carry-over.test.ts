@@ -5,6 +5,7 @@ import {
   expectedTextAtAnchor,
   expectedTextHolds,
   findEdits,
+  moveEdits,
   holdsChange,
   removedCharacters,
   type TextEdit,
@@ -224,5 +225,14 @@ describe('the expected text is still at its anchor', () => {
       expect(changedMiddle('a\u{1F600}b', 'a\u{1FA00}b')).toEqual({ from: 1, to: 3, insert: '\u{1FA00}' });
       expect(changedMiddle('\u{1F600}\u{1F600}', '\u{1F600}')).toEqual({ from: 2, to: 4, insert: '' });
     });
+  });
+});
+
+describe('moveEdits', () => {
+  it('moves edits along with what was typed around them, and leaves out one that was typed in or beside', () => {
+    const edits = [{ from: 1, to: 2, insert: 'A' }, { from: 5, to: 6, insert: 'B' }, { from: 9, to: 10, insert: 'C' }];
+    expect(moveEdits(edits, '(a) (b) (c)', 'x🎉 (a) (b-) y (c)')).toEqual([{ from: 5, to: 6, insert: 'A' }, { from: 16, to: 17, insert: 'C' }]);
+    expect(moveEdits(edits, '(a) (b) (c)', '(a) (b) (c)')).toEqual(edits);
+    expect(moveEdits(edits, '(a) (b) (c)', '')).toEqual([]);
   });
 });

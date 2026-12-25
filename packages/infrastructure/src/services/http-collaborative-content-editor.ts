@@ -25,7 +25,6 @@ import type {
   CollaborativeRoomCloser,
   CollaborativeWritebackFlusher,
   CollaborativeWriteError,
-  ContentReplacement,
   ContentVersionNumber,
   FileNodeId,
   FilePresence,
@@ -37,6 +36,8 @@ import type {
   SessionDocumentChanges,
   SessionToReport,
   VersionedContent,
+  VersionedEditsOutcome,
+  VersionedTextEdits,
   YjsStateId,
 } from '@asciidocollab/domain';
 import {
@@ -229,32 +230,50 @@ export class HttpCollaborativeContentEditor
     }
   }
 
-  /** Posts the replacements to the collab server's apply-edits endpoint, returning the apply count. */
-  async applyReplacements(
+  /**
+   * Posts the edits to the collab server's apply-edits endpoint.
+   *
+   * @param projectId - The project that owns the document.
+   * @param yjsStateId - The document's room.
+   * @param edits - The edits and the text they are for.
+   * @returns Applied, or the text the document holds instead; or why the request failed.
+   */
+  async applyEdits(
     projectId: ProjectId,
     yjsStateId: YjsStateId,
-    replacements: ReadonlyArray<ContentReplacement>,
-  ): Promise<Result<number, Error>> {
-    if (replacements.length === 0) return { success: true, value: 0 };
+    { baseVersion, edits, baseText }: VersionedTextEdits,
+  ): Promise<Result<VersionedEditsOutcome, Error>> {
+    if (edits.length === 0) return { success: true, value: { kind: 'applied', leftOut: 0 } };
 
     const posted = await this.post(
       COLLAB_APPLY_EDITS_PATH,
       {
         projectId: projectId.value,
         yjsStateId: yjsStateId.value,
-        replacements: replacements.map((r) => ({ find: r.find, replace: r.replace })),
+        baseVersion,
+        edits: edits.map(({ from, to, insert }) => ({ from, to, insert })),
+        ...(baseText !== undefined && { baseText }),
       },
       'apply-edits',
     );
     if (!posted.success) return posted;
 
-    // The endpoint reports how many occurrences it actually replaced; the caller uses 0 to detect
-    // that the live document had diverged from what it scanned (nothing was rewritten).
-    const body: unknown = await posted.value.json();
-    if (typeof body !== 'object' || body === null || !('applied' in body) || typeof body.applied !== 'number') {
-      return { success: false, error: new Error('apply-edits returned a malformed body') };
+    let body: unknown;
+    try {
+      // The answer may hold a whole document, so it too can break off or take too long.
+      body = await posted.value.json();
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error : new Error(String(error)) };
     }
-    return { success: true, value: body.applied };
+    if (typeof body === 'object' && body !== null) {
+      if ('changed' in body && body.changed === true && 'text' in body && typeof body.text === 'string') {
+        return { success: true, value: { kind: 'changed', text: body.text } };
+      }
+      if ('ok' in body && body.ok === true && 'leftOut' in body && typeof body.leftOut === 'number') {
+        return { success: true, value: { kind: 'applied', leftOut: body.leftOut } };
+      }
+    }
+    return { success: false, error: new Error('apply-edits returned a malformed body') };
   }
 
   /** Reads the live document text from the collab server's read-content endpoint (null = no live source). */

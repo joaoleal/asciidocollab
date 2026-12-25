@@ -134,7 +134,7 @@ function bookOnlyWorld() {
     save: notReached,
   };
   const contentEditor: CollaborativeContentEditor & CollaborativeContentReader = {
-    applyReplacements: notReached,
+    applyEdits: notReached,
     readContent: notReached,
   };
 

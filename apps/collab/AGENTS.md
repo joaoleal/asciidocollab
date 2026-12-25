@@ -20,7 +20,11 @@ Besides the collab→API auth calls above, the API→collab direction has one in
 from the WS port). The API calls it (via infra `HttpCollaborativeContentEditor`) so a file rename/move can rewrite
 cross-file references inside *live* documents through the Yjs source of truth (
 `hocuspocus.openDirectConnection().transact()`), instead of writing the file store under an open room and being
-clobbered on write-back. Default is loopback HTTP; harden with `ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_SECRET` and/or mTLS (
+clobbered on write-back. The edits are places in one exact text, named by its `baseVersion`: a document that moved on
+is left alone and answers with its present text, which the domain scans again (`rewrite-file.ts`). After a few rounds
+the edits bring that text along (`baseText`) and are moved by what was typed since. Never change a document by
+searching it for a text: the same characters may stand in a code sample. Default is loopback HTTP; harden with
+`ASCIIDOCOLLAB_COLLAB_INTERNAL_EDIT_SECRET` and/or mTLS (
 `*_INTERNAL_EDIT_TLS_*` on collab, `*_EDIT_TLS_*` on the API) when collab runs off-host. `apps/collab` is native ESM, so
 its Jest specs cannot use `jest.mock`/`require` — use `jest.unstable_mockModule` + dynamic `import` (the `jest` global
 is provided by `apps/collab/tests/jest-setup.ts`); collab unit tests run in Job 2 (`scripts/ci/unit.sh`).

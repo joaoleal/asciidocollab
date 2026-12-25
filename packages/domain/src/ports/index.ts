@@ -156,7 +156,7 @@ export type { AssetRepository } from './file-tree/asset.repository';
 // storage/
 export type { PlacedFile, ProjectFileStore, StagedFile } from './storage/project-file-store';
 export type { YjsStateStore } from './storage/yjs-state-store';
-export type { CollaborativeContentEditor, ContentReplacement } from './storage/collaborative-content-editor';
+export type { CollaborativeContentEditor, VersionedEditsOutcome, VersionedTextEdits } from './storage/collaborative-content-editor';
 export type { CollaborativeContentReader } from './storage/collaborative-content-reader';
 export type { CollaborativeContentWriter } from './storage/collaborative-content-writer';
 export type { CollaborativeContentSaver, SaveHandOffError } from './storage/collaborative-content-saver';

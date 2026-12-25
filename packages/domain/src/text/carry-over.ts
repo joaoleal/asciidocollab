@@ -290,6 +290,23 @@ function firstIndex<T>(items: readonly T[], holds: (item: T) => boolean): number
 }
 
 /**
+ * Moves edits of a text along with what was typed in it since. One is left out when somebody typed in its
+ * place or right beside it, as what stands there may have become something else.
+ *
+ * @param edits - The edits, in the coordinates of `before`.
+ * @param before - The text they were worked out on.
+ * @param after - What it has become.
+ * @returns The other edits, in the coordinates of `after`.
+ */
+export function moveEdits(edits: readonly TextEdit[], before: string, after: string): TextEdit[] {
+  const typed = findEdits(before, after, 'character');
+  return edits.flatMap(({ from, to, insert }) => {
+    const around = carryRange({ from: from - 1, to: to + 1 }, [typed]);
+    return around === null ? [] : [{ from: around.from + 1, to: around.to - 1, insert }];
+  });
+}
+
+/**
  * Finds what is where a range was, after edits that may have touched it: the range grows over every edit
  * that reached into it, so that whoever wrote there finds their text in it.
  *

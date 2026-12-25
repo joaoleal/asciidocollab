@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import * as Y from 'yjs';
 import { Server as CollabServer, type Extension } from '@hocuspocus/server';
 import type { Logger } from 'pino';
-import { AgentGrantId, DeadlineExceededError, FileNodeId } from '@asciidocollab/domain';
+import { AgentGrantId, DeadlineExceededError, FileNodeId, textVersion } from '@asciidocollab/domain';
 import type { ActiveAgent, AgentFileActivityReport, LiveDocumentKey, ProjectId } from '@asciidocollab/domain';
 import { Re2RegexEngine } from '@asciidocollab/infrastructure';
 import {
@@ -105,7 +105,7 @@ function asLogger(logger: { info: jest.Mock; error: jest.Mock }): Logger {
 
 function handlerDoubles(): HandlerDoubles {
   return {
-    applyEdits: jest.fn(async () => 3),
+    applyEdits: jest.fn(async () => ({ kind: 'applied', leftOut: 0 })),
     applyStructuredReplacement: jest.fn(async () => 2),
     applyFullContent: jest.fn(async () => ({ kind: 'applied' })),
     readContent: jest.fn(async () => 'live-text'),
@@ -211,15 +211,23 @@ describe('parseApplyEditsBody', () => {
   const valid = JSON.stringify({
     projectId: PROJECT_ID,
     yjsStateId: YJS_STATE_ID,
-    replacements: [{ find: 'a', replace: 'b' }],
+    baseVersion: textVersion('a'),
+    edits: [{ from: 0, to: 1, insert: 'b' }],
   });
 
   it('accepts a well-formed body', () => {
     expect(parseApplyEditsBody(valid)).toEqual({
       projectId: PROJECT_ID,
       yjsStateId: YJS_STATE_ID,
-      replacements: [{ find: 'a', replace: 'b' }],
+      baseVersion: textVersion('a'),
+      edits: [{ from: 0, to: 1, insert: 'b' }],
     });
+  });
+
+  it('takes the text the edits are for along with them', () => {
+    const body = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, baseVersion: textVersion('a'), edits: [], baseText: 'a' };
+    expect(parseApplyEditsBody(JSON.stringify(body))).toEqual(body);
+    expect(parseApplyEditsBody(JSON.stringify({ ...body, baseText: 1 }))).toBeNull();
   });
 
   it('rejects malformed JSON', () => {
@@ -227,13 +235,35 @@ describe('parseApplyEditsBody', () => {
   });
 
   it('rejects non-UUID ids (which would yield a nonsensical room name)', () => {
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: '../etc', yjsStateId: YJS_STATE_ID, replacements: [] }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: 'x', replacements: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: '../etc', yjsStateId: YJS_STATE_ID, baseVersion: 'v', edits: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: 'x', baseVersion: 'v', edits: [] }))).toBeNull();
   });
 
-  it('rejects replacements that are not {find,replace} string pairs', () => {
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, replacements: 'nope' }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, replacements: [{ find: 1, replace: 'b' }] }))).toBeNull();
+  const withEdits = (edits: unknown) =>
+    parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, baseVersion: 'v', edits }));
+
+  it('rejects edits that are not well-formed', () => {
+    const edit = { from: 1, to: 2, insert: 'b' };
+    expect(withEdits([edit])).not.toBeNull();
+    for (const broken of [
+      'nope', undefined, { 0: edit }, [null], [{ ...edit, from: '1' }], [{ ...edit, to: '2' }], [{ ...edit, insert: 5 }],
+      [{ ...edit, from: 0.5 }], [{ ...edit, to: 2.5 }], [{ ...edit, from: -1 }], [{ ...edit, to: 0 }],
+    ]) {
+      expect(withEdits(broken)).toBeNull();
+    }
+  });
+
+  it('rejects edits that are out of order or overlap, and takes ones that touch', () => {
+    const edits = [{ from: 0, to: 2, insert: '' }, { from: 2, to: 2, insert: 'x' }];
+    expect(withEdits(edits)?.edits).toEqual(edits);
+    expect(withEdits(edits.toReversed())).toBeNull();
+    expect(withEdits([{ from: 0, to: 2, insert: '' }, { from: 1, to: 3, insert: '' }])).toBeNull();
+  });
+
+  it('rejects a body without the version of the text, and one of an older API server that names texts instead of places', () => {
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, edits: [] }))).toBeNull();
+    const old = { projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, replacements: [{ find: 'a', replace: 'b' }] };
+    expect(parseApplyEditsBody(JSON.stringify(old))).toBeNull();
   });
 
   // A JSON `null` is `typeof 'object'` — the record guard must reject it rather than destructure it.
@@ -242,26 +272,17 @@ describe('parseApplyEditsBody', () => {
   });
 
   it('rejects a non-string id even when it stringifies to a UUID', () => {
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: [PROJECT_ID], yjsStateId: YJS_STATE_ID, replacements: [] }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: [YJS_STATE_ID], replacements: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: [PROJECT_ID], yjsStateId: YJS_STATE_ID, baseVersion: 'v', edits: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: [YJS_STATE_ID], baseVersion: 'v', edits: [] }))).toBeNull();
   });
 
   // The UUID pattern is anchored at BOTH ends: a room name must not be smuggled in as a prefix or
   // suffix around an otherwise valid id.
   it('rejects ids with anything before or after the UUID', () => {
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: `zz${PROJECT_ID}`, yjsStateId: YJS_STATE_ID, replacements: [] }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: `${PROJECT_ID}zz`, yjsStateId: YJS_STATE_ID, replacements: [] }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: `zz${YJS_STATE_ID}`, replacements: [] }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: `${YJS_STATE_ID}zz`, replacements: [] }))).toBeNull();
-  });
-
-  it('rejects a non-array replacements object and a null entry', () => {
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, replacements: { find: 'a', replace: 'b' } }))).toBeNull();
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, replacements: [null] }))).toBeNull();
-  });
-
-  it('rejects a non-string replace as well as a non-string find', () => {
-    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, replacements: [{ find: 'a', replace: 5 }] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: `zz${PROJECT_ID}`, yjsStateId: YJS_STATE_ID, baseVersion: 'v', edits: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: `${PROJECT_ID}zz`, yjsStateId: YJS_STATE_ID, baseVersion: 'v', edits: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: `zz${YJS_STATE_ID}`, baseVersion: 'v', edits: [] }))).toBeNull();
+    expect(parseApplyEditsBody(JSON.stringify({ projectId: PROJECT_ID, yjsStateId: `${YJS_STATE_ID}zz`, baseVersion: 'v', edits: [] }))).toBeNull();
   });
 });
 
@@ -462,7 +483,8 @@ describe('internal edit server (HTTP)', () => {
   const body = JSON.stringify({
     projectId: PROJECT_ID,
     yjsStateId: YJS_STATE_ID,
-    replacements: [{ find: 'a', replace: 'b' }],
+    baseVersion: textVersion('a'),
+    edits: [{ from: 0, to: 1, insert: 'b' }],
   });
 
   it('returns 404 for the wrong method or path', async () => {
@@ -543,7 +565,7 @@ describe('internal edit server (HTTP)', () => {
       body,
     });
     expect(withSecret.status).toBe(200);
-    expect(await withSecret.json()).toEqual({ applied: expect.any(Number) });
+    expect(await withSecret.json()).toEqual({ ok: true, leftOut: 0 });
   });
 
   it('rejects a same-length but wrong secret (constant-time compare still denies)', async () => {
@@ -581,7 +603,7 @@ describe('internal edit server (HTTP)', () => {
   it('returns 413 for a body larger than the cap without crashing the connection', async () => {
     await startWith();
     const huge = 'x'.repeat(5 * 1024 * 1024); // exceeds MAX_BODY_BYTES (4 MiB)
-    const response = await fetch(`${baseUrl}${APPLY_EDITS_PATH}`, {
+    const response = await fetch(`${baseUrl}${READ_CONTENT_PATH}`, {
       method: 'POST',
       headers: { connection: 'close' },
       body: huge,
@@ -657,7 +679,8 @@ describe('createApplyEditsRequestHandler', () => {
   const applyBody = JSON.stringify({
     projectId: PROJECT_ID,
     yjsStateId: YJS_STATE_ID,
-    replacements: [{ find: 'a', replace: 'b' }],
+    baseVersion: textVersion('a'),
+    edits: [{ from: 0, to: 1, insert: 'b' }],
   });
   const readContentBody = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID });
   const fullContentBody = JSON.stringify({ projectId: PROJECT_ID, yjsStateId: YJS_STATE_ID, content: 'new content' });
@@ -669,16 +692,25 @@ describe('createApplyEditsRequestHandler', () => {
     selections: [{ ordinal: 0, expectedText: 'a' }],
   });
 
-  it('answers apply-edits with the applied count as JSON', async () => {
+  it('answers apply-edits with the text the document holds when it moved on', async () => {
+    const doubles = handlerDoubles();
+    doubles.applyEdits = jest.fn(async () => ({ kind: 'changed', text: 'live' }));
+    const response = await handle(doubles, fakeRequest('POST', APPLY_EDITS_PATH), recordingResponse(), applyBody);
+    expect(response.statusCode).toBe(200);
+    expect(response.body).toBe('{"changed":true,"text":"live"}');
+  });
+
+  it('answers apply-edits with { ok: true } and what was left out once the edits are made', async () => {
     const doubles = handlerDoubles();
     const response = await handle(doubles, fakeRequest('POST', APPLY_EDITS_PATH), recordingResponse(), applyBody);
     expect(response.statusCode).toBe(200);
     expect(response.headers).toEqual(JSON_HEADERS);
-    expect(response.body).toBe('{"applied":3}');
+    expect(response.body).toBe('{"ok":true,"leftOut":0}');
     expect(doubles.applyEdits).toHaveBeenCalledWith({
       projectId: PROJECT_ID,
       yjsStateId: YJS_STATE_ID,
-      replacements: [{ find: 'a', replace: 'b' }],
+      baseVersion: textVersion('a'),
+      edits: [{ from: 0, to: 1, insert: 'b' }],
     });
   });
 
@@ -985,12 +1017,12 @@ describe('createApplyEditsRequestHandler', () => {
       applyBody,
     );
     expect(accepted.statusCode).toBe(200);
-    expect(accepted.body).toBe('{"applied":3}');
+    expect(accepted.body).toBe('{"ok":true,"leftOut":0}');
   });
 
   it('answers 413 and closes the connection once the body passes the cap', async () => {
     const doubles = handlerDoubles();
-    const request = fakeRequest('POST', APPLY_EDITS_PATH);
+    const request = fakeRequest('POST', READ_CONTENT_PATH);
     const response = recordingResponse();
     const done = startHandling(doubles, request, response);
     request.write(Buffer.alloc(MAX_BODY_BYTES + 1, 120));
@@ -1006,13 +1038,26 @@ describe('createApplyEditsRequestHandler', () => {
   // Boundary: a body of exactly the cap is still accepted (the guard is `>`, not `>=`).
   it('accepts a body of exactly the cap', async () => {
     const doubles = handlerDoubles();
-    const request = fakeRequest('POST', APPLY_EDITS_PATH);
+    const request = fakeRequest('POST', READ_CONTENT_PATH);
     const response = recordingResponse();
     const done = startHandling(doubles, request, response);
     request.end(Buffer.alloc(MAX_BODY_BYTES, 120)); // 'x' × 4 MiB — read in full, then rejected as non-JSON
     await done;
     expect(response.statusCode).toBe(400);
     expect(response.body).toBe('{"error":"Invalid body"}');
+  });
+
+  it('accepts twice as much for edits, which may bring the document along', async () => {
+    const answers = [];
+    for (const size of [2 * MAX_BODY_BYTES, 2 * MAX_BODY_BYTES + 1]) {
+      const request = fakeRequest('POST', APPLY_EDITS_PATH);
+      const response = recordingResponse();
+      const done = startHandling(handlerDoubles(), request, response);
+      request.end(Buffer.alloc(size, 120));
+      await done;
+      answers.push(response.statusCode);
+    }
+    expect(answers).toEqual([400, 413]);
   });
 
   it('answers 413 when the request stream errors mid-body', async () => {

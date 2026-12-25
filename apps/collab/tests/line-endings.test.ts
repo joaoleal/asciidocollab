@@ -1,4 +1,4 @@
-import { FilePath } from '@asciidocollab/domain';
+import { FilePath, textVersion } from '@asciidocollab/domain';
 import * as Y from 'yjs';
 import { applyEditsToDocument, readDocumentContent, replaceDocumentContent } from '../src/apply-edits';
 import { rememberedLineEnding, rememberLineEnding } from '../src/line-endings';
@@ -103,15 +103,27 @@ describe('editing a file with Windows line endings', () => {
 const ids = (project: Fixture) => ({ projectId: project.projectId.value, yjsStateId: project.yjsStateId.value });
 
 describe('changes the server makes in a document with Windows line endings', () => {
-  it('replaces text that was found in the file, also across a line break', async () => {
+  it('makes edits at the places found in its lines, whatever version of the line breaks was scanned', async () => {
     await withProject(WINDOWS, async (project) => {
-      const replacements = [
-        { find: 'two\r\nthree', replace: 'two\r\nand three' },
-        { find: 'one\n', replace: 'first\n' },
+      const edits = [
+        { from: 0, to: 3, insert: 'first' },
+        { from: 8, to: 8, insert: 'and ' },
       ];
-      expect(await applyEditsToDocument(project.server.hocuspocus, { ...ids(project), replacements })).toBe(2);
+      expect(await applyEditsToDocument(project.server.hocuspocus, { ...ids(project), baseVersion: textVersion(WINDOWS), edits }))
+        .toEqual({ kind: 'applied', leftOut: 0 });
       expect(await project.persistedText()).toBe('first\ntwo\nand three\n');
       expect(await project.fileText('/intro.adoc')).toBe('first\r\ntwo\r\nand three\r\n');
+    });
+  });
+
+  it('makes the edits in the right places of a document that holds Windows line endings itself', async () => {
+    await withProject('', async (project) => {
+      await inEditor(project, (text) => text.insert(0, 'a\r\nbc\r\rd\r\ne\r\n'));
+      const edits = [{ from: 1, to: 2, insert: ' ' }, { from: 2, to: 3, insert: 'B' }, { from: 6, to: 7, insert: 'D' }, { from: 8, to: 9, insert: 'E' }];
+      const stale = await applyEditsToDocument(project.server.hocuspocus, { ...ids(project), baseVersion: textVersion('other'), edits });
+      expect(stale).toEqual({ kind: 'changed', text: 'a\nbc\n\nd\ne\n' });
+      await applyEditsToDocument(project.server.hocuspocus, { ...ids(project), baseVersion: textVersion('a\nbc\n\nd\ne\n'), edits });
+      expect(await project.persistedText()).toBe('a Bc\r\rD\r\nE\r\n');
     });
   });
 

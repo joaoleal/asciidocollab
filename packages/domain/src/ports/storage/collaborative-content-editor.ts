@@ -1,14 +1,34 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { Result } from '../../types/result';
+import { TextEdit } from '../../text/carry-over';
 
-/** A single literal text replacement to apply to a collaborative document's content. */
-export interface ContentReplacement {
-  /** The exact text to find (e.g., an `include::old.adoc[]` reference macro). */
-  readonly find: string;
-  /** The text every occurrence of `find` is replaced with, except one escaped by a backslash before it. */
-  readonly replace: string;
+/** Edits worked out on one version of a document's text, which mean nothing in any other. */
+export interface VersionedTextEdits {
+  /** The version (`textVersion`) of the text the edits were worked out on. */
+  readonly baseVersion: string;
+  /** The edits in the coordinates of that text with `\n` line breaks: in order, none overlapping. */
+  readonly edits: readonly TextEdit[];
+  /**
+   * That text itself, for edits that are to be made whatever was typed since: each moves along with it,
+   * and only one whose place was typed in is left out. Without it, edits for another text change nothing.
+   */
+  readonly baseText?: string;
 }
+
+/** What became of edits: they are in the document, or it holds another text by now and none is. */
+export type VersionedEditsOutcome =
+  | {
+      readonly kind: 'applied';
+      /** How many edits were left out because someone typed in their place; only ever with a `baseText`. */
+      readonly leftOut: number;
+    }
+  | {
+      /** The document moved on from the version the edits were worked out on; nothing was changed. */
+      readonly kind: 'changed';
+      /** What it holds now, with `\n` line breaks, to work the edits out again. */
+      readonly text: string;
+    };
 
 /**
  * Port for mutating a document whose authoritative content is the collaborative
@@ -22,25 +42,23 @@ export interface ContentReplacement {
  * the edit through this port routes it into the Yjs source of truth instead — it
  * appears live for connected editors and is persisted by the normal writeback.
  *
- * Implementations apply the replacements as a single Yjs transaction so they
- * merge with any concurrent edits; a replacement whose `find` is no longer
- * present is skipped rather than failing the whole operation.
+ * Only the caller knows which places in a text it means: the same characters elsewhere may be a code
+ * sample. Implementations therefore apply the edits by position, as a single Yjs transaction, and only
+ * while the document still holds the very text they were worked out on, unless they come with that text.
  */
 export interface CollaborativeContentEditor {
   /**
-   * Applies literal text replacements to the document identified by `yjsStateId`.
+   * Applies edits to the document identified by `yjsStateId`.
    *
    * @param projectId - The project that owns the document.
    * @param yjsStateId - The Yjs state identifier of the document's collaborative room.
-   * @param replacements - The replacements to apply, in no particular order.
-   * @returns On success, the number of individual occurrences actually replaced in the live
-   *   document (0 when every `find` was absent — that is, the live content diverged from what the
-   *   caller scanned, so the caller must NOT treat the edit as having taken effect); or an error
-   *   when the edit could not be delivered.
+   * @param edits - The edits and the text they are for.
+   * @returns On success, whether they were applied, or the text the document holds instead of the one
+   *   they were worked out on; or an error when the edits could not be delivered.
    */
-  applyReplacements(
+  applyEdits(
     projectId: ProjectId,
     yjsStateId: YjsStateId,
-    replacements: ReadonlyArray<ContentReplacement>,
-  ): Promise<Result<number, Error>>;
+    edits: VersionedTextEdits,
+  ): Promise<Result<VersionedEditsOutcome, Error>>;
 }

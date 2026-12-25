@@ -2,6 +2,7 @@
 export {
   carryOver,
   carryRange,
+  moveEdits,
   changedMiddle,
   expectedTextAtAnchor,
   expectedTextHolds,

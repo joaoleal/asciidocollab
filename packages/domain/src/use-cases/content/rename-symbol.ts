@@ -5,15 +5,15 @@ import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
-import { CollaborativeContentEditor, ContentReplacement } from '../../ports/storage/collaborative-content-editor';
+import { CollaborativeContentEditor } from '../../ports/storage/collaborative-content-editor';
 import { CollaborativeContentReader } from '../../ports/storage/collaborative-content-reader';
 import { resolveFileContent, liveContentDeps, type ResolvedFileContent } from './live-content';
 import { projectInheritedAttributes } from './project-inherited-attributes';
 import { projectRenderOptions, type RenderAttributesOf } from './project-render-options';
 import { ProjectRenderConfigRepository } from '../../ports/project/project-render-config.repository';
 import { stripLeadingSlash } from '../file-tree/reference-rewrite';
-import { definitionSymbols, restoreLineEndings } from '@asciidocollab/asciidoc-core';
-import { dedupeReplacements } from './content-replacements';
+import { definitionSymbols } from '@asciidocollab/asciidoc-core';
+import { FileToRewrite, RewriteFileDeps, goneWarning, rewriteFile } from './rewrite-file';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
@@ -27,8 +27,6 @@ import { Result } from '../../types/result';
 import { FileNode } from '../../entities/file-node';
 import { RenamableSymbolKind, isValidNewName } from './rename-symbol-validation';
 import {
-  Edit,
-  applyEdits,
   computeEdits,
   extractSymbols,
   hasConflictingDefinition,
@@ -37,19 +35,6 @@ import {
 } from './rename-symbol-rewrite';
 
 export type { RenamableSymbolKind } from './rename-symbol-validation';
-
-/**
- * Collapse a file's offset edits into the literal find→replace pairs the
- * collaborative editor applies. Every occurrence of an old symbol maps to the
- * same replacement, so deduping by `find` keeps the set minimal; the full
- * delimited slice (`[[intro]]`, `:intro:`, `<<intro,here>>`, `{intro}`) is used
- * as the find so the literal match stays specific to the symbol. The pairs apply in turn, so the longest
- * comes first: `:dir:` would otherwise change the text `ifndef::dir[:dir:` looks for.
- */
-function toReplacements(content: string, edits: Edit[]): ContentReplacement[] {
-  const pairs = edits.map((edit) => ({ find: content.slice(edit.from, edit.to), replace: edit.replacement }));
-  return dedupeReplacements(pairs.toSorted((a, b) => b.find.length - a.find.length));
-}
 
 /** Each kind of symbol as the refusal of a taken name calls it, with its article. */
 const SYMBOL_WITH_ARTICLE: Record<RenamableSymbolKind, string> = {
@@ -196,7 +181,7 @@ export class RenameSymbolUseCase {
     // new name, and stage the edits for files that reference/define the old name.
     // Content is read LIVE for files open in a collab room (see resolveFileContent),
     // so a symbol typed in the editor but not yet saved is still found.
-    const staged: Array<ScannedFile & { edits: Edit[] }> = [];
+    const staged: FileToRewrite[] = [];
     let conflictingNewDefinition = false;
     let oldStillDefined = false;
     let newNameDefinitions = 0;
@@ -221,8 +206,10 @@ export class RenameSymbolUseCase {
       await projectRenderOptions(this.renderConfigRepo, this.renderAttributes, projectId),
     );
 
-    for (const { node, content, original, document } of scanned) {
-      const symbols = extractSymbols(node.id.value, content, inherited.get(node.id.value));
+    for (const { node, ...file } of scanned) {
+      const { content } = file;
+      const symbolsIn = (text: string) => extractSymbols(node.id.value, text, inherited.get(node.id.value));
+      const symbols = symbolsIn(content);
       // `definitionSymbols` is the single authority for what defines a name in this family: for an
       // anchor rename it includes a heading's auto-generated section id (same xref namespace) but drops
       // a section whose id an explicit `[[id]]`/`[#id]` already declares, so one logical id is never
@@ -246,7 +233,13 @@ export class RenameSymbolUseCase {
       newNameDefinitions += definitions.filter((symbol) => symbol.kind !== 'section' && matchesNew(symbol.name)).length;
 
       const edits = computeEdits(symbolKind, oldName, newName, content, symbols, matchesOld);
-      if (edits.length > 0) staged.push({ node, content, original, edits, document });
+      if (edits.length === 0) continue;
+      staged.push({
+        node,
+        scanned: file,
+        places: { edits },
+        scan: (text) => ({ edits: computeEdits(symbolKind, oldName, newName, text, symbolsIn(text), matchesOld) }),
+      });
     }
 
     // A distinct new-name definition is a merge conflict for a normal rename. In
@@ -273,39 +266,23 @@ export class RenameSymbolUseCase {
     // rewritten through the Yjs source of truth, not the file store: a direct file-store write
     // would be invisible to anyone editing it live AND overwritten by the next Yjs writeback,
     // silently reverting the rename (the same hazard the file-rename reference rewrite guards
-    // against). Files never opened collaboratively keep the direct file-store path.
+    // against). Files never opened collaboratively keep the direct file-store path. Only the places found
+    // are changed, also when someone types between the scan and the write (see `rewriteFile`).
     let updatedReferences = 0;
     let rewrittenFiles = 0;
     const warnings: string[] = [];
-    for (const { node, content, original, edits, document } of staged) {
-      if (document && this.collaborativeContentEditor) {
-        const applied = await this.collaborativeContentEditor.applyReplacements(
-          projectId,
-          document.yjsStateId,
-          toReplacements(content, edits),
-        );
-        if (!applied.success) {
-          // Do NOT fall back to a file-store write: if the room is live, the stale Y.Text would
-          // overwrite it on the next writeback. Leave this file untouched and warn instead.
-          warnings.push(`Could not apply collaborative rename in ${node.path.value}: ${applied.error.message}`);
-          continue;
-        }
-        if (applied.value === 0) {
-          // The transport succeeded but no occurrence matched the live Y.Text: the live document
-          // diverged from the content we scanned (a concurrent edit, or a stale-read fallback).
-          // Report it rather than counting a rename that did not actually take effect.
-          warnings.push(`No occurrences rewritten in ${node.path.value}: the live document diverged from the scan`);
-          continue;
-        }
-        updatedReferences += applied.value; // actual occurrences replaced in the live document
-        rewrittenFiles += 1;
+    for (const file of staged) {
+      const path = file.node.path.value;
+      const outcome = await rewriteFile(contentDeps, projectId, file);
+      if (outcome.kind === 'left') {
+        // The files before it stay renamed, but the rename as a whole failed and can be tried again.
+        if (outcome.error) throw outcome.error;
+        warnings.push(`Could not rename in ${path}: ${outcome.reason}`);
         continue;
       }
-
-      // Apply right-to-left so earlier offsets stay valid as later slices are replaced.
-      const next = restoreLineEndings(applyEdits(content, edits), original);
-      await this.fileStore.write(projectId, node.path, Buffer.from(next, 'utf8'));
-      updatedReferences += edits.length;
+      const gone = goneWarning(outcome, path);
+      if (gone !== null) warnings.push(gone);
+      updatedReferences += outcome.places;
       rewrittenFiles += 1;
     }
 
@@ -329,13 +306,16 @@ export class RenameSymbolUseCase {
     return project?.mainFileNodeId?.value ?? null;
   }
 
-  /** Assembles the optional live-content dependencies for {@link resolveFileContent}. */
-  private contentDeps() {
-    return liveContentDeps({
-      fileStore: this.fileStore,
-      ...(this.documentRepo && { documentRepo: this.documentRepo }),
-      ...(this.collaborativeContentReader && { collaborativeContentReader: this.collaborativeContentReader }),
-      ...(this.logger && { logger: this.logger }),
-    });
+  /** Assembles the optional dependencies for {@link resolveFileContent} and {@link rewriteFile}. */
+  private contentDeps(): RewriteFileDeps {
+    return {
+      ...liveContentDeps({
+        fileStore: this.fileStore,
+        ...(this.documentRepo && { documentRepo: this.documentRepo }),
+        ...(this.collaborativeContentReader && { collaborativeContentReader: this.collaborativeContentReader }),
+        ...(this.logger && { logger: this.logger }),
+      }),
+      ...(this.collaborativeContentEditor && { collaborativeContentEditor: this.collaborativeContentEditor }),
+    };
   }
 }

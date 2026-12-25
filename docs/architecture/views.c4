@@ -1042,8 +1042,9 @@ views {
     description '''
       The file moves first, then every reference to it is rewritten. A
       reference in a collaborative document is changed through Yjs, because
-      writing the file would be undone by the next save of the room. Rewriting
-      is best effort and never fails the rename.
+      writing the file would be undone by the next save of the room. When
+      someone typed meanwhile, the new text is searched and tried again.
+      Rewriting is best effort and never fails the rename.
     '''
     variant sequence
 
@@ -1057,8 +1058,8 @@ views {
       asciidocollab.domain.ucFileTree -> asciidocollab.collab.editServer 'reads the live text'
       alt {
         when 'it is a collaborative document' {
-          asciidocollab.domain.ucFileTree -> asciidocollab.collab.editServer 'replaces the reference'
-          asciidocollab.collab.editServer -> asciidocollab.collab.wsServer 'applies it as an edit'
+          asciidocollab.domain.ucFileTree -> asciidocollab.collab.editServer 'sends the places in that text'
+          asciidocollab.collab.editServer -> asciidocollab.collab.wsServer 'edits them, if the text is still the same'
         }
         else 'nobody has ever opened it' {
           asciidocollab.domain.ucFileTree -> asciidocollab.projectStorage 'rewrites the file'

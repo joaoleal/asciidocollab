@@ -7,13 +7,14 @@ import type { Logger } from 'pino';
 import { ProjectId, YjsStateId } from '@asciidocollab/domain';
 import type {
   CollaborativeDocumentUnavailableError,
-  ContentReplacement,
   ListActiveAgentsUseCase,
   ReadVersionedDocumentUseCase,
   RegexEngine,
   ReplaceSelection,
   Result,
+  TextEdit,
   VersionedContent,
+  VersionedEditsOutcome,
   YjsStateStore,
 } from '@asciidocollab/domain';
 import {
@@ -111,8 +112,11 @@ const SECRET_HEADER = 'x-collab-internal-secret';
 /** Hard cap on the request body, large enough for a project's worth of reference rewrites. */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
-/** The cap where a document travels together with its earlier version: twice as much, for the same document. */
+/** The cap where a document travels together with its earlier version, or with edits of it: twice as much, for the same document. */
 const MAX_FULL_CONTENT_BODY_BYTES = 2 * MAX_BODY_BYTES;
+
+/** The endpoints a whole document is sent to with more. */
+const FULL_CONTENT_PATHS: ReadonlySet<string> = new Set([APPLY_FULL_CONTENT_PATH, APPLY_EDITS_PATH]);
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -139,8 +143,30 @@ function secretMatches(provided: string | string[] | undefined, expected: string
 }
 
 /**
+ * Reads the edits of an apply-edits request.
+ *
+ * @param value - What the body has for them.
+ * @returns The edits, or null unless every one is well-formed and they are in order without overlap.
+ */
+function parseTextEdits(value: unknown): TextEdit[] | null {
+  if (!Array.isArray(value)) return null;
+  const edits: TextEdit[] = [];
+  let end = 0;
+  for (const entry of value) {
+    if (!isRecord(entry)) return null;
+    const { from, to, insert } = entry;
+    if (typeof from !== 'number' || typeof to !== 'number' || typeof insert !== 'string') return null;
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < end || to < from) return null;
+    edits.push({ from, to, insert });
+    end = to;
+  }
+  return edits;
+}
+
+/**
  * Validates and normalises an apply-edits request body. Returns null on any malformed input —
- * including non-UUID ids, which would otherwise produce a nonsensical room name.
+ * including non-UUID ids, which would otherwise produce a nonsensical room name, and the texts to
+ * find that an API server of an earlier version sends, which do not say which places are meant.
  *
  * @param raw - The raw JSON request body.
  * @returns The parsed request, or null if invalid.
@@ -153,19 +179,12 @@ export function parseApplyEditsBody(raw: string): ApplyEditsRequest | null {
     return null;
   }
   if (!isRecord(json)) return null;
-  const { projectId, yjsStateId, replacements } = json;
+  const { projectId, yjsStateId, baseVersion, baseText } = json;
   if (typeof projectId !== 'string' || !UUID_REGEX.test(projectId)) return null;
   if (typeof yjsStateId !== 'string' || !UUID_REGEX.test(yjsStateId)) return null;
-  if (!Array.isArray(replacements)) return null;
-
-  const clean: ContentReplacement[] = [];
-  for (const entry of replacements) {
-    if (!isRecord(entry)) return null;
-    const { find, replace } = entry;
-    if (typeof find !== 'string' || typeof replace !== 'string') return null;
-    clean.push({ find, replace });
-  }
-  return { projectId, yjsStateId, replacements: clean };
+  if (typeof baseVersion !== 'string' || (baseText !== undefined && typeof baseText !== 'string')) return null;
+  const edits = parseTextEdits(json.edits);
+  return edits === null ? null : { projectId, yjsStateId, baseVersion, edits, ...(baseText !== undefined && { baseText }) };
 }
 
 /**
@@ -330,9 +349,9 @@ export interface ApplyEditsHandlerDeps {
    * Applies the parsed request to the live document.
    *
    * @param request - The validated apply-edits request.
-   * @returns The number of occurrences replaced.
+   * @returns Applied, or the text the document holds instead of the one the edits are for.
    */
-  applyEdits: (request: ApplyEditsRequest) => Promise<number>;
+  applyEdits: (request: ApplyEditsRequest) => Promise<VersionedEditsOutcome>;
   /**
    * Applies a selection-/regex-aware structured replacement to the live document.
    *
@@ -416,7 +435,7 @@ export function createApplyEditsRequestHandler(
 
     let raw: string;
     try {
-      raw = await readBody(request, path === APPLY_FULL_CONTENT_PATH ? MAX_FULL_CONTENT_BODY_BYTES : MAX_BODY_BYTES);
+      raw = await readBody(request, FULL_CONTENT_PATHS.has(path) ? MAX_FULL_CONTENT_BODY_BYTES : MAX_BODY_BYTES);
     } catch {
       // Body exceeded the cap (or a read error). The socket is still open (readBody no longer
       // destroys it), so guard against a double-write and respond 413. `connection: close` makes
@@ -562,8 +581,9 @@ export function createApplyEditsRequestHandler(
     }
 
     try {
-      const applied = await deps.applyEdits(parsed);
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ applied }));
+      const outcome = await deps.applyEdits(parsed);
+      const answer = outcome.kind === 'changed' ? { changed: true, text: outcome.text } : { ok: true, leftOut: outcome.leftOut };
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
     } catch (error) {
       deps.logger.error({ err: error }, 'apply-edits failed');
       response.writeHead(500, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'apply-edits failed' }));

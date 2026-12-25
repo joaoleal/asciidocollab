@@ -29,29 +29,12 @@ import { FileNodeType } from '../../../src/value-objects/files/file-node-type';
 import { FilePath } from '../../../src/value-objects/files/file-path';
 import { MimeType } from '../../../src/value-objects/files/mime-type';
 import { Role } from '../../../src/value-objects/identity/role';
-import type { CollaborativeContentEditor, ContentReplacement } from '../../../src/ports/storage/collaborative-content-editor';
-import type { CollaborativeContentReader } from '../../../src/ports/storage/collaborative-content-reader';
-import type { Result } from '../../../src/types/result';
+import { InMemoryCollaborativeContentEditor } from '../../ports/storage/in-memory-collaborative-content-editor';
 
 // Reference rewrite must treat the Yjs document as the source of truth for any referencing file
 // that is a collaborative Document: it applies the corrected reference through the
 // CollaborativeContentEditor port (live + persisted by the collab writeback) instead of writing
 // the plain-text file store, which would be invisible to live editors and clobbered on writeback.
-
-class FakeCollaborativeContentEditor implements CollaborativeContentEditor {
-  calls: Array<{ yjsStateId: string; replacements: ContentReplacement[] }> = [];
-  // Default: report each replacement as applied once. Override to force a failure / zero-applied.
-  result?: Result<number, Error>;
-
-  async applyReplacements(
-    _projectId: ProjectId,
-    yjsStateId: YjsStateId,
-    replacements: ReadonlyArray<ContentReplacement>,
-  ): Promise<Result<number, Error>> {
-    this.calls.push({ yjsStateId: yjsStateId.value, replacements: [...replacements] });
-    return this.result ?? { success: true, value: replacements.length };
-  }
-}
 
 describe('rewriteReferencesForPathChanges — collaborative source of truth', () => {
   const projectId = ProjectId.create('770e8400-e29b-41d4-a716-446655440003');
@@ -63,7 +46,7 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
   let fileNodeRepo: InMemoryFileNodeRepository;
   let fileStore: InMemoryProjectFileStore;
   let documentRepo: InMemoryDocumentRepository;
-  let editor: FakeCollaborativeContentEditor;
+  let editor: InMemoryCollaborativeContentEditor;
 
   const pathChanges = new Map<string, string>([['intro.adoc', 'introduction.adoc']]);
 
@@ -78,6 +61,8 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
         MimeType.create('text/asciidoc'),
       ),
     );
+    const saved = await fileStore.read(projectId, bookPath);
+    editor.texts.set(yjsStateId.value, (saved?.toString('utf8') ?? '').replaceAll('\r\n', '\n'));
     return yjsStateId;
   }
 
@@ -85,7 +70,7 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     fileNodeRepo = new InMemoryFileNodeRepository();
     fileStore = new InMemoryProjectFileStore();
     documentRepo = new InMemoryDocumentRepository();
-    editor = new FakeCollaborativeContentEditor();
+    editor = new InMemoryCollaborativeContentEditor();
 
     await fileNodeRepo.save(new FileNode(rootId, projectId, null, 'Root', FileNodeType.create('folder'), FilePath.create('/')));
     await fileNodeRepo.save(new FileNode(bookId, projectId, rootId, 'book.adoc', FileNodeType.create('file'), bookPath));
@@ -104,17 +89,64 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     expect(result.rewrittenFiles).toBe(1);
     expect(editor.calls).toHaveLength(1);
     expect(editor.calls[0].yjsStateId).toBe(yjsStateId.value);
-    // The replacements, applied to the original content, produce the corrected references — this is
-    // exactly how the collab server applies them to the live Y.Text (literal find→replace).
-    let applied = BOOK;
-    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
-    expect(applied).toContain('include::introduction.adoc[]');
-    expect(applied).toContain('image::introduction.adoc[]');
-    expect(applied).not.toContain('intro.adoc');
+    expect(editor.texts.get(yjsStateId.value)).toBe(BOOK.replaceAll('intro.adoc', 'introduction.adoc'));
 
     // The file store is NOT written: the collab server's writeback persists the Yjs source of truth.
     const onDisk = (await fileStore.read(projectId, bookPath))!.toString('utf8');
     expect(onDisk).toBe(BOOK);
+  });
+
+  it('leaves an image that someone pointed at another folder after the first few tries', async () => {
+    await fileStore.write(projectId, bookPath, Buffer.from(':imagesdir: one\n\nText.\n\nimage::a.png[]\n'));
+    const yjsStateId = await giveBookACollaborativeDocument();
+    editor.whileSending = (text, request) => {
+      if (request === 4) return text.replace('Text.', ':imagesdir: two');
+      return request < 4 ? `${text}.` : text;
+    };
+
+    const result = await rewriteReferencesForPathChanges(deps(), projectId, new Map([['one/a.png', 'one/b.png']]));
+
+    expect(editor.texts.get(yjsStateId.value)).toBe(':imagesdir: one\n\n:imagesdir: two\n\nimage::a.png[]\n...');
+    expect(result.rewrittenFiles).toBe(0);
+  });
+
+  it('warns of a reference that someone was typing in when the document never rests', async () => {
+    const yjsStateId = await giveBookACollaborativeDocument();
+    editor.whileSending = (text, request) => (request < 5 ? `${text}.` : text.replace('image::', 'image:: '));
+    const result = await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    expect(editor.texts.get(yjsStateId.value)).toBe('= Book\n\ninclude::introduction.adoc[]\n\nimage:: intro.adoc[]\n....');
+    expect(result).toEqual({
+      rewrittenFiles: 1,
+      warnings: [{ path: 'book.adoc', message: 'book.adoc may still refer to the old path: someone was typing in a reference to it.' }],
+    });
+  });
+
+  it('leaves an image of the same name in another images folder, also in a table', async () => {
+    const book = ':imagesdir: one\n\nimage::a.png[]\n\n|===\na|image::a.png[]\n|===\n\n:imagesdir: two\n\n';
+    const table = '|===\n|image::a.png[]\n|===\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book + table));
+    const yjsStateId = await giveBookACollaborativeDocument();
+    await rewriteReferencesForPathChanges(deps(), projectId, new Map([['one/a.png', 'one/b.png']]));
+    expect(editor.texts.get(yjsStateId.value)).toBe(book.replaceAll('a.png', 'b.png') + table);
+  });
+
+  it('keeps enough work for the files below one that is typed in while its many includes are followed', async () => {
+    const book = 'include::part.adoc[]\n\nimage::a.png[]\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+    for (const [digit, name, content] of [['7', 'part.adoc', ':a: 1\n'.repeat(MAX_INCLUDED_EVENTS - 1)], ['8', 'other.adoc', book]]) {
+      const path = FilePath.create(`/${name}`);
+      await fileNodeRepo.save(new FileNode(
+        FileNodeId.create(`bb0e8400-e29b-41d4-a716-44665544000${digit}`), projectId, rootId, name, FileNodeType.create('file'), path,
+      ));
+      await fileStore.write(projectId, path, Buffer.from(content));
+    }
+    const yjsStateId = await giveBookACollaborativeDocument();
+    editor.whileSending = (text, request) => (request < 5 ? `${text}more\n` : text);
+
+    const result = await rewriteReferencesForPathChanges(deps(), projectId, new Map([['a.png', 'b.png']]));
+
+    expect(result).toEqual({ rewrittenFiles: 2, warnings: [] });
+    expect(editor.texts.get(yjsStateId.value)).toBe(`${book.replace('a.png', 'b.png')}${'more\n'.repeat(4)}`);
   });
 
   it('falls back to writing the file store when the referencing file has no collaborative document', async () => {
@@ -137,16 +169,14 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     expect(stored?.toString('utf8')).toBe(book.replaceAll('intro.adoc', 'introduction.adoc'));
 
     await fileStore.write(projectId, bookPath, Buffer.from(book));
-    await giveBookACollaborativeDocument();
+    const yjsStateId = await giveBookACollaborativeDocument();
     await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
-    let live = book.replaceAll('\r\n', '\n');
-    for (const { find, replace } of editor.calls[0].replacements) live = live.split(find).join(replace);
-    expect(live).toBe(book.replaceAll('\r\n', '\n').replaceAll('intro.adoc', 'introduction.adoc'));
+    expect(editor.texts.get(yjsStateId.value)).toBe(book.replaceAll('\r\n', '\n').replaceAll('intro.adoc', 'introduction.adoc'));
   });
 
   it('does not clobber the file store when the collaborative editor fails — warns instead', async () => {
     await giveBookACollaborativeDocument();
-    editor.result = { success: false, error: new Error('collab unreachable') };
+    editor.deliveryError = new Error('collab unreachable');
 
     const result = await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
 
@@ -174,14 +204,10 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     const yjsStateId = await giveBookACollaborativeDocument();
     await fileStore.write(projectId, bookPath, Buffer.from('= Book\n\nNo references yet.\n'));
     const LIVE = '= Book\n\ninclude::intro.adoc[]\n';
-    const reader: CollaborativeContentReader = {
-      async readContent(_p, id): Promise<Result<string | null, Error>> {
-        return { success: true, value: id.value === yjsStateId.value ? LIVE : null };
-      },
-    };
+    editor.texts.set(yjsStateId.value, LIVE);
 
     const result = await rewriteReferencesForPathChanges(
-      { fileNodeRepo, fileStore, documentRepo, collaborativeContentEditor: editor, collaborativeContentReader: reader },
+      { fileNodeRepo, fileStore, documentRepo, collaborativeContentEditor: editor, collaborativeContentReader: editor },
       projectId,
       pathChanges,
     );
@@ -189,9 +215,59 @@ describe('rewriteReferencesForPathChanges — collaborative source of truth', ()
     expect(result.rewrittenFiles).toBe(1);
     expect(editor.calls).toHaveLength(1);
     expect(editor.calls[0].yjsStateId).toBe(yjsStateId.value);
-    let applied = LIVE;
-    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
-    expect(applied).toContain('include::introduction.adoc[]');
+    expect(editor.texts.get(yjsStateId.value)).toBe('= Book\n\ninclude::introduction.adoc[]\n');
+  });
+
+  it('leaves the same text in a code sample and in a sentence alone', async () => {
+    const book = 'include::intro.adoc[]\n\nWrite `+include::intro.adoc[]+`.\n\n----\nxref:intro.adoc[Intro]\n----\n\nSee xref:intro.adoc[Intro].\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+    const yjsStateId = await giveBookACollaborativeDocument();
+
+    const result = await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+
+    expect(result).toEqual({ rewrittenFiles: 1, warnings: [] });
+    expect(editor.texts.get(yjsStateId.value)).toBe(
+      'include::introduction.adoc[]\n\nWrite `+include::intro.adoc[]+`.\n\n----\nxref:intro.adoc[Intro]\n----\n\nSee xref:introduction.adoc[Intro].\n',
+    );
+  });
+
+  it('changes only the path of a reference whose label repeats it', async () => {
+    const book = 'See xref:intro.adoc#top[intro.adoc] and <<intro.adoc#top,intro.adoc>>.\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+
+    await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+
+    const onDisk = await fileStore.read(projectId, bookPath);
+    expect(onDisk?.toString('utf8')).toBe('See xref:introduction.adoc#top[intro.adoc] and <<introduction.adoc#top,intro.adoc>>.\n');
+  });
+
+  it('finds the references again in a document someone types in, and warns once of one that cannot be rewritten', async () => {
+    const book = 'include::intro.adoc[]\n\nimage::shot.png[]\n';
+    await fileStore.write(projectId, bookPath, Buffer.from(book));
+    const yjsStateId = await giveBookACollaborativeDocument();
+    editor.whileSending = (text, request) => (request === 1 ? `Typed.\n\n${text}` : text);
+
+    const changes = new Map([...pathChanges, ['shot.png', 'shot%20final.png']]);
+    const result = await rewriteReferencesForPathChanges(deps(), projectId, changes);
+
+    expect(editor.texts.get(yjsStateId.value)).toBe(`Typed.\n\n${book.replace('intro', 'introduction')}`);
+    expect(result.rewrittenFiles).toBe(1);
+    expect(result.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('still refers to "shot.png"')]);
+  });
+
+  it('says so when no reference it found is left by the time of the write, but not of a single one removed', async () => {
+    const yjsStateId = await giveBookACollaborativeDocument();
+    editor.whileSending = () => '= Book\n\nimage::intro.adoc[]\n';
+    const one = await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    expect(editor.texts.get(yjsStateId.value)).toBe('= Book\n\nimage::introduction.adoc[]\n');
+    // A warning would be shown as a reference that still points at the old name.
+    expect(one).toEqual({ rewrittenFiles: 1, warnings: [] });
+
+    editor.texts.set(yjsStateId.value, BOOK);
+    editor.whileSending = () => '= Book\n';
+    const none = await rewriteReferencesForPathChanges(deps(), projectId, pathChanges);
+    expect(none.rewrittenFiles).toBe(0);
+    expect(none.warnings.map((warning) => warning.message)).toEqual([expect.stringContaining('no place to rewrite is left')]);
   });
 });
 
@@ -212,7 +288,7 @@ describe('Rename/Move use cases route the rewrite through the collaborative edit
   let fileStore: InMemoryProjectFileStore;
   let auditLogRepo: InMemoryAuditLogRepository;
   let documentRepo: InMemoryDocumentRepository;
-  let editor: FakeCollaborativeContentEditor;
+  let editor: InMemoryCollaborativeContentEditor;
 
   beforeEach(async () => {
     memberRepo = new InMemoryProjectMemberRepository();
@@ -220,7 +296,7 @@ describe('Rename/Move use cases route the rewrite through the collaborative edit
     fileStore = new InMemoryProjectFileStore();
     auditLogRepo = new InMemoryAuditLogRepository();
     documentRepo = new InMemoryDocumentRepository();
-    editor = new FakeCollaborativeContentEditor();
+    editor = new InMemoryCollaborativeContentEditor();
 
     await fileNodeRepo.save(new FileNode(rootId, projectId, null, 'Root', FileNodeType.create('folder'), FilePath.create('/')));
     await fileNodeRepo.save(new FileNode(targetFolderId, projectId, rootId, 'sub', FileNodeType.create('folder'), FilePath.create('/sub')));
@@ -442,7 +518,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
     expect(await bookOnDisk()).toBe('= Book\n\ninclude::notes%5B2].adoc[]\n\ninclude::{chapter}.adoc[]\n');
   });
 
-  it('warns when the live document matched no occurrence, rather than counting a rewrite', async () => {
+  it('warns when the live document holds no reference any more, rather than counting a rewrite', async () => {
     await writeBook('= Book\n\ninclude::intro.adoc[]\n');
     const documentRepo = new InMemoryDocumentRepository();
     const yjsStateId = YjsStateId.create('11111111-e29b-41d4-a716-446655440111');
@@ -455,8 +531,8 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
         MimeType.create('text/asciidoc'),
       ),
     );
-    const editor = new FakeCollaborativeContentEditor();
-    editor.result = { success: true, value: 0 };
+    const editor = new InMemoryCollaborativeContentEditor();
+    editor.whileSending = () => 'Nothing.\n';
 
     const result = await rewriteReferencesForPathChanges(
       { fileNodeRepo, fileStore, documentRepo, collaborativeContentEditor: editor },
@@ -466,7 +542,7 @@ describe('rewriteReferencesForPathChanges — which targets it will and will not
 
     expect(result.rewrittenFiles).toBe(0);
     expect(result.warnings.map((warning) => warning.message)).toEqual([
-      'No references rewritten in book.adoc: the live document diverged from the scan',
+      'Could not rewrite the references in book.adoc: someone changed the text meanwhile, and no place to rewrite is left in it',
     ]);
   });
 });

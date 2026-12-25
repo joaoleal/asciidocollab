@@ -7,14 +7,13 @@ import {
   computeMatches,
   selectSpans,
   withUnixLineEndings,
-  type ContentReplacement,
   type YjsStateStore,
   type RegexEngine,
   type MatchBudget,
   type SearchQuery,
   type ReplaceSelection,
 } from '@asciidocollab/domain';
-import { carryOver, holdsChange, textVersion } from '@asciidocollab/domain';
+import { carryOver, holdsChange, moveEdits, textVersion, type VersionedEditsOutcome, type VersionedTextEdits } from '@asciidocollab/domain';
 import { rememberFileBytes } from './file-digest.js';
 import { rememberLineEnding } from './line-endings.js';
 import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
@@ -27,14 +26,12 @@ import { COLLAB_TEXT_NAME } from '@asciidocollab/shared';
 const STRUCTURED_APPLY_BUDGET_MS = 1000;
 const STRUCTURED_APPLY_MAX_MATCHES = 1_000_000;
 
-/** A request to apply literal reference rewrites to one collaborative document. */
-export interface ApplyEditsRequest {
+/** A request to make edits in one collaborative document that were worked out on a version of its text. */
+export interface ApplyEditsRequest extends VersionedTextEdits {
   /** Project that owns the document. */
   projectId: string;
   /** Yjs state identifier — identifies the document's collaboration room. */
   yjsStateId: string;
-  /** Literal find→replace deltas to apply to the document text. */
-  replacements: ContentReplacement[];
 }
 
 /** A request to replace a live document's entire content with a target string via a minimal diff. */
@@ -130,72 +127,73 @@ export interface ReadContentRequest {
 }
 
 /**
- * Applies literal find→replace deltas to a Y.Text in place. MUST be called inside a Yjs
- * transaction. Every occurrence of each `find` is replaced, but not one after a
- * backslash, which AsciiDoc shows as text (`\include::a.adoc[]`); the string is re-read after each
- * splice so offsets stay valid, and the scan resumes past the inserted text so a `replace` that
- * contains `find` cannot loop forever. A `find` that is absent (or equal to `replace`, or empty)
- * is skipped — making the operation a safe no-op when the live text has already diverged. Line
- * breaks in the deltas count as `\n`, the only one a document holds.
+ * Edits count every line break as one character, but a document saved by an earlier version, or changed
+ * by some other client, may hold `\r\n` itself.
  *
- * @param ytext - The Y.Text to mutate.
- * @param replacements - The deltas to apply.
- * @returns The number of individual occurrences replaced.
+ * @param live - The document's text.
+ * @returns What finds the place in it that an offset into the text with `\n` line breaks stands for.
  */
-export function applyReplacementsToYText(
-  ytext: Y.Text,
-  replacements: ReadonlyArray<ContentReplacement>,
-): number {
-  let applied = 0;
-  for (const replacement of replacements) {
-    const find = withUnixLineEndings(replacement.find);
-    const replace = withUnixLineEndings(replacement.replace);
-    if (find.length === 0 || find === replace) continue;
-    let searchFrom = 0;
-    for (;;) {
-      const current = ytext.toString();
-      const index = current.indexOf(find, searchFrom);
-      if (index === -1) break;
-      if (current[index - 1] === '\\') {
-        searchFrom = index + find.length;
-        continue;
-      }
-      ytext.delete(index, find.length);
-      ytext.insert(index, replace);
-      applied += 1;
-      searchFrom = index + replace.length;
-    }
+function placesIn(live: string): (offset: number) => number {
+  if (!live.includes('\r\n')) return (offset) => offset;
+  const places: number[] = [];
+  for (let place = 0; place <= live.length; place += 1) {
+    if (live[place] !== '\n' || live[place - 1] !== '\r') places.push(place);
   }
-  return applied;
+  return (offset) => places[offset] ?? live.length;
 }
 
 /**
- * Applies reference rewrites to the live collaborative document identified by the request, via a
+ * Makes edits in the live collaborative document identified by the request, via a
  * server-side direct connection. `openDirectConnection` attaches to a room that is already open
  * (so connected editors see the change immediately) or loads a dormant one from its authoritative
- * Yjs state — never from the possibly-stale plain-text file. The edit is applied in a transaction;
- * `disconnect()` forces the normal writeback (persisting the corrected Yjs state AND plain text)
- * and unloads the room if no one else is connected.
+ * Yjs state — never from the possibly-stale plain-text file. The edits are made in one transaction, and
+ * only while the document holds the very text they were worked out on: anywhere else their places would
+ * be other words, unless the request brings that text along to move them by. `disconnect()` forces the normal writeback (persisting the corrected Yjs state AND
+ * plain text) and unloads the room if no one else is connected. When nothing was changed it does not, so
+ * that the text in the answer is still the present one when it arrives.
  *
  * @param hocuspocus - The Hocuspocus instance owning the live documents.
- * @param request - The document identity and the replacements to apply.
- * @returns The number of occurrences replaced.
+ * @param request - The document identity, the edits, and the text they are for.
+ * @returns Applied; or the text the document holds instead, with nothing changed.
  */
 export async function applyEditsToDocument(
   hocuspocus: Pick<Hocuspocus, 'openDirectConnection'>,
   request: ApplyEditsRequest,
-): Promise<number> {
+): Promise<VersionedEditsOutcome> {
   const roomName = `${request.projectId}/${request.yjsStateId}`;
   const connection = await hocuspocus.openDirectConnection(roomName);
-  let applied = 0;
+  // Set inside the transaction: the text of a document that holds another one, and the edits not made.
+  const refused: { text: string | null } = { text: null };
+  let leftOut = 0;
   try {
     await connection.transact((document) => {
-      applied = applyReplacementsToYText(document.getText(COLLAB_TEXT_NAME), request.replacements);
+      const text = document.getText(COLLAB_TEXT_NAME);
+      const live = text.toString();
+      let { edits } = request;
+      if (textVersion(live) !== request.baseVersion) {
+        const now = withUnixLineEndings(live);
+        if (request.baseText === undefined) {
+          refused.text = now;
+          return;
+        }
+        edits = moveEdits(edits, withUnixLineEndings(request.baseText), now);
+        leftOut = request.edits.length - edits.length;
+      }
+      const placeOf = placesIn(live);
+      // Last one first, so that each finds its place where it was.
+      for (const edit of edits.toReversed()) {
+        const { insert } = edit;
+        const from = placeOf(edit.from);
+        const to = placeOf(edit.to);
+        if (to > from) text.delete(from, to - from);
+        const inserted = withUnixLineEndings(insert);
+        if (inserted !== '') text.insert(from, inserted);
+      }
     });
   } finally {
-    await connection.disconnect();
+    await connection.disconnect({ unloadImmediately: refused.text === null });
   }
-  return applied;
+  return refused.text === null ? { kind: 'applied', leftOut } : { kind: 'changed', text: refused.text };
 }
 
 /**
@@ -347,7 +345,7 @@ export interface StructuredApplyRequest {
 /**
  * Applies a structured (selection- and regex-aware) replacement to the live collaborative document.
  *
- * Unlike {@link applyEditsToDocument} (occurrence-global literal), this re-runs the query against
+ * Unlike {@link applyEditsToDocument}, whose caller works its edits out again when the text has changed, this re-runs the query against
  * the CURRENT live `Y.Text` **inside the direct-connection transaction**, computes exact match
  * spans, and rewrites only the confirmed selections — right-to-left so offsets stay valid. A span
  * whose live text no longer equals its `expectedText` is skipped (stale), so the operation merges

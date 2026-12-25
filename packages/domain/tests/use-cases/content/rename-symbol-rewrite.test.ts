@@ -1,10 +1,10 @@
 import {
   computeEdits,
-  applyEdits,
   nameMatcher,
   hasConflictingDefinition,
   extractSymbols,
 } from '../../../src/use-cases/content/rename-symbol-rewrite';
+import { applyEdits } from '../../../src/use-cases/content/rewrite-file';
 
 /**
  * Direct unit coverage for the pure rename-rewrite core. These cases also pin the
@@ -44,6 +44,20 @@ describe('computeEdits / applyEdits', () => {
     const result = applyEdits(content, computeEdits('anchor', 'intro', 'overview', content, symbols, nameMatcher('anchor', 'intro')));
     expect(result).toContain('xref:book.adoc#overview[here]');
     expect(result).toContain('<<overview>>');
+  });
+
+  test('a name that reads like the macro it stands in is renamed, not the macro', () => {
+    const anchors = 'anchor:ref[] anchor:anchor[] See xref:ref[ref], xref:x[] and xref:anchor[].\n';
+    const renameAnchor = (content: string, from: string) =>
+      applyEdits(content, computeEdits('anchor', from, 'new', content, extractSymbols('', content), nameMatcher('anchor', from)));
+    expect(renameAnchor(anchors, 'ref')).toBe('anchor:new[] anchor:anchor[] See xref:new[ref], xref:x[] and xref:anchor[].\n');
+    expect(renameAnchor('[[:x]]\n<<:x>> xref::x[] anchor::x[]\n', ':x')).toBe('[[new]]\n<<new>> xref:new[] anchor:new[]\n');
+    expect(renameAnchor(anchors, 'x')).toBe('anchor:ref[] anchor:anchor[] See xref:ref[ref], xref:new[] and xref:anchor[].\n');
+    expect(renameAnchor(anchors, 'anchor')).toBe('anchor:ref[] anchor:new[] See xref:ref[ref], xref:x[] and xref:new[].\n');
+
+    const attributes = '{set:set:1}{set}\n';
+    const result = applyEdits(attributes, computeEdits('attribute', 'set', 'new', attributes, extractSymbols('', attributes), nameMatcher('attribute', 'set')));
+    expect(result).toBe('{set:new:1}{new}\n');
   });
 
   test('renaming onto an existing (explicit) section id is detected as a conflict', () => {

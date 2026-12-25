@@ -1,23 +1,15 @@
 import { extractReferences, definitionSymbols } from '@asciidocollab/asciidoc-core';
 import { ProjectSymbol } from '../../types/asciidoc';
+import { rangeOfName } from './name-range';
+import { PlacedEdit } from './same-text-places';
 import { RenamableSymbolKind } from './rename-symbol-validation';
 
 /**
  * Pure text-rewriting core for symbol renames: name matching,
- * conflict detection, and computing/applying the definition + reference edits for
+ * conflict detection, and computing the definition + reference edits for
  * one file's content. No repositories, no I/O — extracted from the use case so the
- * scan→apply rewrite logic lives in one place and is testable in isolation.
+ * scan logic lives in one place and is testable in isolation.
  */
-
-/** A single in-file text replacement. */
-export interface Edit {
-  /** Start offset of the slice to replace (inclusive). */
-  from: number;
-  /** End offset of the slice to replace (exclusive). */
-  to: number;
-  /** The text to substitute for `[from, to)`. */
-  replacement: string;
-}
 
 /** A name comparison predicate for a given symbol/reference candidate name. */
 export type NameMatcher = (candidate: string) => boolean;
@@ -106,7 +98,7 @@ export function isDefaultDefinition(content: string, symbol: ProjectSymbol, matc
  * @param content - The file's full text.
  * @param symbols - The symbols defined in the file (from {@link extractSymbols}).
  * @param matchesOld - Predicate matching the current (old) name.
- * @returns The list of in-file replacements (unordered).
+ * @returns The edits, each of just the name (a default's with its condition), in no order.
  */
 export function computeEdits(
   symbolKind: RenamableSymbolKind,
@@ -115,20 +107,23 @@ export function computeEdits(
   content: string,
   symbols: ProjectSymbol[],
   matchesOld: NameMatcher,
-): Edit[] {
-  const edits: Edit[] = [];
+): PlacedEdit[] {
+  const edits: PlacedEdit[] = [];
 
   // Definitions (the `[[old]]` / `:old:` declaration itself).
   for (const symbol of symbols) {
     if (symbol.kind !== symbolKind || !matchesOld(symbol.name)) continue;
     // With the condition on its line, or `ifndef::old[:old: x]` would no longer give way to a value.
     const condition = symbolKind === 'attribute' ? conditionBefore(content, symbol) : '';
-    const from = symbol.range.from - condition.length;
-    const slice = content.slice(from, symbol.range.to);
-    const replacement =
-      condition.replaceAll(/(?<=[:,+])[^:,+[]+/g, (name) => (matchesOld(name) ? newName : name)) +
-      content.slice(symbol.range.from, symbol.range.to).replace(symbol.name, newName);
-    if (replacement !== slice) edits.push({ from, to: symbol.range.to, replacement });
+    const name = rangeOfName(content, symbol.range, symbol.name);
+    if (name === null) continue;
+    const place = { from: symbol.range.from - condition.length, to: symbol.range.to };
+    const from = condition === '' ? name.from : place.from;
+    const insert =
+      condition.replaceAll(/(?<=[:,+])[^:,+[]+/g, (candidate) => (matchesOld(candidate) ? newName : candidate)) +
+      (condition === '' ? '' : content.slice(symbol.range.from, name.from)) +
+      newName;
+    if (insert !== content.slice(from, name.to)) edits.push({ from, to: name.to, insert, place });
   }
 
   // A `<<old>>` reference in a file that locally defines `old` as a SECTION heading resolves to THAT
@@ -144,50 +139,24 @@ export function computeEdits(
 
   // References (the `<<old>>` / `{old}` usages).
   const references = ownsIdViaLocalSection ? [] : extractReferences('', content);
-  // A name in an include directive is replaced with the whole directive: an open document replaces every
-  // occurrence of the text it is given, and `{old}` may also stand in the code of a listing.
-  const includes = references.filter((reference) => reference.kind === 'include').map(({ range }) => range);
-  const inIncludes = new Map<(typeof includes)[number], Edit[]>();
+  // A name in an include's path has its place in the directive: its own text is no sign of a reference elsewhere.
+  const includes = references.filter(({ kind }) => kind === 'include').map(({ range }) => range);
   for (const reference of references) {
-    let oldRaw: string | undefined;
-    let newRaw: string | undefined;
+    let insert: string;
     if (symbolKind === 'anchor' && reference.kind === 'xref' && xrefAnchorId(reference.target) === oldName) {
-      oldRaw = reference.target;
-      newRaw = rewriteXrefTarget(reference.target, newName);
+      insert = rewriteXrefTarget(reference.target, newName);
     } else if (symbolKind === 'attribute' && reference.kind === 'attributeRef' && matchesOld(reference.target)) {
-      oldRaw = reference.target;
-      newRaw = newName;
+      insert = newName;
+    } else {
+      continue;
     }
-    if (oldRaw === undefined || newRaw === undefined) continue;
-
-    const slice = content.slice(reference.range.from, reference.range.to);
-    const replacement = slice.replace(oldRaw, newRaw);
-    if (replacement === slice) continue;
-    const { from, to } = reference.range;
-    const include = includes.find((directive) => from >= directive.from && to <= directive.to);
-    if (include === undefined) edits.push({ from, to, replacement });
-    else inIncludes.set(include, [...(inIncludes.get(include) ?? []), { from: from - include.from, to: to - include.from, replacement }]);
-  }
-  for (const [{ from, to }, inDirective] of inIncludes) {
-    edits.push({ from, to, replacement: applyEdits(content.slice(from, to), inDirective) });
+    const target = rangeOfName(content, reference.range, reference.target);
+    if (target === null || insert === reference.target) continue;
+    const include = includes.find(({ from, to }) => target.from >= from && target.to <= to);
+    edits.push({ ...target, insert, place: include ?? reference.range });
   }
 
   return edits;
-}
-
-/**
- * Applies a file's edits to its content, right-to-left so earlier offsets stay
- * valid as later slices are replaced.
- *
- * @param content - The original file text.
- * @param edits - The edits to apply (will be sorted in place by descending `from`).
- * @returns The rewritten content.
- */
-export function applyEdits(content: string, edits: Edit[]): string {
-  edits.sort((a, b) => b.from - a.from);
-  let next = content;
-  for (const edit of edits) next = next.slice(0, edit.from) + edit.replacement + next.slice(edit.to);
-  return next;
 }
 
 // Re-export so the use case's first-pass scan reads naturally alongside the rewrite helpers.
