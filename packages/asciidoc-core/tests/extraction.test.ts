@@ -1865,6 +1865,66 @@ describe('an attribute entry in the middle of a paragraph', () => {
   });
 });
 
+/** The graph of `main`, which may include a chapter `child.adoc`. */
+function graph(main: string, more: Record<string, string> = {}) {
+  const files = { 'main.adoc': main, 'child.adoc': '== Child\n', ...more };
+  return buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+}
+
+describe('an include in a conditional on one line', () => {
+  test('is an edge of the tree where the condition holds, with its own place in the file', () => {
+    const main = ':x:\n\nifdef::x[include::child.adoc[leveloffset=+1]]\n';
+    const { tree } = graph(main);
+    expect(tree.nodes).toEqual(['main.adoc', 'child.adoc']);
+    expect(tree.edges).toEqual([{ from: 'main.adoc', to: 'child.adoc', leveloffset: 1, includeDirectiveRange: expect.anything() }]);
+    const { from, to } = tree.edges[0].includeDirectiveRange;
+    expect(main.slice(from, to)).toBe('include::child.adoc[leveloffset=+1]');
+  });
+
+  test('passes on what stands above it, and what it brings to the lines below', () => {
+    const { inheritedAttributes } = graph(':x: 1\n\nifdef::x[include::child.adoc[]]\n\ninclude::{next}.adoc[]\n', {
+      'child.adoc': ':next: b\n', 'b.adoc': 'Text\n',
+    });
+    expect(inheritedAttributes.get('child.adoc')).toEqual(new Map([['x', '1']]));
+    expect(inheritedAttributes.get('b.adoc')?.get('next')).toBe('b');
+  });
+
+  test('reports a file that is missing only where the condition holds', () => {
+    const main = ':x:\n\nifdef::x[include::gone.adoc[]]\nifndef::x[include::other.adoc[]]\n';
+    const { unresolved } = graph(main).tree;
+    expect(unresolved.map(({ target, range }) => [target, main.slice(range.from, range.to)])).toEqual([['gone.adoc', 'include::gone.adoc[]']]);
+  });
+
+  test('brings text in a listing', () => {
+    const { tree } = graph(':x:\n\n----\nifdef::x[include::child.adoc[]]\n----\n');
+    expect(tree.verbatimNodes).toEqual(['child.adoc']);
+  });
+
+  test.each([
+    ['whose condition does not hold', 'ifdef::x[include::child.adoc[]]'],
+    ['in a comment block', '////\nifndef::x[include::child.adoc[]]\n////'],
+    ['that is indented in the brackets', 'ifndef::x[ include::child.adoc[]]'],
+    ['that is escaped', String.raw`ifndef::x[\include::child.adoc[]]`],
+    ['in a value that goes on', ':k: a \\\nifndef::x[include::child.adoc[]]'],
+  ])('is not followed, %s', (_which, main) => {
+    expect(graph(`${main}\n`).tree.nodes).toEqual(['main.adoc']);
+  });
+
+  test('moves the headings of the file it brings, and leaves those of the next', () => {
+    const files = { 'main.adoc': 'ifndef::x[include::child.adoc[leveloffset=+1]]\n\ninclude::b.adoc[]\n', 'child.adoc': '== A\n', 'b.adoc': '== B\n' };
+    const offset = (fileId: string) => effectiveLevelOffset({ rootFileId: 'main.adoc', fileId, readContent: read(files), resolveInclude: resolveInclude(files) });
+    expect([offset('child.adoc'), offset('b.adoc')]).toEqual([1, 0]);
+  });
+
+  test('is a reference whether or not the condition holds, in document order, with the names in its target', () => {
+    const content = 'include::a.adoc[]\nifdef::x[include::{dir}/b.adoc[]]\n\n----\nifndef::x[include::{dir}/c.adoc[]]\n----\n\ninclude::d.adoc[]\n';
+    const references = extractReferences('f', content);
+    const written = (kind: string) => references.filter((reference) => reference.kind === kind).map(({ range }) => content.slice(range.from, range.to));
+    expect(written('include')).toEqual(['include::a.adoc[]', 'include::{dir}/b.adoc[]', 'include::{dir}/c.adoc[]', 'include::d.adoc[]']);
+    expect(written('attributeRef')).toEqual(['{dir}', '{dir}']);
+  });
+});
+
 describe('an attribute set in a conditional on one line', () => {
   test.each([
     ['whose condition holds', 'ifdef::dir[:dir: b]'],
@@ -1917,6 +1977,8 @@ describe('an attribute set in a conditional on one line', () => {
     ['whose condition names what a skipped region sets', ':name: a\n\nifdef::print[]\n:paper:\nendif::[]\nifdef::paper[:name: b]\n', 'a'],
     ['below another value a skipped region sets', 'ifdef::print[]\n:name: a\nendif::[]\nifndef::name[:name: b]\n', 'b'],
     ['below an include, which may set the name', 'include::names.adoc[]\n\nifndef::name[:name: a]\n', undefined],
+    ['below an include on such a line, which may set the name', ':x:\n\nifdef::x[include::names.adoc[]]\n\nifndef::name[:name: a]\n', undefined],
+    ['below an include on such a line the render skips', 'ifdef::print[include::names.adoc[]]\n\nifndef::name[:name: a]\n', 'a'],
     ['below an include the render skips', 'ifdef::print[]\ninclude::names.adoc[]\nendif::[]\nifndef::name[:name: a]\n', 'a'],
     ['below code a listing includes', '----\ninclude::names.rb[]\n----\n\nifndef::name[:name: a]\n', 'a'],
   ])('counts among the attributes of a file only where it is certain, %s', (_where, content, value) => {

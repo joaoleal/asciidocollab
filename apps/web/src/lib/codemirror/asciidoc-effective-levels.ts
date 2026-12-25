@@ -19,6 +19,7 @@ import {
   applyLevelOffsetEntry,
   applyLineAttributes,
   flatGatingScope,
+  includeAsRead,
   lineAsRead,
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
@@ -32,7 +33,7 @@ import {
   linePlaces,
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
-import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
+import { ConditionalRegionStack } from '../asciidoc/conditional-regions';
 
 /** The fence of a comment block, inside which the preprocessor reads no directive. */
 const COMMENT_FENCE_RE = /^\/{4,}$/;
@@ -361,7 +362,7 @@ export function computeHeadingLevels(
     }
 
     if (includeContext && attributes) {
-      const includeMatch = INCLUDE_LINE_RE.exec(line);
+      const includeMatch = includeAsRead(line, content);
       if (includeMatch) {
         const attributeList = includeMatch[2] ?? '';
         if (tracingConditionals?.isActive() !== false) {

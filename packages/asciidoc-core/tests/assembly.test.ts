@@ -694,16 +694,56 @@ describe('assembleIncludes inline conditional include (ifdef::flag[include::…]
       seedAttributes: new Map([['flag', '']]),
       withSourceMap: true,
     });
-    expect(on.content).toContain('Gated body');
-    // The directive line itself is still emitted verbatim for the renderer.
-    expect(on.content).toContain('ifdef::flag[include::child.adoc[]]');
-    expect(on.sourceMap!.lineToSource).toHaveLength(on.content.split('\n').length);
+    // The renderer cannot read the directive, so the text stands in the place of the whole line.
+    expect(on.content).toBe('Gated body');
+    expect(on.sourceMap!.lineToSource).toEqual([{ path: 'child.adoc', sourceLine: 1 }]);
   });
 
   it('does not read the inner target when the flag is unset', () => {
     const off = assembleIncludes('main.adoc', deps(files));
     expect(off.content).not.toContain('Gated body');
     expect(off.content).toContain('ifdef::flag[include::child.adoc[]]');
+  });
+
+  const flag = new Map([['flag', '']]);
+
+  it('keeps the lines around it on their own source lines', () => {
+    const { content, sourceMap } = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Above\n\nifdef::flag[include::child.adoc[leveloffset=+1]]\n\nBelow',
+      'child.adoc': '== One\n\n== Two',
+    }), { seedAttributes: flag, withSourceMap: true });
+    expect(content).toBe('Above\n\n:leveloffset: 1\n== One\n\n== Two\n:leveloffset: 0\n\nBelow');
+    expect(sourceMap!.lineToSource.map(({ path, sourceLine }) => `${path}:${sourceLine}`)).toEqual([
+      'main.adoc:1', 'main.adoc:2', 'main.adoc:3', 'child.adoc:1', 'child.adoc:2', 'child.adoc:3', 'main.adoc:3', 'main.adoc:4', 'main.adoc:5',
+    ]);
+  });
+
+  it('leaves the placeholder alone in its place when included files are hidden', () => {
+    const { content, sourceMap } = assembleIncludes('main.adoc', deps({ ...files, 'main.adoc': `Above\n\n${files['main.adoc']}` }), {
+      seedAttributes: flag, showIncludes: false, withSourceMap: true,
+    });
+    expect(content).toBe('Above\n\n[placeholder child.adoc]');
+    expect(sourceMap!.lineToSource.map(({ sourceLine }) => sourceLine)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps what a hidden file sets, and nothing else of it, below the line', () => {
+    const { content } = assembleIncludes('main.adoc', deps({
+      'main.adoc': 'Intro\n\ninclude::a.adoc[]\n\nSee {name}.',
+      'a.adoc': 'ifdef::flag[include::names.adoc[]]\nifndef::flag[include::gone.adoc[]]',
+      'names.adoc': ':name: b\n\nText',
+    }), { seedAttributes: flag, showIncludes: false });
+    expect(content).toBe('Intro\n\n[placeholder a.adoc]\n:name: b\n\nSee b.');
+  });
+
+  it.each([
+    ['a missing file', 'ifdef::flag[include::gone.adoc[]]', 'Unresolved directive in main.adoc - include::gone.adoc[]'],
+    ['a listing', '----\nifdef::flag[include::child.adoc[]]\n----', '----\nGated body\n----'],
+    ['a listing, skipped', '----\nifndef::flag[include::child.adoc[]]\n----', '----\nifndef::flag[include::child.adoc[]]\n----'],
+    ['a region the render skips', 'ifndef::flag[]\nifdef::flag[include::child.adoc[]]\nendif::[]', 'ifndef::flag[]\nifdef::flag[include::child.adoc[]]\nendif::[]'],
+    ['an indented conditional, which is text', ' ifdef::flag[include::child.adoc[]]', ' ifdef::flag[include::child.adoc[]]'],
+    ['an indented include, which is text', 'ifdef::flag[ include::child.adoc[]]', 'ifdef::flag[ include::child.adoc[]]'],
+  ])('reads it as the renderer reads the line, for %s', (_what, main, expected) => {
+    expect(assembleIncludes('main.adoc', deps({ ...files, 'main.adoc': main }), { seedAttributes: flag }).content).toBe(expected);
   });
 });
 

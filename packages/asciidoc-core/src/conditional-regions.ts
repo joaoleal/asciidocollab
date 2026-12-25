@@ -79,6 +79,19 @@ export function lineAsRead(line: string, scope: ReadonlyMap<string, string>): st
 }
 
 /**
+ * The include directive the render reads in a line, also one that a single-line conditional holds, which
+ * starts right at the bracket.
+ *
+ * @param line - One physical line of content.
+ * @param text - What the render reads of it, as {@link lineAsRead} tells.
+ * @returns The match of {@link INCLUDE_LINE_RE}, or `null` when the render reads no include there.
+ */
+export function includeAsRead(line: string, text: string | null): RegExpExecArray | null {
+  if (text === null || (text !== line && !text.startsWith('include::'))) return null;
+  return INCLUDE_LINE_RE.exec(text);
+}
+
+/**
  * Parse a single conditional preprocessor directive line into a structured, non-`eval` expression
  * (Constitution IX). Recognizes `ifdef::names[]`, `ifndef::names[]`, and `ifeval::[lhs op rhs]`;
  * `endif::[]` and any non-directive line return `null` (`endif` is a region closer, not an opener).

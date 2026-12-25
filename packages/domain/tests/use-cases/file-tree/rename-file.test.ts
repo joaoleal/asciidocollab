@@ -434,6 +434,15 @@ describe('RenameFileUseCase — reference rewrite + main-file consistency', () =
     expect(book).toBe('----\ninclude::introduction.adoc[tag=a]\n\\include::intro.adoc[]\n----\n');
   });
 
+  it('rewrites an include on the line of its condition, and leaves the condition', async () => {
+    await fileStore.write(project, FilePath.create('/book.adoc'), Buffer.from('ifdef::intro[include::intro.adoc[tag=a]]\n'));
+    const result = await buildUseCase().execute(actor, introId, 'introduction.adoc', project);
+    expect(result.success).toBe(true);
+
+    const book = (await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8');
+    expect(book).toBe('ifdef::intro[include::introduction.adoc[tag=a]]\n');
+  });
+
   it('reports each reference it had to leave, so the caller can say why', async () => {
     const result = await buildUseCase().execute(actor, introId, 'intro%20final.adoc', project);
 

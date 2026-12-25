@@ -275,6 +275,14 @@ describe('computeHeadingLevels gates includes against the real attribute seed (R
     expect(headings.find((h) => !h.beyondMax)?.effectiveLevel ?? headings[0]?.effectiveLevel).toBe(3);
   });
 
+  test('an include on the line of its condition shifts as the same region would', () => {
+    const content = 'ifdef::flavor[include::shifter.adoc[]]\n== After\n';
+    const levels = (seed?: ReadonlyMap<string, string>) =>
+      computeHeadingLevels(content, 0, contextWithSeed(seed)).map(({ effectiveLevel }) => effectiveLevel);
+    expect(levels(new Map([['flavor', '']]))).toEqual([3]);
+    expect(levels()).toEqual([1]);
+  });
+
   test('the same include with the attribute UNSET does not shift (gated off)', () => {
     const headings = computeHeadingLevels(files['main.adoc'], 0, contextWithSeed());
     // flavor undefined → ifdef inactive → include skipped → == After stays at level 1.

@@ -473,7 +473,7 @@ describe('assembleIncludes — sandbox-gated include assembly (Constitution IX)'
         'ch.adoc': '== Inline Gated\n',
       };
       const { content } = assembleIncludes('main.adoc', reader(files));
-      expect(content).toContain('== Inline Gated');
+      expect(content).toBe(':flag:\n\n== Inline Gated\n\n');
 
       const skipped = assembleIncludes(
         'main.adoc',

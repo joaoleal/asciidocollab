@@ -152,7 +152,8 @@ export interface IncludeDirective {
 /**
  * The `include::` directives Asciidoctor's preprocessor expands in a file. It reads them before any block
  * is parsed, so one inside a listing, literal or passthrough block counts; one in a comment block does
- * not. In a block, an indented directive is a line of the sample, as it is to Asciidoctor.
+ * not. In a block, an indented directive is a line of the sample, as it is to Asciidoctor. One that a
+ * single-line conditional holds counts whether or not the condition does, and starts right at the bracket.
  *
  * @param content - The file's full text.
  * @param verbatim - The file's verbatim ranges.
@@ -165,12 +166,20 @@ export function includeDirectives(
   directiveless: readonly TextSpan[],
 ): IncludeDirective[] {
   const directives: IncludeDirective[] = [];
-  for (const match of content.matchAll(INCLUDE_RE)) {
-    const pos = match.index;
-    if (isInRanges(pos, directiveless)) continue;
-    const inVerbatim = isInRanges(pos, verbatim);
-    if (inVerbatim && !match[0].startsWith('include')) continue;
-    directives.push({ match, verbatim: inVerbatim });
+  let cursor = 0;
+  for (const line of content.split('\n')) {
+    const start = cursor;
+    cursor += line.length + 1;
+    if (!line.includes('include::')) continue;
+    const held = singleLineConditional(line);
+    for (const match of (held?.text ?? line).matchAll(INCLUDE_RE)) {
+      // The match tells where it stands in the file, not in the line.
+      match.index += start + (held?.start ?? 0);
+      if (isInRanges(match.index, directiveless)) continue;
+      const inVerbatim = isInRanges(match.index, verbatim);
+      if ((inVerbatim || held !== null) && !match[0].startsWith('include')) continue;
+      directives.push({ match, verbatim: inVerbatim });
+    }
   }
   return directives;
 }
@@ -187,7 +196,7 @@ export function includeDirectives(
  * Inline `{set:name:value}` / `{set:name!}` assignments in body text become `inline-set` events at their
  * position. Include directives carry their matched directive for later expansion, marked `verbatim`
  * where the render shows what they bring as it is. A single-line conditional gives a region that holds what
- * its content sets, so a walk that follows regions applies it only where the render reads it.
+ * its content sets or includes, so a walk that follows regions applies it only where the render reads it.
  *
  * @param content - The file's full text.
  * @param isVerbatim - True when the file itself is shown as it is, by an include in a listing: it then
@@ -242,7 +251,7 @@ export function documentOrderEvents(content: string, isVerbatim = false, firstPl
         { kind: 'region-close', pos: textStart + text.length },
       );
     }
-    if (lines[index].includes('include::')) includePlaces.set(start, places[index]);
+    if (lines[index].includes('include::')) includePlaces.set(textStart, places[index]);
     if (inVerbatim || places[index] === 'text') continue; // inside a verbatim/comment block or a paragraph — literal text
     const match = ATTR_ENTRY_LINE_RE.exec(text);
     if (match === null) continue;

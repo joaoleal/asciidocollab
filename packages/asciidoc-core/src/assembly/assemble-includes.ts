@@ -16,9 +16,8 @@ export { MAX_INCLUDED_CHARACTERS } from '../extraction/include-selectors';
 
 import {
   ConditionalRegionStack,
+  includeAsRead,
   lineAsRead,
-  parseConditional,
-  evaluateConditional,
   INCLUDE_LINE_RE,
 } from '../conditional-regions';
 
@@ -43,8 +42,10 @@ import {
  * document-order attribute state is NOT expanded (its target is never read). The directive lines
  * themselves — and any content-level (non-include) conditional content — are left verbatim in the
  * assembled source so the renderer evaluates content-level conditionals natively with the seeded
- * attributes. Evaluation is `eval`-free (see {@link evaluateConditional}). Nesting, undefined
- * attributes, and unbalanced `endif`/unclosed `if` are tolerated without aborting the assembly.
+ * attributes. Only an include that a single-line conditional holds (`ifdef::flag[include::x.adoc[]]`) and
+ * the render reads takes the place of its whole line, as the renderer cannot read it there. Evaluation is
+ * `eval`-free (see {@link ConditionalRegionStack}). Nesting, undefined attributes, and unbalanced
+ * `endif`/unclosed `if` are tolerated without aborting the assembly.
  */
 
 /** Reads a project-relative path's content, or null if unavailable. */
@@ -152,10 +153,6 @@ export interface AssembleIncludesOptions {
 const ATTR_SET_LINE_RE = /^:([A-Za-z0-9][\w-]*):[ \t]*((?:[^ \t].*)?)$/;
 // A trailing `\` (after optional whitespace) continues an attribute value onto the next line.
 const VALUE_CONTINUATION_RE = /\\[ \t]*$/;
-// The single-line conditional form `ifdef::flag[include::target[attrs]]` — the conditional's text is
-// itself an include directive. Group 1 = the `if*` directive head (re-parsed via parseConditional for
-// the gating decision), group 2 = the inner include target, group 3 = the inner include attribute list.
-const INLINE_INCLUDE_COND_RE = /^[ \t]*(if(?:def|ndef|eval)::[^[\n]*\[)include::([^[\n]+)\[([^\]\n]*)\]\]\s*$/;
 
 // Matches any attribute-entry line: set (`:name: value`), prefix-unset (`:!name:`), or
 // suffix-unset (`:name!:`). These are emitted verbatim in hide mode so the renderer sees them
@@ -483,7 +480,7 @@ export function assembleIncludes(
     // Resolve + expand a single include target (sandbox-confined) at the current `offset`, returning
     // the lines to emit: the inlined child wrapped in absolute `:leveloffset:` set/restore entries, or
     // a single "Unresolved directive" marker line when the target is rejected/cyclic/too deep/missing.
-    // Shared by the whole-line include path and the single-line `ifdef::flag[include::…]` form.
+    // For a whole-line include and one a single-line conditional holds.
     // `directiveLine` is the 1-based source line of the include directive in the current file, used
     // to attribute synthesized/placeholder lines in the source map.
     const expandIncludeLine = (rawTarget: string, attributeList: string, directiveLine: number): string[] => {
@@ -632,33 +629,19 @@ export function assembleIncludes(
         }
         continue;
       }
-      const match = INCLUDE_LINE_RE.exec(line);
+      // An include in a region the render skips, or in a single-line conditional it skips, is no match: its
+      // target is never resolved or read.
+      const match = includeAsRead(line, text);
       // An attribute entry in a listing, literal or passthrough block, or in the middle of a paragraph, is text.
       const isShown = blocks.isInVerbatim();
       const isText = isShown || blocks.nextPlace() === 'text';
       if (match === null && text !== null) blocks.read(text);
-      // The single-line form `ifdef::flag[include::target[]]` — the gating condition wraps an inline
-      // include. Evaluate the condition against current attributes and only expand the inner include
-      // when active (and the enclosing regions are too); the directive line is emitted verbatim in
-      // emit:true mode so the renderer still sees the conditional. In emit:false mode the line is
-      // suppressed so child conditionals do not corrupt the parent's preprocessor state.
-      const inlineCond = INLINE_INCLUDE_COND_RE.exec(line);
-      if (inlineCond !== null) {
-        if (emit) {
-          out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
-        }
-        const inlineCondition = parseConditional(inlineCond[1] + ']');
-        const active = inlineCondition !== null && evaluateConditional(inlineCondition, conditionScope);
-        if (active && conditionals.isActive()) out.push(...expandIncludeLine(inlineCond[2], inlineCond[3], fileLine(lineIndex)));
-        continue;
-      }
       if (!match) {
         if (text === null) {
           // Asciidoctor never reads a line of a region it skips, or the content of a single-line
-          // conditional it skips, so it sets no attribute and moves no offset here either. Shown, the line
-          // stays for the renderer, which skips it too; in a hidden subtree, whose conditionals are not
-          // emitted, it is dropped, or the renderer would apply it.
+          // conditional it skips, so it sets no attribute, moves no offset and includes nothing here
+          // either. Shown, the line stays for the renderer, which skips it too; in a hidden subtree, whose
+          // conditionals are not emitted, it is dropped, or the renderer would apply it.
           if (emit) {
             out.push(line);
             if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
@@ -737,18 +720,6 @@ export function assembleIncludes(
               }
             }
           }
-        }
-        continue;
-      }
-      // A whole-line `include::` inside an inactive conditional branch is gated off. In emit:true mode
-      // the line is left verbatim so the renderer sees the directive (it cannot read the path anyway).
-      // In emit:false (hidden-subtree attribute scan) the line is suppressed: a raw include:: from a
-      // suppressed child must not surface in the assembled output where the renderer would try to
-      // resolve it in the parent context. Target is never resolved or read in either case.
-      if (!conditionals.isActive()) {
-        if (emit) {
-          out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
         }
         continue;
       }

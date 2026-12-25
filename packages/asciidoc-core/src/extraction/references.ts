@@ -28,8 +28,8 @@ export function extractReferences(fileId: string, content: string): Reference[] 
   const shownIncludes = includes.filter((include) => include.verbatim).map(({ match }) => rangeOf(match));
   const skip = (match: RegExpMatchArray) => isInRanges(match.index ?? 0, verbatim);
   // Inline formulas and passthroughs substitute nothing, so an xref, image or `{name}` inside one is
-  // literal text, unless a `pass:` macro's subs read it. The include directive is a whole line and so never
-  // sits inside one.
+  // literal text, unless a `pass:` macro's subs read it. The include directive is a whole line, or all a
+  // single-line conditional holds, and so never sits inside one.
   const spans = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);
   const literal = {
     attributes: spans.filter((span) => !span.live.includes('attributes')),
