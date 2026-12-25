@@ -117,5 +117,5 @@ Pull requests are not accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says how 
 
 [Apache License 2.0](LICENSE)
 
-The spelling dictionaries are separate works under licenses of their own, some of them the GPL. Their licenses and
-sources are listed in `NOTICE.txt`, which every installation serves at `/dictionaries/NOTICE.txt`.
+AsciiDoCollab includes software by other authors under their own licenses, among them spelling dictionaries under the
+GPL. Every installation lists them at `/THIRD-PARTY-NOTICES.txt`.

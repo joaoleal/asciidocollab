@@ -330,6 +330,9 @@ step "Architecture guard (layer boundaries) …"
 # location. See the header of the script for the full account.
 node "$ROOT/scripts/ci/architecture-guard.mjs"
 
+step "Licenses of the packages that ship …"
+node "$ROOT/scripts/ci/licenses.mjs"
+
 step "AI tooling (generated skills, commands and Spec Kit files) …"
 # Fails when a generated skill or Spec Kit file was edited by hand (the next upgrade would silently drop
 # the edit), when the recorded versions are not the ones pinned in scripts/ai/versions.env, when Claude

@@ -18,7 +18,7 @@ up — it never clashes on the dev ports or touches the dev database. **When ask
 use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual jobs (all under `scripts/ci/`):
 
 ```bash
-./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · AI tooling · audit · migration drift
+./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · licenses · AI tooling · audit · migration drift
 ./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|packages|timing` for one group
 ./scripts/ci/integration.sh         # Job 3: integration tests via Testcontainers (needs Job 1)
 ./scripts/ci/security.sh            # Job 4: security scan — Semgrep · zizmor · gitleaks · OSV-Scanner (High+) · knip
@@ -26,7 +26,7 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 ./scripts/ci/pdf-parity.sh          # Job 6: PDF output vs the canonical toolchain (needs poppler + the built wasm engine)
 ./scripts/ci/render-equivalence.sh  # Job 7: web-format preview vs the canonical toolchain (needs Docker + the built wasm engine)
 ./scripts/ci/wasm.sh                # Job 8: the client-side PDF wasm engine build — OPT-IN locally (RUN_WASM=1)
-./scripts/ci/artifacts.sh           # Job 9: gem-derived committed artifacts (fonts · icons · rouge palette · theme descriptors)
+./scripts/ci/artifacts.sh           # Job 9: gem-derived committed artifacts (fonts · icons · rouge palette · theme descriptors · engine notices)
 ./scripts/ci/docker.sh              # Job 10: the production images; the stack they form starts healthy and exports a PDF — OPT-IN locally (RUN_DOCKER=1)
 ```
 

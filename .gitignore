@@ -84,6 +84,9 @@ apps/web/next-env.d.ts
 # Generated spell-check dictionary assets (copied from dictionary-en at build)
 apps/web/public/dictionaries/
 
+# Generated notices of the software the web app includes
+apps/web/public/THIRD-PARTY-NOTICES.txt
+
 # Self-hosted MathJax browser bundle (copied from the mathjax package at build)
 apps/web/public/vendor/
 

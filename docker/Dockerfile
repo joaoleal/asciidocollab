@@ -247,6 +247,8 @@ ENV NODE_ENV=production
 # (SMTP, breach checks).
 # tini runs as PID 1: it forwards signals to Node and reaps zombie processes.
 RUN apk add --no-cache openssl ca-certificates tini libc6-compat
+# Our own license. The packages in node_modules keep theirs.
+COPY LICENSE /app/LICENSE
 # Non-root by default, so a stage without a USER line of its own is not a root
 # container. A stage that needs root must switch to it and back to `node`.
 USER node

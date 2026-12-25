@@ -93,7 +93,7 @@ model {
     quality = job 'Quality' {
       style { icon bootstrap:check2-square }
       summary 'Build, lint, types, architecture.'
-      description 'Also checks the committed stylesheets against their sources, the migrations against the schema, and the generated AI tooling files against their pinned versions.'
+      description 'Also checks the committed stylesheets against their sources, the migrations against the schema, the licenses of the packages that ship, and the generated AI tooling files against their pinned versions.'
     }
     signedCommits = job 'Signed commits' {
       style { icon bootstrap:patch-check }

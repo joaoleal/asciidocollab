@@ -229,6 +229,16 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 [ "$mcp_statuses" = "429 429" ] \
   || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
+step "Checking that every image has the license, and the web image its notices …"
+for target in "${TARGETS[@]}"; do
+  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:latest" /app/LICENSE | cmp -s - LICENSE \
+    || die "The $target image does not have our LICENSE."
+done
+for notice in THIRD-PARTY-NOTICES.txt dictionaries/NOTICE.txt vendor/asciidoctor-pdf/NOTICE.txt; do
+  compose exec -T caddy wget -qO- --no-check-certificate "https://stack-check.internal/$notice" 2>/dev/null \
+    | grep -qi "license" || die "The web app does not serve /$notice."
+done
+
 step "Checking that the first user can export a PDF …"
 PRODUCTION_STACK_HOST=stack-check.internal PRODUCTION_STACK_ADDRESS="$(compose port caddy 443)" \
   pnpm --filter @asciidocollab/web run production-images
