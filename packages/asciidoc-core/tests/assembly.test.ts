@@ -220,11 +220,11 @@ const TAGGED_CHILD = [
   'after',
 ].join('\n');
 
-// Assemble TAGGED_CHILD through a single `tags=<selector>` include and return the inlined content.
-const runTagFilter = (selector: string): string =>
+// Assemble TAGGED_CHILD, or another child, through a single `tags=<selector>` include and return the inlined content.
+const runTagFilter = (selector: string, child = TAGGED_CHILD): string =>
   assembleIncludes('main.adoc', deps({
     'main.adoc': `include::child.adoc[tags=${selector}]`,
-    'child.adoc': TAGGED_CHILD,
+    'child.adoc': child,
   })).content;
 
 describe('assembleIncludes tag-filter wildcards', () => {
@@ -246,6 +246,17 @@ describe('assembleIncludes tag-filter wildcards', () => {
 
   it('a named region overrides the base selection', () => {
     expect(runTagFilter('a')).toBe('Alpha');
+  });
+
+  it('`!*` behind a named tag selects that tag alone, as only a leading `*` or `!*` says anything about untagged lines', () => {
+    expect(runTagFilter('a;!*')).toBe(runTagFilter('a'));
+    expect(runTagFilter('!a;*')).toBe(runTagFilter('*;!a'));
+  });
+
+  it('ends tags that overlap one by one', () => {
+    const child = ['before', '// tag::a[]', 'in a', '// tag::b[]', 'in both', '// end::a[]', 'in b', '// end::b[]', 'after'].join('\n');
+    expect(runTagFilter('a;b', child)).toBe('in a\nin both\nin b');
+    expect(runTagFilter('a', child)).toBe('in a\nin both');
   });
 
   it('`!**` with an explicit exclusion still wildcard-selects other tagged regions', () => {

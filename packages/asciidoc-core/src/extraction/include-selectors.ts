@@ -104,7 +104,8 @@ export const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=
  *  - a bare `name` selects that region; `!name` deselects it.
  *  - `*` selects any TAGGED region but NOT lines outside a region; `**` selects ALL lines (tagged AND
  *    untagged). `**` is applied first regardless of where it appears, then `*` refines tagged lines.
- *  - `!*` selects only untagged content (it implies `**;!*`); `!**` deselects everything.
+ *  - `!*` selects only untagged content (it implies `**;!*`); `!**` deselects everything. Behind another
+ *    selector `!*` says nothing about untagged lines, which then stay out.
  *  - when only exclusions are given, every other line is selected by default.
  * A non-matching selector simply yields no lines (graceful empty slice).
  */
@@ -132,9 +133,10 @@ function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly s
       wildcard = true;
     }
   } else if (directives.has('*')) {
+    const isFirst = directives.keys().next().value === '*';
     wildcard = directives.get('*');
     directives.delete('*');
-    select = baseSelect = !wildcard;
+    select = baseSelect = isFirst && !wildcard;
   } else {
     // No wildcard: select everything by default only when every directive is an exclusion.
     select = baseSelect = ![...directives.values()].includes(true);
@@ -161,6 +163,10 @@ function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly s
       } else if (name === activeTag) {
         stack.pop();
         [activeTag, select] = stack.at(-1) ?? [null, baseSelect];
+      } else if (directives.has(name)) {
+        // The region ends inside another one, which goes on and must not lead back to it.
+        const open = stack.findLastIndex(([tag]) => tag === name);
+        if (open !== -1) stack.splice(open, 1);
       }
       // Marker lines are never emitted.
       continue;
