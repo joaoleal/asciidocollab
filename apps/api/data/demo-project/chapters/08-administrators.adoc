@@ -27,6 +27,18 @@ reads leaves your server, as <<ai-agents,the chapter on agents>> explains.
 GitHub, GitLab.com and Bitbucket Cloud need no settings. A GitLab or GitHub Enterprise
 server of your own has to be allowed first, in `docker/.env`.
 
+Anyone with a project can connect it to a Bitbucket Data Center server they name, even
+one inside your network. If you don't trust everyone who has an account, turn that off
+in `docker/.env` before you let people in:
+
+[source,bash]
+----
+ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled
+----
+
+A change in `docker/.env` takes effect after
+`docker compose -f docker/docker-compose.prod.yml up -d`.
+
 === Backups
 
 One script makes a backup and another restores it. Run them in the folder you installed

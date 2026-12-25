@@ -157,5 +157,5 @@ main file  ->  include tree  ->  cross-file intelligence
 
 === Where to go next
 
-Your document is written, collaborated on, and exported. Two chapters
-remain. The next puts it under version control: <<git,working with Git>>.
+Your document is written, collaborated on, and exported. The next chapter puts it
+under version control: <<git,working with Git>>.
