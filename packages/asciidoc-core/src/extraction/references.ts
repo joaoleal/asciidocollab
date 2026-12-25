@@ -7,15 +7,24 @@
  * `realSectionTitles` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
 import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
-import { XREF_RE, INCLUDE_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, SECTION_ID_ATTR_RE } from './grammar';
-import { verbatimRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
+import { XREF_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, SECTION_ID_ATTR_RE } from './grammar';
+import { verbatimRanges, directivelessRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
 import { realSectionTitles, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
-import { documentOrderEvents, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
+import { documentOrderEvents, includeDirectives, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
-/** Extract all references (xref/include/image/attributeRef) from a file's content. */
+/**
+ * Extract all references (xref/include/image/attributeRef) from a file's content. Inside a listing,
+ * literal or passthrough block only the include directives count, with the attributes they name.
+ *
+ * @param fileId - The file the references belong to.
+ * @param content - The file's full text.
+ * @returns The references, by kind and then in document order.
+ */
 export function extractReferences(fileId: string, content: string): Reference[] {
   const references: Reference[] = [];
   const verbatim = verbatimRanges(content);
+  const includes = includeDirectives(content, verbatim, directivelessRanges(content, verbatim));
+  const shownIncludes = includes.filter((include) => include.verbatim).map(({ match }) => rangeOf(match));
   const skip = (match: RegExpMatchArray) => isInRanges(match.index ?? 0, verbatim);
   // Inline formulas and passthroughs substitute nothing, so an xref, image or `{name}` inside one is
   // literal text, unless a `pass:` macro's subs read it. The include directive is a whole line and so never
@@ -26,24 +35,26 @@ export function extractReferences(fileId: string, content: string): Reference[] 
     macros: spans.filter((span) => !span.live.includes('macros')),
     shorthand: spans.filter((span) => !span.live.includes('shorthand')),
   };
+  // A backslash escapes a macro or an attribute reference: Asciidoctor prints it literally.
+  const escaped = (match: RegExpMatchArray) => content[(match.index ?? 0) - 1] === '\\';
   const skipInline = (match: RegExpMatchArray, kind: keyof typeof literal) => skip(match) || isInRanges(match.index ?? 0, literal[kind]);
 
   for (const match of content.matchAll(XREF_RE)) {
-    if (skipInline(match, match[0].startsWith('<<') ? 'shorthand' : 'macros')) continue;
+    if (escaped(match) || skipInline(match, match[0].startsWith('<<') ? 'shorthand' : 'macros')) continue;
     const target = (match[1] ?? match[2] ?? '').trim();
     if (target) references.push({ kind: 'xref', target, fileId, range: rangeOf(match) });
   }
-  for (const match of content.matchAll(INCLUDE_RE)) {
-    if (skip(match)) continue;
+  for (const { match } of includes) {
     references.push({ kind: 'include', target: match[1].trim(), fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(IMAGE_RE)) {
-    if (skipInline(match, 'macros')) continue;
+    if (escaped(match) || skipInline(match, 'macros')) continue;
     references.push({ kind: 'image', target: match[1].trim(), fileId, range: rangeOf(match) });
   }
   for (const match of content.matchAll(ATTR_REF_RE)) {
-    // A backslash escapes the reference: Asciidoctor prints `{name}` literally.
-    if (skipInline(match, 'attributes') || content[(match.index ?? 0) - 1] === '\\') continue;
+    // Asciidoctor replaces the attributes of an include directive in a block too.
+    const inInclude = isInRanges(match.index ?? 0, shownIncludes);
+    if ((!inInclude && skipInline(match, 'attributes')) || escaped(match)) continue;
     references.push({ kind: 'attributeRef', target: match[1], fileId, range: rangeOf(match) });
   }
   return references;

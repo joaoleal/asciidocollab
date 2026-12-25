@@ -82,10 +82,11 @@ function fakeIndex(
   activePath: string,
   content: Readonly<Record<string, string>> = CONTENT,
   attributes: ReadonlyMap<string, string> = new Map(),
+  verbatimNodes: string[] = [],
 ): ProjectSymbolIndex {
   const empty: ReadonlyMap<string, string> = new Map();
   return {
-    tree: { rootFileId: nodes[0], nodes, edges: [], unresolved: [] },
+    tree: { rootFileId: nodes[0], nodes, verbatimNodes, edges: [], unresolved: [] },
     activeFileId: activePath,
     symbols: [],
     references: [],
@@ -98,6 +99,7 @@ function fakeIndex(
     gatingAttributes: () => empty,
     regionStart: () => empty,
     inheritedOffset: () => 0,
+    verbatimPaths: () => [],
     pathOf: (fileId: string) => fileId,
     lineOf: () => 1,
     getContent: (fileId: string) => content[fileId] ?? null,
@@ -288,6 +290,37 @@ describe('useEditorMount check-scope wiring', () => {
     });
     await settle();
     expect(getDocumentScopeSnapshot().state).toBe('alone');
+
+    act(() => {
+      utilities.unmount();
+    });
+  });
+
+  test('checks no file the document only shows as it is, from there either', async () => {
+    const code = 'Code.java';
+    const content = { ...CONTENT, [code]: 'The wrold turns.\n' };
+    let utilities!: ReturnType<typeof render>;
+    const showing = (activeFile: string) => (
+      <Harness
+        options={grammarOptions({
+          lintScope: 'whole-document',
+          getProjectIndex: () => fakeIndex([CHAPTER, code], activeFile, content, new Map(), [code]),
+        })}
+      />
+    );
+    act(() => {
+      utilities = render(showing(CHAPTER));
+    });
+    await settle();
+    expect(getDocumentScopeSnapshot().state).toBe('alone');
+
+    act(() => {
+      utilities.unmount();
+      utilities = render(showing(code));
+    });
+    await settle();
+    expect(getDocumentScopeSnapshot().state).toBe('checked');
+    expect(getDocumentScopeSnapshot().issues.map((issue) => issue.fileId)).toEqual([CHAPTER]);
 
     act(() => {
       utilities.unmount();

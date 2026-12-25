@@ -37,6 +37,29 @@ describe('fetchReachableContent', () => {
     expect(fetched).toContain('child.adoc');
   });
 
+  test('fetches the files a listing shows, and what an AsciiDoc one includes', async () => {
+    const sources: Record<string, string> = {
+      'main.adoc': '----\ninclude::app.rb[tag=main]\ninclude::sample.adoc[]\n----\n',
+      'app.rb': '# tag::main[]\ninclude::other.rb[]\n# end::main[]\n',
+      'sample.adoc': 'include::lib.rb[]\n',
+      'lib.rb': 'puts 1\n',
+      'other.rb': 'puts 2\n',
+    };
+    const cache = new Map<string, string | null>([['main.adoc', sources['main.adoc']]]);
+
+    await fetchReachableContent({
+      rootFileId: 'main.adoc',
+      readContent: (id) => cache.get(id) ?? null,
+      resolveInclude: resolveInclude(sources),
+      fetchContent: async (id) => sources[id] ?? '',
+      cache,
+      overlayFileId: 'main.adoc',
+      isCancelled: () => false,
+    });
+
+    expect([...cache.keys()]).toEqual(['main.adoc', 'app.rb', 'sample.adoc', 'lib.rb']);
+  });
+
   test('fetches what any render reaches, each deciding its regions with its own attributes', async () => {
     const sources: Record<string, string> = {
       'main.adoc': 'ifdef::backend-pdf[]\ninclude::print.adoc[]\nendif::[]\nifeval::["{doctype}" == "book"]\ninclude::book.adoc[]\nendif::[]\n',

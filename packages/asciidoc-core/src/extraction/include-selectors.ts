@@ -56,6 +56,20 @@ interface NumberedLine {
   readonly number: number;
 }
 
+/** The names of files Asciidoctor's preprocessor reads directives in, in the case it expects. */
+const DIRECTIVE_FILE_RE = /\.(?:adoc|asciidoc|asc|ad|txt)$/;
+
+/**
+ * Whether Asciidoctor reads the include and conditional directives of an included file. In any other
+ * file, such as source code, a line that looks like one is text.
+ *
+ * @param path - The file's path or the include target that names it.
+ * @returns True for an AsciiDoc or `.txt` file.
+ */
+export function holdsDirectives(path: string): boolean {
+  return DIRECTIVE_FILE_RE.test(path);
+}
+
 /** How deep includes may nest. */
 export const MAX_INCLUDE_DEPTH = 64;
 
@@ -78,13 +92,13 @@ export const MAX_INCLUDE_EXPANSIONS = 10_000;
  */
 export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
 
-// A tag marker comment line: `// tag::NAME[]` / `// end::NAME[]` (the AsciiDoc default `//` style,
-// plus the `#` and `;;` comment styles), capturing the kind (`tag`/`end`) and the region NAME. The
-// marker lines themselves are EXCLUDED from a tag-filtered slice.
-const TAG_MARKER_RE = /^[ \t]*(?:\/\/|#|;;)[ \t]*(tag|end)::([^[\]]*)\[\][ \t]*$/;
+// A tag marker, `tag::NAME[]` or `end::NAME[]`, which Asciidoctor finds anywhere on a line, whatever comment
+// it is written in, before a space or the end of the line. Captures the kind (`tag`/`end`) and the region
+// NAME. The marker lines themselves are EXCLUDED from a tag-filtered slice.
+const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=\s|$)/;
 
 /**
- * Select the lines of `source` chosen by `selectors`, excluding the `// tag::`/`// end::` marker lines
+ * Select the lines of `source` chosen by `selectors`, excluding the `tag::`/`end::` marker lines
  * themselves. This reproduces Asciidoctor's tag-filtering algorithm, including the wildcard
  * semantics that distinguish `*` from `**`:
  *  - a bare `name` selects that region; `!name` deselects it.
@@ -133,7 +147,7 @@ function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly s
   for (const line of lines) {
     const marker = TAG_MARKER_RE.exec(line.text);
     if (marker !== null) {
-      const name = marker[2].trim();
+      const name = marker[2];
       if (marker[1] === 'tag') {
         if (directives.has(name)) {
           select = directives.get(name)!;

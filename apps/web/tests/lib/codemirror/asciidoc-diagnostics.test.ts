@@ -73,6 +73,14 @@ describe('computeDiagnostics', () => {
     expect(computeDiagnostics(index, 'a', content).some((d) => d.code === 'unresolved-include')).toBe(true);
   });
 
+  test('an unresolved include in a listing says how to show the directive itself', () => {
+    const content = '----\ninclude::part.adoc[]\n----\n\n----\n\\include::part.adoc[]\n----\n';
+    const index = indexFor({ a: { path: 'a.adoc', content } }, 'a');
+    expect(computeDiagnostics(index, 'a', content).map(({ message }) => message)).toEqual([
+      String.raw`Unresolved include: part.adoc. To show the directive itself, write \include::.`,
+    ]);
+  });
+
   test('resolves an include whose target uses an attribute reference', () => {
     const files = {
       a: { path: 'a.adoc', content: ':partsdir: parts\n\ninclude::{partsdir}/intro.adoc[]\n' },

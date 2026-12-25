@@ -9,6 +9,7 @@ import {
   inheritedLevelOffset,
   effectiveLevelOffset,
   resolveAttributeScope,
+  resolveRenderedAttributeScopesAt,
   parseIncludeTags,
   parseIncludeLines,
   headingToId,
@@ -720,14 +721,124 @@ describe('buildIncludeGraphWithInheritance (parent → child attribute scope)', 
     expect(seeded.tree.nodes).toContain('child.adoc');
   });
 
-  test('an include:: inside a verbatim block is literal text, creating NO edge', () => {
+  test.each([
+    ['listing', '----'],
+    ['literal', '....'],
+    ['passthrough', '++++'],
+    ['Markdown code', '```'],
+  ])('an include:: inside a %s block reaches its file, as the preprocessor expands it', (_block, fence) => {
     const files = {
-      'main.adoc': '----\ninclude::child.adoc[]\n----\n',
+      'main.adoc': `${fence}\ninclude::child.adoc[]\n${fence}\n`,
       'child.adoc': '= Child\n',
     };
     const { tree } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
-    expect(tree.edges).toHaveLength(0);
-    expect(tree.nodes).not.toContain('child.adoc');
+    expect(tree.nodes).toEqual(['main.adoc', 'child.adoc']);
+    expect(tree.verbatimNodes).toEqual(['child.adoc']);
+    expect(tree.edges).toEqual([
+      expect.objectContaining({ from: 'main.adoc', to: 'child.adoc', verbatim: true }),
+    ]);
+  });
+
+  test.each([
+    ['escaped', '----\n\\include::child.adoc[]\n----\n'],
+    ['indented', '----\n  include::child.adoc[]\n----\n'],
+    ['inside a comment block', '////\ninclude::child.adoc[]\n////\n'],
+    ['in a region the render skips', '----\nifdef::nope[]\ninclude::child.adoc[]\nendif::[]\n----\n'],
+  ])('an include:: that is %s stays text', (_where, main) => {
+    const files = { 'main.adoc': main, 'child.adoc': '= Child\n' };
+    const { tree } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(tree).toEqual({ rootFileId: 'main.adoc', nodes: ['main.adoc'], verbatimNodes: [], edges: [], unresolved: [] });
+  });
+
+  test('reads no directive in source code a listing shows, as the preprocessor reads none', () => {
+    const files = {
+      'main.adoc': '----\ninclude::spec.rb[]\n----\n',
+      'spec.rb': 'doc = <<~EOS\ninclude::child.adoc[]\ninclude::gone.adoc[]\nEOS\n',
+      'child.adoc': '= Child\n',
+    };
+    const { tree } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(tree.nodes).toEqual(['main.adoc', 'spec.rb']);
+    expect(tree.verbatimNodes).toEqual(['spec.rb']);
+    expect(tree.unresolved).toEqual([]);
+  });
+
+  test('a file shown in a listing sets nothing for the document, but what it includes is followed', () => {
+    const files = {
+      'main.adoc': ':dir: src\n\n----\ninclude::sample.adoc[]\n----\n\ninclude::{dir}/chapter.adoc[]\n',
+      'sample.adoc': ':dir: other\n:leveloffset: 2\n////\ninclude::{dir}/part.adoc[]\n////\ninclude::gone.adoc[]\n',
+      'src/part.adoc': 'Part\n',
+      'src/chapter.adoc': '== Chapter\n',
+    };
+    const result = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(result.tree.nodes).toEqual(['main.adoc', 'src/chapter.adoc', 'sample.adoc', 'src/part.adoc']);
+    expect(result.tree.verbatimNodes).toEqual(['sample.adoc', 'src/part.adoc']);
+    expect(result.tree.unresolved).toEqual([
+      expect.objectContaining({ fromFile: 'sample.adoc', target: 'gone.adoc', verbatim: true }),
+    ]);
+    expect(result.inheritedAttributes.get('src/chapter.adoc')).toEqual(new Map([['dir', 'src']]));
+    expect(result.inheritedAttributes.has('sample.adoc')).toBe(false);
+    const offsetOf = (fileId: string) => effectiveLevelOffset({
+      rootFileId: 'main.adoc', fileId, readContent: read(files), resolveInclude: resolveInclude(files),
+    });
+    expect(offsetOf('src/chapter.adoc')).toBe(0);
+    expect(offsetOf('sample.adoc')).toBe(0);
+  });
+
+  test('a file shown in a listing and included as text keeps the scope of its text occurrence', () => {
+    const files = {
+      'main.adoc': '----\ninclude::child.adoc[leveloffset=+3]\n----\n\n:name: late\n\ninclude::child.adoc[leveloffset=+1]\n',
+      'child.adoc': '== Child\n\ninclude::gone.adoc[]\n',
+    };
+    const result = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(result.tree.nodes).toEqual(['main.adoc', 'child.adoc']);
+    expect(result.tree.verbatimNodes).toEqual([]);
+    expect(result.tree.unresolved).toEqual([{ fromFile: 'child.adoc', target: 'gone.adoc', range: { from: 10, to: 30 } }]);
+    expect(result.inheritedAttributes.get('child.adoc')).toEqual(new Map([['name', 'late']]));
+    expect(inheritedLevelOffset(result.tree, 'child.adoc')).toBe(1);
+    expect(effectiveLevelOffset({
+      rootFileId: 'main.adoc', fileId: 'child.adoc', readContent: read(files), resolveInclude: resolveInclude(files),
+    })).toBe(1);
+  });
+
+  test('a file reached both ways reports each of its directives once, as the document reads it', () => {
+    const files = {
+      'main.adoc': '----\ninclude::child.adoc[]\n----\n\ninclude::child.adoc[]\n',
+      'child.adoc': ':dir: src\n\ninclude::{dir}/part.adoc[]\n\n----\ninclude::code.rb[]\ninclude::gone.rb[]\n----\n',
+      'src/part.adoc': 'Part\n',
+      'code.rb': 'puts 1\n',
+    };
+    const { tree } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(tree.nodes).toEqual(['main.adoc', 'child.adoc', 'src/part.adoc', 'code.rb']);
+    expect(tree.verbatimNodes).toEqual(['code.rb']);
+    expect(tree.edges.map(({ from, to }) => `${from} > ${to}`)).toEqual([
+      'main.adoc > child.adoc', 'main.adoc > child.adoc', 'child.adoc > src/part.adoc', 'child.adoc > code.rb',
+    ]);
+    expect(tree.unresolved.map(({ target }) => target)).toEqual(['gone.rb']);
+  });
+
+  test('files that show each other in listings are walked once, and count against the limits', () => {
+    const files = {
+      'main.adoc': '----\ninclude::a.adoc[]\n----\n',
+      'a.adoc': 'include::b.adoc[]\ninclude::main.adoc[]\n',
+      'b.adoc': 'include::a.adoc[]\n',
+      'big.adoc': 'x'.repeat(9 * 1024 * 1024),
+      'large.adoc': '----\ninclude::big.adoc[]\ninclude::big.adoc[]\n----\n',
+      'tagged.adoc': '----\ninclude::big.adoc[lines=2]\ninclude::big.adoc[lines=2]\n----\n',
+    };
+    const graphOf = (root: string) => buildIncludeGraphWithInheritance(root, read(files), resolveInclude(files));
+    expect(graphOf('main.adoc').tree.nodes).toEqual(['main.adoc', 'a.adoc', 'b.adoc']);
+    expect(graphOf('main.adoc').withinIncludeLimits).toBe(true);
+    expect(graphOf('large.adoc').withinIncludeLimits).toBe(false);
+    expect(graphOf('tagged.adoc').withinIncludeLimits).toBe(true);
+  });
+
+  test('an included part sets nothing for the lines below its listing', () => {
+    const main = '----\ninclude::dirs.adoc[]\n----\n\nimage::x.png[]\n';
+    const files = { 'main.adoc': main, 'dirs.adoc': ':imagesdir: img\n' };
+    const [scope] = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::')], {
+      includes: { fileId: 'main.adoc', readContent: read(files), resolveInclude: resolveInclude(files) },
+    });
+    expect(scope.has('imagesdir')).toBe(false);
   });
 
   test('buildIncludeGraph returns just the tree of the inheritance-aware walk', () => {
@@ -1252,9 +1363,25 @@ describe('effectiveLevelOffset over an unresolvable include', () => {
 });
 
 describe('extractReferences over verbatim and empty targets', () => {
-  test('an include directive inside a listing block is a code sample, not a reference', () => {
-    const references = extractReferences('f1', '----\ninclude::part.adoc[]\n----\n');
-    expect(references).toEqual([]);
+  test.each([String.raw`\image::a.png[]`, String.raw`An \image:a.png[] macro`, String.raw`Write \<<intro>> here`, String.raw`Write \xref:a.adoc#intro[] here`])(
+    'an escaped macro is text: %s',
+    (content) => {
+      expect(extractReferences('f', content)).toEqual([]);
+    },
+  );
+
+  test('an include directive inside a listing block is a reference, with the attributes in its target', () => {
+    const content = '----\ninclude::{dir}/part.adoc[]\nputs "{name} <<id>>"\n----\n';
+    const references = extractReferences('f1', content);
+    expect(references.map(({ kind, target }) => [kind, target])).toEqual([['include', '{dir}/part.adoc'], ['attributeRef', 'dir']]);
+  });
+
+  test.each([
+    ['escaped', '----\n\\include::part.adoc[]\n----\n'],
+    ['indented', '----\n  include::part.adoc[]\n----\n'],
+    ['inside a comment block', '////\ninclude::part.adoc[]\n////\n'],
+  ])('an include directive in a sample that is %s is no reference', (_where, content) => {
+    expect(extractReferences('f1', content)).toEqual([]);
   });
 
   // Asciidoctor applies no attribute substitution to an inline formula or a passthrough, so a brace

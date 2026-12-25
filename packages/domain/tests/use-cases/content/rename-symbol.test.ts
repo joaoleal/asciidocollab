@@ -88,6 +88,13 @@ describe('RenameSymbolUseCase', () => {
     expect(chapter).toContain('<<other>>'); // unrelated anchor untouched
   });
 
+  it('renames an attribute in the target of an include a listing holds, and leaves the sample around it', async () => {
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(':dir: src\n\n----\ninclude::{dir}/app.rb[]\nputs "{dir}"\n----\n'));
+    const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'dir', newName: 'source' });
+    expect(result.success).toBe(true);
+    expect(await read('/book.adoc')).toBe(':source: src\n\n----\ninclude::{source}/app.rb[]\nputs "{dir}"\n----\n');
+  });
+
   it.each([
     ['anchor', '[[taken]]\n', 'an anchor'],
     ['attribute', ':taken: 1\n', 'an attribute'],
@@ -493,6 +500,17 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     // CLOSED file (chapter.adoc): written straight to the file store.
     expect(await read('/chapter.adoc')).toContain('{revision} edition');
     expect(await read('/chapter.adoc')).not.toContain('{edition}');
+  });
+
+  it('gives the live document the whole include of a listing to replace, not each {name} of the code in it', async () => {
+    await giveBookACollaborativeDocument();
+    const book = ':edition: 2\n\n----\ninclude::\\{edition}/{edition}/{edition}.rb[]\nputs "${edition}"\n----\n';
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(book));
+
+    await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
+    let applied = book;
+    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
+    expect(applied).toBe(':revision: 2\n\n----\ninclude::\\{edition}/{revision}/{revision}.rb[]\nputs "${edition}"\n----\n');
   });
 
   it('does not clobber the file store when the collab editor fails — warns instead', async () => {

@@ -105,6 +105,14 @@ export interface ProjectSymbolIndex {
    */
   resolveAttribute(name: string): ProjectSymbol | 'unresolved';
   /**
+   * The files a document only shows as they are, in a listing, literal or passthrough block.
+   *
+   * @param renderRootId - The document rendered, which may be another than the index root.
+   * @param intrinsics - The attributes the renderer sets itself, which decide the includes it opens.
+   * @returns The paths of the files the index root or that document shows, less those that are part of that document.
+   */
+  verbatimPaths(renderRootId: string, intrinsics: ReadonlyMap<string, string>): string[];
+  /**
    * What decides the HTML preview's conditional regions before a document sets anything: the attributes
    * its renderer sets, with the project's render options over them. The editor's own walks seed it so
    * they open the regions the preview opens.
@@ -234,9 +242,11 @@ export function buildProjectSymbolIndex(
   const symbols: ProjectSymbol[] = [];
   const references: Reference[] = [];
   const attributes = new Map<string, string>();
+  const verbatimNodes = new Set(tree.verbatimNodes);
   for (const fileId of tree.nodes) {
     const content = getContent(fileId);
-    if (content === null) continue;
+    // A file shown in a listing is text: it defines nothing and refers to nothing.
+    if (content === null || verbatimNodes.has(fileId)) continue;
     // Pass the attributes this file inherits from including documents, so extractSymbols resolves
     // id-generation attributes (`idprefix`/`idseparator`) a parent set above the include — and the
     // file's own entries applied line-aware on top — matching what the preview renders.
@@ -290,6 +300,18 @@ export function buildProjectSymbolIndex(
         inheritedUnsets: graph.inheritedUnsets.get(fileId),
         includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options), parsedParts },
       });
+    },
+    verbatimPaths: (renderRootId, intrinsics) => {
+      const options = projectAttributes();
+      const { tree: rendered } = renderRootId === rootFileId
+        ? graphFor(intrinsics, options)
+        : buildIncludeGraphWithInheritance(renderRootId, getContent, resolveInclude, renderGatingAttributes(intrinsics, options));
+      const renderedVerbatim = new Set(rendered.verbatimNodes);
+      const inDocument = new Set(rendered.nodes.filter((fileId) => !renderedVerbatim.has(fileId)));
+      // A listing under `ifdef::backend-html5[]` had its files loaded too, for the HTML preview.
+      return [...new Set([...tree.verbatimNodes, ...rendered.verbatimNodes])]
+        .filter((fileId) => !inDocument.has(fileId))
+        .flatMap((fileId) => pathOf(fileId) ?? []);
     },
     gatingAttributes: () => renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, projectAttributes()),
     regionStart: (fileId) => {

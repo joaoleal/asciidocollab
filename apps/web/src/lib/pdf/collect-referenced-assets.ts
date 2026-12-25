@@ -69,6 +69,8 @@ const ATTRIBUTE_ENTRY = /^:[\w][\w-]*:/;
 export interface CollectReferencedAssetsInput {
   /** The reachable project text files (project-relative path → content) to scan for asset references. */
   readonly files: Readonly<Record<string, string>>;
+  /** Paths of the files the document only shows as they are, in a listing: they hold no image macro. */
+  readonly verbatimPaths?: readonly string[];
   /**
    * The render attribute seed (lowercase name → value); supplies `:imagesdir:` and `:pdf-theme:`. A
    * value may end in the soft-default `@`, which is read off as Asciidoctor reads it.
@@ -133,7 +135,7 @@ function imageMacros(input: CollectReferencedAssetsInput): ImageMacro[] {
   const macros: ImageMacro[] = [];
   const seed = seedValues(input);
   for (const [path, content] of Object.entries(input.files)) {
-    if (NON_DOCUMENT_FILE.test(path)) continue;
+    if (NON_DOCUMENT_FILE.test(path) || input.verbatimPaths?.includes(path)) continue;
     const found: Array<{ position: number; target: string }> = [];
     IMAGE_MACRO_PATTERN.lastIndex = 0;
     for (let match = IMAGE_MACRO_PATTERN.exec(content); match !== null; match = IMAGE_MACRO_PATTERN.exec(content)) {

@@ -31,6 +31,13 @@ describe('applyReplacementsToYText', () => {
     expect(ytext.toString()).toBe('a include::overview.adoc[] b include::overview.adoc[] c');
   });
 
+  it('leaves an escaped occurrence, which is text', () => {
+    const ytext = ytextWith(String.raw`\include::intro.adoc[]` + '\ninclude::intro.adoc[]');
+    const applied = applyReplacementsToYText(ytext, [{ find: 'include::intro.adoc[]', replace: 'include::overview.adoc[]' }]);
+    expect(applied).toBe(1);
+    expect(ytext.toString()).toBe(String.raw`\include::intro.adoc[]` + '\ninclude::overview.adoc[]');
+  });
+
   it('skips a find that is absent — a safe no-op when the live text has diverged', () => {
     const ytext = ytextWith('nothing to see');
     expect(applyReplacementsToYText(ytext, [{ find: 'include::x.adoc[]', replace: 'y' }])).toBe(0);

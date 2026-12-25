@@ -38,6 +38,11 @@ export type PipelineStageKind =
 export interface ProjectSnapshot {
   /** Path → AsciiDoc/text content, with the editor-live overlay already applied. */
   readonly files: Readonly<Record<string, string>>;
+  /**
+   * Those of `files` the document only shows as they are, in a listing, literal or passthrough block
+   * (source code, mostly): nothing in them is AsciiDoc.
+   */
+  readonly verbatimPaths?: readonly string[];
   /** Path → image/font bytes (PNG/JPG/SVG/TTF/OTF). */
   readonly binaryAssets: Readonly<Record<string, Uint8Array>>;
   /** The document to convert (main file, falling back to the open file). */

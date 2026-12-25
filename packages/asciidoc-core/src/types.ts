@@ -71,6 +71,11 @@ export interface IncludeEdge {
   lines?: Array<[number, number | null]> | null;
   /** Conditional guarding this include, when the directive is wrapped by one (`null`/absent = unconditional). */
   gatedBy?: ConditionalExpr | null;
+  /**
+   * True when the render shows the included file as it is, in a listing, literal or passthrough block:
+   * its attributes, headings, anchors and level offset then count nowhere.
+   */
+  verbatim?: boolean;
 }
 
 /**
@@ -94,12 +99,13 @@ export interface ResolvedAttributeScope {
  * An event in document reading order used to resolve attribute state across the include
  * tree. `attribute` covers `:name:` entries (and `:!name:` unset via `value: null`);
  * `inline-set` covers `{set:name:value}` / `{set:name!}`; `include` carries the matched
- * `include::` directive for expansion.
+ * `include::` directive for expansion, with `verbatim` true inside a listing, literal or passthrough
+ * block, where Asciidoctor still expands it but shows what it brings as it is.
  */
 export type DocumentOrderEvent =
   | { kind: 'attribute'; pos: number; name: string; value: string | null; locked?: boolean }
   | { kind: 'inline-set'; pos: number; name: string; value: string | null }
-  | { kind: 'include'; pos: number; match: RegExpMatchArray };
+  | { kind: 'include'; pos: number; match: RegExpMatchArray; verbatim?: boolean };
 
 /** An include target that could not be resolved (drives the unresolved-include diagnostic). */
 export interface UnresolvedInclude {
@@ -109,6 +115,8 @@ export interface UnresolvedInclude {
   target: string;
   /** Location of the directive. */
   range: TextRange;
+  /** True when the directive stands where the render shows the text as it is, as {@link IncludeEdge.verbatim}. */
+  verbatim?: boolean;
 }
 
 /**
@@ -142,6 +150,11 @@ export interface DocumentTree {
   rootFileId: string;
   /** All files reachable via transitive `include::`. */
   nodes: string[];
+  /**
+   * Those of `nodes` the render only shows as they are, in a listing, literal or passthrough block
+   * (source code, mostly). Only the includes of an AsciiDoc one are read; nothing else in them counts.
+   */
+  verbatimNodes: string[];
   /** Include relationships. */
   edges: IncludeEdge[];
   /** Includes that could not be resolved. */

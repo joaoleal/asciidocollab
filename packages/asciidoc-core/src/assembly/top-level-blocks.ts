@@ -4,6 +4,12 @@ import { setextTitleLevel } from '../extraction/headings';
 /** Every line that opens a delimited block; group 1 closes a Markdown code block, whatever its language. */
 const FENCE_RE = /^(?:-{4,}|\.{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|~{4,}|\/{4,}|--|[|,:!]={3,}|(```)[^`]*)$/;
 
+/** The fence that closes a listing, literal or passthrough block, or a Markdown code block. */
+const VERBATIM_CLOSING_RE = /^(?:-{4,}|\.{4,}|\+{4,}|```)$/;
+
+/** The fence of a block that holds other blocks, or of a table. */
+const COMPOUND_FENCE_RE = /^(?:={4,}|\*{4,}|_{4,}|--|[|,:!]={3,})$/;
+
 /** The fence of a comment block. */
 const COMMENT_FENCE_RE = /^\/{4,}$/;
 
@@ -34,6 +40,11 @@ const WRAPPED_ENTRY_RE = /^:.*\\$/;
 export class TopLevelBlocks {
   /** The line that closes the open block. */
   private closing: string | null = null;
+  /**
+   * The line that closes the listing, literal, passthrough or comment block inside the open one. Nothing
+   * else inside a block is followed, so the line that opened it may have been text.
+   */
+  private innerClosing: string | null = null;
   /** A fence was met that may be text, so what is open is not known from there on. */
   private lost = false;
   /**
@@ -68,6 +79,17 @@ export class TopLevelBlocks {
   }
 
   /**
+   * Whether the next line stands in a listing, literal or passthrough block, where it is shown as it is.
+   *
+   * @returns `true` in such a block, or in one that likely stands in another block; `false` anywhere else,
+   *   or once what is open is not known.
+   */
+  isInVerbatim(): boolean {
+    const closing = this.innerClosing ?? this.closing;
+    return !this.lost && closing !== null && VERBATIM_CLOSING_RE.test(closing);
+  }
+
+  /**
    * Finds the end of the comment block a line opens. A comment in another block, or joined to a list item,
    * is not one: Asciidoctor reads the directives in it, with the rest of that block, before it parses any.
    *
@@ -99,6 +121,7 @@ export class TopLevelBlocks {
       // A Markdown fence with a language may be the text of a two-line title.
       if (setextTitleLevel(this.lastText, line) !== null) this.lost = true;
       this.lastText = '';
+      this.readInner(line, this.closing);
       if (line === this.closing) this.closing = null;
       return;
     }
@@ -118,6 +141,16 @@ export class TopLevelBlocks {
       this.openBlock(line, wrapped || underlined !== null);
     } else {
       this.readText(line, wrapped);
+    }
+  }
+
+  /** Follows the block inside the open one, which the open one's own closing fence ends too. */
+  private readInner(line: string, closing: string): void {
+    if (line === closing || line === this.innerClosing) this.innerClosing = null;
+    else if (this.innerClosing === null && COMPOUND_FENCE_RE.test(closing)) {
+      const fence = FENCE_RE.exec(line);
+      const opened = fence?.[1] ?? line;
+      if (fence !== null && (VERBATIM_CLOSING_RE.test(opened) || COMMENT_FENCE_RE.test(opened))) this.innerClosing = opened;
     }
   }
 

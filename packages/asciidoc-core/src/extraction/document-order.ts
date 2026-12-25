@@ -1,8 +1,8 @@
 /**
  * The line-aware, document-order attribute engine — the single authority for "what attributes are in
  * scope at a given point". `documentOrderEvents` turns a file into an ordered stream of attribute
- * set/unset/inline-set events, include directives, and conditional-region boundaries (verbatim blocks
- * and wrapped-value continuations excluded); `applyAttributeEvent` folds one event into a running map
+ * set/unset/inline-set events, include directives, and conditional-region boundaries (attributes in
+ * verbatim blocks, and wrapped-value continuations, excluded); `applyAttributeEvent` folds one event into a running map
  * honouring unset / soft-set / `{ref}`-expansion precedence. Every higher-level resolver (attribute
  * scope, references, include graph, level offset) consumes THIS stream, so a `{set:}`, an unset, or a
  * wrapped value is interpreted identically everywhere. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
@@ -132,6 +132,40 @@ export function attributeEntryLineRanges(content: string): TextSpan[] {
   return attributeEntrySpans(content, verbatimRanges(content)).map((entry) => entry.span);
 }
 
+/** An `include::` directive of a file, and whether what it brings is shown as it is. */
+export interface IncludeDirective {
+  /** The match of the grammar's include pattern: group 1 is the target, group 2 the attribute list. */
+  readonly match: RegExpMatchArray;
+  /** True inside a listing, literal or passthrough block. */
+  readonly verbatim: boolean;
+}
+
+/**
+ * The `include::` directives Asciidoctor's preprocessor expands in a file. It reads them before any block
+ * is parsed, so one inside a listing, literal or passthrough block counts; one in a comment block does
+ * not. In a block, an indented directive is a line of the sample, as it is to Asciidoctor.
+ *
+ * @param content - The file's full text.
+ * @param verbatim - The file's verbatim ranges.
+ * @param directiveless - Those of them that hold no directive.
+ * @returns The directives, in document order.
+ */
+export function includeDirectives(
+  content: string,
+  verbatim: readonly TextSpan[],
+  directiveless: readonly TextSpan[],
+): IncludeDirective[] {
+  const directives: IncludeDirective[] = [];
+  for (const match of content.matchAll(INCLUDE_RE)) {
+    const pos = match.index;
+    if (isInRanges(pos, directiveless)) continue;
+    const inVerbatim = isInRanges(pos, verbatim);
+    if (inVerbatim && !match[0].startsWith('include')) continue;
+    directives.push({ match, verbatim: inVerbatim });
+  }
+  return directives;
+}
+
 /**
  * The attribute events (entry set/unset, inline `{set:}`, wrapped values), include directives, and
  * conditional-region boundaries of a file in document (offset) order, so a walk can apply attributes
@@ -142,19 +176,24 @@ export function attributeEntryLineRanges(content: string): TextSpan[] {
  * trailing `\` continues onto the next line) is joined, a prefix/suffix unset (`:!name:` / `:name!:`)
  * becomes a `value: null` event, and a soft-set (`value@`) carries overridable-default precedence.
  * Inline `{set:name:value}` / `{set:name!}` assignments in body text become `inline-set` events at their
- * position. Include directives carry their matched directive for later expansion.
+ * position. Include directives carry their matched directive for later expansion, marked `verbatim`
+ * where the render shows what they bring as it is.
+ *
+ * @param content - The file's full text.
+ * @param isVerbatim - True when the file itself is shown as it is, by an include in a listing: it then
+ *   has include and region events alone.
+ * @returns The events, in document order.
  */
-export function documentOrderEvents(content: string): WalkEvent[] {
+export function documentOrderEvents(content: string, isVerbatim = false): WalkEvent[] {
+  if (isVerbatim && !content.includes('include::')) return [];
   const events: WalkEvent[] = [];
 
   // Verbatim/comment regions (listing/literal/passthrough/comment blocks + `//` lines): an
-  // attribute-looking line, `{set:}` or `include::` INSIDE one is literal sample text, not a real
-  // directive; a conditional directive is one, as the preprocessor reads it, except in a comment block. extractSymbols/extractReferences already skip these ranges;
-  // the resolution model must agree so a code sample documenting AsciiDoc cannot pollute scope or
-  // synthesize includes.
-  const verbatim = verbatimRanges(content);
-  // The preprocessor reads a conditional directive inside a verbatim block too, though not in a comment.
-  const directiveless = directivelessRanges(content, verbatim);
+  // attribute-looking line or `{set:}` INSIDE one is literal sample text, so a code sample documenting
+  // AsciiDoc cannot pollute scope. The preprocessor still reads the conditional and include directives
+  // there, before any block is parsed, except in a comment block.
+  const verbatim = isVerbatim ? [{ from: 0, to: content.length + 1 }] : verbatimRanges(content);
+  const directiveless = isVerbatim ? [] : directivelessRanges(content, verbatim);
 
   // Attribute ENTRIES, scanned per line so wrapping continuation and unset are expressible.
   // Character ranges consumed as `\`-continuation lines of a wrapped value: a directive-looking line
@@ -215,9 +254,10 @@ export function documentOrderEvents(content: string): WalkEvent[] {
     events.push({ kind: 'inline-set', pos: match.index ?? 0, name: match[1].toLowerCase(), value });
   }
 
-  for (const match of content.matchAll(INCLUDE_RE)) {
-    if (skip(match.index ?? 0)) continue;
-    events.push({ kind: 'include', pos: match.index ?? 0, match });
+  for (const { match, verbatim: isShown } of includeDirectives(content, verbatim, directiveless)) {
+    const pos = match.index ?? 0;
+    if (inConsumedValue(pos)) continue;
+    events.push(isShown ? { kind: 'include', pos, match, verbatim: true } : { kind: 'include', pos, match });
   }
   return events.toSorted((a, b) => a.pos - b.pos);
 }

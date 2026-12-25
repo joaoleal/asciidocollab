@@ -9,7 +9,7 @@ import {
   applyLevelOffsetEntry,
 } from '../extraction';
 import { TopLevelBlocks } from './top-level-blocks';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from '../extraction/include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, holdsDirectives, selectIncludedPart } from '../extraction/include-selectors';
 
 export { MAX_INCLUDED_CHARACTERS } from '../extraction/include-selectors';
 
@@ -160,6 +160,9 @@ const INLINE_INCLUDE_COND_RE = /^[ \t]*(if(?:def|ndef|eval)::[^[\n]*\[)include::
 // in document order and resolves attribute state correctly.
 const ATTR_ENTRY_RE =
   /^:([A-Za-z0-9][\w-]*):.*$|^:!([A-Za-z0-9][\w-]*):[ \t]*$|^:([A-Za-z0-9][\w-]*)!:[ \t]*$/;
+
+// A line Asciidoctor's preprocessor takes for a directive, which a backslash in front makes text.
+const DIRECTIVE_LINE_RE = /^(?:include::[^\s[](?:[^[]*[^\s[])?|(?:ifn?def|ifeval|endif)::[^\s[]*)\[.*\]$/;
 
 // The document title line (`= Title`, or the Markdown-style `# Title`) that opens a header.
 const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
@@ -418,6 +421,17 @@ export function assembleIncludes(
     const header = depth === 0 && overrideContent === undefined ? new HeaderWalk() : null;
     // Asciidoctor strips the byte order mark a file may start with.
     const lines = content.replace(/^\uFEFF/, '').split('\n');
+
+    // Source code in a listing is text, whatever its lines look like. Asciidoctor, which would read this
+    // output as one AsciiDoc file, shows an escaped directive as it was written.
+    if (depth > 0 && blocks.isInVerbatim() && !holdsDirectives(path)) {
+      // The line break the file ends with starts no line of its own; a selected part may end in a blank one.
+      if (lineNumbers === undefined && lines.length > 1 && lines.at(-1) === '') lines.pop();
+      for (const line of lines) blocks.read(line);
+      if (!emit) return '';
+      if (sources !== null) for (const index of lines.keys()) sources.push({ path, sourceLine: fileLine(index) });
+      return lines.map((line) => DIRECTIVE_LINE_RE.test(line.trimEnd()) ? `\\${line}` : line).join('\n');
+    }
 
     // Placeholders held back above the title until it is known whether a header follows: the title
     // drops them (they would sit in the header), the first body line lets them out just before it.

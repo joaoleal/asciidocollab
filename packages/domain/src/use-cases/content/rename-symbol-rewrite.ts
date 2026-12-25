@@ -117,7 +117,12 @@ export function computeEdits(
     !symbols.some((symbol) => symbol.kind === 'anchor' && matchesOld(symbol.name));
 
   // References (the `<<old>>` / `{old}` usages).
-  for (const reference of ownsIdViaLocalSection ? [] : extractReferences('', content)) {
+  const references = ownsIdViaLocalSection ? [] : extractReferences('', content);
+  // A name in an include directive is replaced with the whole directive: an open document replaces every
+  // occurrence of the text it is given, and `{old}` may also stand in the code of a listing.
+  const includes = references.filter((reference) => reference.kind === 'include').map(({ range }) => range);
+  const inIncludes = new Map<(typeof includes)[number], Edit[]>();
+  for (const reference of references) {
     let oldRaw: string | undefined;
     let newRaw: string | undefined;
     if (symbolKind === 'anchor' && reference.kind === 'xref' && xrefAnchorId(reference.target) === oldName) {
@@ -131,7 +136,14 @@ export function computeEdits(
 
     const slice = content.slice(reference.range.from, reference.range.to);
     const replacement = slice.replace(oldRaw, newRaw);
-    if (replacement !== slice) edits.push({ from: reference.range.from, to: reference.range.to, replacement });
+    if (replacement === slice) continue;
+    const { from, to } = reference.range;
+    const include = includes.find((directive) => from >= directive.from && to <= directive.to);
+    if (include === undefined) edits.push({ from, to, replacement });
+    else inIncludes.set(include, [...(inIncludes.get(include) ?? []), { from: from - include.from, to: to - include.from, replacement }]);
+  }
+  for (const [{ from, to }, inDirective] of inIncludes) {
+    edits.push({ from, to, replacement: applyEdits(content.slice(from, to), inDirective) });
   }
 
   return edits;

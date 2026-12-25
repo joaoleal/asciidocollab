@@ -131,7 +131,8 @@ export interface ReadContentRequest {
 
 /**
  * Applies literal find→replace deltas to a Y.Text in place. MUST be called inside a Yjs
- * transaction. Every occurrence of each `find` is replaced; the string is re-read after each
+ * transaction. Every occurrence of each `find` is replaced, but not one after a
+ * backslash, which AsciiDoc shows as text (`\include::a.adoc[]`); the string is re-read after each
  * splice so offsets stay valid, and the scan resumes past the inserted text so a `replace` that
  * contains `find` cannot loop forever. A `find` that is absent (or equal to `replace`, or empty)
  * is skipped — making the operation a safe no-op when the live text has already diverged. Line
@@ -155,6 +156,10 @@ export function applyReplacementsToYText(
       const current = ytext.toString();
       const index = current.indexOf(find, searchFrom);
       if (index === -1) break;
+      if (current[index - 1] === '\\') {
+        searchFrom = index + find.length;
+        continue;
+      }
       ytext.delete(index, find.length);
       ytext.insert(index, replace);
       applied += 1;

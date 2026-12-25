@@ -13,7 +13,7 @@ import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
 import { gatingScope } from '../render-intrinsics';
 import { parseIncludeLevelOffset } from './level-offset';
-import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, selectIncludedPart } from './include-selectors';
+import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, holdsDirectives, selectIncludedPart } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
 export interface IncludeGraphResult {
@@ -22,7 +22,8 @@ export interface IncludeGraphResult {
   /**
    * Maps a file id to the attributes (lowercase name → value) it inherits from its ancestor files
    * at the document-order point the file's `include::` directive is reached. Empty for the root and
-   * for files reached through multiple paths (the first visit wins). A child therefore inherits
+   * for files reached through multiple paths (the first visit wins). A file the render only shows as it
+   * is (one of the tree's `verbatimNodes`) inherits nothing and has no entry. A child therefore inherits
    * only the parent attributes defined ABOVE its include — including `:imagesdir:` and any
    * `{attr}` used in its own macro targets — and NOT those a parent defines after the include.
    */
@@ -56,6 +57,14 @@ interface IncludeCost {
   readonly cutAt: ReadonlySet<string>;
 }
 
+/** What the walk has found in the files that are part of the document, or in those shown as they are. */
+interface WalkRecord {
+  /** The files walked, in order, each with its cost once the walk has finished it. */
+  readonly files: Map<string, IncludeCost>;
+  readonly edges: IncludeEdge[];
+  readonly unresolved: UnresolvedInclude[];
+}
+
 const NO_CUTS: ReadonlySet<string> = new Set();
 const NO_COST: IncludeCost = { expansions: 0, characters: 0, depth: 0, cutAt: NO_CUTS };
 
@@ -68,6 +77,10 @@ const NO_COST: IncludeCost = { expansions: 0, characters: 0, depth: 0, cutAt: NO
  * on its include. Attribute values accumulate in document order across the whole walk: a child
  * include is resolved against the attributes known when its directive is reached, so a parent's
  * header attributes are in scope but attributes the parent defines after the include are not.
+ *
+ * An include in a listing, literal or passthrough block is followed too, as Asciidoctor expands it there.
+ * What it brings is text: it sets and inherits nothing, and only the includes of an AsciiDoc file are
+ * read, against the attributes in effect at the block. A file reached both ways counts as part of the document.
  *
  * @param rootFileId - The main/current file id.
  * @param readContent - Returns a file's content, or null if unavailable.
@@ -87,10 +100,6 @@ export function buildIncludeGraphWithInheritance(
   resolveInclude: (fromFileId: string, target: string) => string | null,
   seedAttributes?: ReadonlyMap<string, string>,
 ): IncludeGraphResult {
-  const nodes: string[] = [];
-  const edges: IncludeEdge[] = [];
-  const unresolved: UnresolvedInclude[] = [];
-  const visited = new Set<string>();
   const inheritedAttributes = new Map<string, ReadonlyMap<string, string>>();
   // Accumulates attribute definitions in document order across the descent so a child include
   // can use an attribute a parent defined above it (later definition wins, soft-set/unset
@@ -104,8 +113,10 @@ export function buildIncludeGraphWithInheritance(
   // separate from `attributes` so the render intrinsics never leak into the inherited values returned.
   const conditionScope = gatingScope(seedAttributes ?? new Map(), attributes, unsets);
 
-  // The cost of each file the walk has finished, for the includes that reach it again.
-  const costs = new Map<string, IncludeCost>();
+  // A file shown in a listing is read another way than one that is part of the document, so the two are
+  // walked apart.
+  const documentWalk: WalkRecord = { files: new Map(), edges: [], unresolved: [] };
+  const verbatimWalk: WalkRecord = { files: new Map(), edges: [], unresolved: [] };
   // The files being walked: the chain of includes from the root to the current file.
   const chain = new Set<string>();
   // Whether a file was reached again on a path its cost does not hold for, so the bound is unknown.
@@ -121,20 +132,22 @@ export function buildIncludeGraphWithInheritance(
     return size;
   };
 
-  const walk = (fileId: string): IncludeCost => {
-    if (visited.has(fileId)) {
-      const known = costs.get(fileId) ?? NO_COST;
+  const walk = (fileId: string, isVerbatim: boolean): IncludeCost => {
+    const { files, edges, unresolved } = isVerbatim ? verbatimWalk : documentWalk;
+    const known = files.get(fileId);
+    if (known !== undefined) {
       if ([...known.cutAt].some((ancestor) => !chain.has(ancestor))) unbounded = true;
       return known;
     }
-    visited.add(fileId);
+    files.set(fileId, NO_COST);
     chain.add(fileId);
-    nodes.push(fileId);
     // Snapshot what this file inherits from its ancestors, before its own definitions apply. The
     // running `attributes` map keeps `leveloffset` for conditional gating, but the RETURNED snapshot is
     // a value map for consumers, so the reserved offset is stripped from it.
-    inheritedAttributes.set(fileId, stripReservedAttributes(new Map(attributes)));
-    inheritedUnsets.set(fileId, new Set(unsets));
+    if (!isVerbatim) {
+      inheritedAttributes.set(fileId, stripReservedAttributes(new Map(attributes)));
+      inheritedUnsets.set(fileId, new Set(unsets));
+    }
 
     const content = readContent(fileId);
     if (content === null) {
@@ -151,7 +164,7 @@ export function buildIncludeGraphWithInheritance(
     // inheritance agrees with what the preview renders. File-local: an unbalanced if/endif in one
     // file cannot gate another.
     const regions = new ConditionalRegionStack();
-    for (const event of documentOrderEvents(content)) {
+    for (const event of documentOrderEvents(content, isVerbatim)) {
       if (event.kind === 'region-open') {
         regions.open(event.line, conditionScope);
         continue;
@@ -179,19 +192,24 @@ export function buildIncludeGraphWithInheritance(
       const match = event.match;
       const rawTarget = match[1].trim();
       const range = rangeOf(match);
-      const resolved = resolveInclude(fileId, substitutePathAttributes(rawTarget, attributes));
+      const shown = event.verbatim ? { verbatim: true } : {};
+      const target = substitutePathAttributes(rawTarget, attributes);
+      const resolved = resolveInclude(fileId, target);
       if (resolved === null) {
-        unresolved.push({ fromFile: fileId, target: rawTarget, range });
+        unresolved.push({ fromFile: fileId, target: rawTarget, range, ...shown });
         continue;
       }
-      edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]) });
+      edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]), ...shown });
       // A file still being walked is an ancestor: the render refuses that include as a cycle, and it
       // costs nothing, on a path through that ancestor.
       if (chain.has(resolved)) {
         cutAt.add(resolved);
         continue;
       }
-      const below = walk(resolved);
+      // Source code shown in a listing holds nothing to read.
+      const isCode = event.verbatim === true && !holdsDirectives(target);
+      if (isCode) verbatimWalk.files.set(resolved, NO_COST);
+      const below = isCode ? NO_COST : walk(resolved, event.verbatim === true);
       // The render expands only a file it can read; a missing one costs nothing. It counts the part the
       // include takes, while what that part includes is bounded by what the whole file includes.
       const size = partSize(resolved, match[2]);
@@ -204,16 +222,31 @@ export function buildIncludeGraphWithInheritance(
     chain.delete(fileId);
     cutAt.delete(fileId);
     const cost = { expansions, characters, depth, cutAt };
-    costs.set(fileId, cost);
+    files.set(fileId, cost);
     return cost;
   };
 
-  const cost = walk(rootFileId);
+  const cost = walk(rootFileId, false);
   const withinIncludeLimits = !unbounded
     && cost.expansions <= MAX_INCLUDE_EXPANSIONS
     && cost.characters <= MAX_INCLUDED_CHARACTERS
     && cost.depth <= MAX_INCLUDE_DEPTH;
-  return { tree: { rootFileId, nodes, edges, unresolved }, inheritedAttributes, inheritedUnsets, withinIncludeLimits };
+  return { tree: treeOf(rootFileId, documentWalk, verbatimWalk), inheritedAttributes, inheritedUnsets, withinIncludeLimits };
+}
+
+/**
+ * The graph the two walks found. A file both of them read is part of the document, so its directives are
+ * reported as the document reads them, once.
+ */
+function treeOf(rootFileId: string, inDocument: WalkRecord, shown: WalkRecord): DocumentTree {
+  const verbatimNodes = [...shown.files.keys()].filter((fileId) => !inDocument.files.has(fileId));
+  return {
+    rootFileId,
+    nodes: [...inDocument.files.keys(), ...verbatimNodes],
+    verbatimNodes,
+    edges: [...inDocument.edges, ...shown.edges.filter((edge) => !inDocument.files.has(edge.from))],
+    unresolved: [...inDocument.unresolved, ...shown.unresolved.filter((include) => !inDocument.files.has(include.fromFile))],
+  };
 }
 
 /**

@@ -99,6 +99,17 @@ describe('createImageGuardStage', () => {
     expect(result.diagnostics ?? []).toEqual([]);
   });
 
+  it('reads no image macro in a file the document only shows as it is', async () => {
+    const snapshot = makeSnapshot({
+      files: { 'main.adoc': '----\ninclude::card.js[]\n----\n', 'card.js': 'const card = { image: photos[0] };\n' },
+      verbatimPaths: ['card.js'],
+    });
+
+    const result = await createImageGuardStage().run(makeContext(snapshot));
+
+    expect(result.diagnostics ?? []).toEqual([]);
+  });
+
   it('flags an unsupported image format as unsupported-image with source location', async () => {
     const snapshot = makeSnapshot({
       files: { 'main.adoc': 'intro\nimage::animation.gif[Anim]\n' },

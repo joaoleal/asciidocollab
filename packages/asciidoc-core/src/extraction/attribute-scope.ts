@@ -423,6 +423,8 @@ function attributeFolder(
         });
         return;
       }
+      // In a listing, literal or passthrough block an include brings text, which sets nothing.
+      if (event.verbatim) return;
       // The depth limit and the limits on rendered includes' expansions and characters are the include
       // assembler's own. The walk counts from the file rather than the main file, so once it reaches them
       // the render has too: it drops the include as well, and the scope stays the one it renders with.

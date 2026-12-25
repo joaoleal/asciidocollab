@@ -231,6 +231,7 @@ const projectIndex = {
   inheritedOffset: () => 0,
   gatingAttributes: () => new Map(),
   regionStart: () => new Map(),
+  verbatimPaths: () => [],
   inheritedAttributes: () => new Map<string, string>(),
 };
 jest.mock('@/hooks/use-project-symbol-index', () => ({

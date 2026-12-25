@@ -18,6 +18,15 @@ describe('collectReferencedAssetPaths', () => {
       expect(paths).toEqual(['diagrams/flow.png', 'icons/logo.svg']);
     });
 
+    it('asks for no picture named in a file the document only shows as it is', () => {
+      const paths = collectReferencedAssetPaths({
+        files: { 'main.adoc': '----\ninclude::card.js[]\n----\n', 'card.js': 'const card = { image: photos[0] };\n' },
+        verbatimPaths: ['card.js'],
+        attributes: attributes(),
+      });
+      expect(paths).toEqual([]);
+    });
+
     it('resolves each target under the imagesdir in effect at its macro', () => {
       // Asciidoctor.js 4.0.8 renders main.adoc (`:imagesdir: a`, include ch.adoc) with ch.adoc
       // (`image::x.png[]`, `:imagesdir: c`, `image::y.png[]`) as a/x.png then c/y.png.

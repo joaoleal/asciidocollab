@@ -32,6 +32,14 @@ describe('projectInheritedAttributes', () => {
     expect(inherited.get('child')?.get('idseparator')).toBe('-');
   });
 
+  it('gives a document that is only shown in a listing nothing', () => {
+    const documents = [
+      document('main', 'main.adoc', ':idprefix: sec-\n\n----\ninclude::sample.adoc[]\n----\n'),
+      document('sample', 'sample.adoc', '== Sample\n'),
+    ];
+    expect(projectInheritedAttributes(documents, 'main').has('sample')).toBe(false);
+  });
+
   it('resolves an include relative to the including document', () => {
     const documents = [
       document('main', 'book/main.adoc', ':lang: en\ninclude::part.adoc[]\n'),

@@ -41,6 +41,8 @@ export interface ExcludedPath {
 export interface BuildProjectSnapshotInput {
   /** All captured project files, text and binary, keyed by their project-relative paths. */
   readonly files: readonly SnapshotFile[];
+  /** Paths of the text files the document only shows as they are, in a listing. */
+  readonly verbatimPaths?: readonly string[];
   /** The configured main-file path (root of the render), or null when none is set. */
   readonly mainPath: string | null;
   /** The currently-open file path (preview focus, and the root fallback when no main file). */
@@ -199,6 +201,7 @@ export function buildProjectSnapshot(input: BuildProjectSnapshotInput): BuildPro
 
   const snapshot: ProjectSnapshot = {
     files,
+    ...((input.verbatimPaths ?? []).length === 0 ? {} : { verbatimPaths: input.verbatimPaths }),
     binaryAssets,
     rootPath,
     openPath: input.openPath,

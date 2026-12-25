@@ -339,3 +339,42 @@ describe('buildProjectSymbolIndex attribute scopes', () => {
     expect(scope.has('imagesdir')).toBe(false);
   });
 });
+
+describe('a file the document only shows in a listing', () => {
+  const files: Record<string, string> = {
+    main: '= T\n:dir: src\n\n----\ninclude::sample.adoc[]\ninclude::Code.java[tag=a]\n----\n',
+    sample: ':own: 1\n\n[[fig]]\n== Sample\n\nSee <<nowhere>> and {unknown}.\n\ninclude::{dir}/part.adoc[]\n',
+    Code: '// tag::a[]\n:own: 2\nString s = "{name} <<id>>";\n// end::a[]\n',
+    part: '== Part\n',
+    notes: 'include::src/part.adoc[]\n',
+  };
+  const ids: Record<string, string> = { 'sample.adoc': 'sample', 'Code.java': 'Code', 'src/part.adoc': 'part' };
+  const index = buildProjectSymbolIndex('main', (id) => files[id] ?? null, (_from, target) => ids[target] ?? null, 'main', (id) => `${id}.x`);
+
+  test('is named for every render but one it is part of', () => {
+    expect(index.verbatimPaths('main', new Map())).toEqual(['sample.x', 'part.x', 'Code.x']);
+    expect(index.verbatimPaths('notes', new Map())).toEqual(['sample.x', 'Code.x']);
+    // On its own the sample knows no `dir`, so it does not include the part.
+    expect(index.verbatimPaths('sample', new Map())).toEqual(['part.x', 'Code.x']);
+  });
+
+  test('is named when only the HTML render shows it, unless the other includes it as part of the document', () => {
+    const conditional: Record<string, string> = {
+      main: 'ifdef::backend-html5[]\n----\ninclude::code[]\ninclude::part[]\n----\nendif::[]\nifdef::backend-pdf[]\ninclude::part[]\nendif::[]\n',
+      code: 'x\n',
+      part: 'y\n',
+    };
+    const both = buildProjectSymbolIndex('main', (id) => conditional[id] ?? null, (_from, target) => target, 'main', (id) => id);
+    expect(both.verbatimPaths('main', new Map([['backend-pdf', '']]))).toEqual(['code']);
+  });
+
+  test('is in the tree with what it includes, but defines nothing', () => {
+    expect(index.tree.nodes).toEqual(['main', 'sample', 'part', 'Code']);
+    expect(index.tree.verbatimNodes).toEqual(['sample', 'part', 'Code']);
+    expect(index.symbols.filter((symbol) => symbol.fileId !== 'main')).toEqual([]);
+    expect(index.attributes).toEqual(new Map([['dir', 'src']]));
+    expect(index.references.filter((reference) => reference.fileId !== 'main')).toEqual([]);
+    expect(index.inheritedAttributes('sample')).toEqual(new Map());
+    expect(index.inheritedOffset('sample')).toBe(0);
+  });
+});

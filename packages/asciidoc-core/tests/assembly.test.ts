@@ -2,6 +2,7 @@ import {
   MAX_INCLUDED_CHARACTERS,
   assembleIncludes,
   type AssembleIncludesDependencies,
+  type AssembleIncludesOptions,
   type SandboxPathResolver,
 } from '../src';
 
@@ -1197,5 +1198,67 @@ describe('assembleIncludes reads no directive in a comment block', () => {
       'a.adoc': ':after: yes',
     }), { showIncludes: false });
     expect(result.content).toBe('Text\n\n[placeholder child.adoc]\n:kept: yes\n[placeholder a.adoc]\n:after: yes');
+  });
+});
+
+/** A document with a listing that shows `shown`, under an attribute an include below the listing uses. */
+const around = (shown: string) => `:dir: src\n\n----\n${shown}\n----\n\ninclude::{dir}/part.adoc[]`;
+
+describe('assembleIncludes: source code a listing shows', () => {
+  const code = 'doc = <<~EOS\ninclude::child.adoc[]\n  include::child.adoc[]\nifdef::x[]\n:dir: other\nendif::[]\ninclude::no directive[] here\nEOS';
+  const files: Record<string, string> = { 'spec.rb': code, 'src/part.adoc': 'Part', 'child.adoc': 'Child' };
+  const assemble = (main: string, options: AssembleIncludesOptions = {}) => assembleIncludes('main.adoc', {
+    readFile: (name) => name === 'main.adoc' ? main : files[name] ?? null,
+    resolveSandboxedPath: (_from, target) => ({ ok: true, path: target }),
+    buildPlaceholder: (target) => `(${target})`,
+  }, options);
+
+  it('is text: its directives are escaped, for Asciidoctor to show, and its entries set nothing', () => {
+    const { content, unresolved, sourceMap } = assemble(around('include::spec.rb[]'), { withSourceMap: true });
+    const shown = code.replace('\ninclude::child', '\n\\include::child').replace('ifdef', String.raw`\ifdef`).replace('endif', String.raw`\endif`);
+    expect(content).toBe(around(shown).replace('include::{dir}/part.adoc[]', 'Part'));
+    expect(unresolved).toEqual([]);
+    expect(sourceMap?.lineToSource[4]).toEqual({ path: 'spec.rb', sourceLine: 2 });
+    expect(sourceMap?.lineToSource).toHaveLength(content.split('\n').length);
+  });
+
+  it.each([
+    ['HTML', '<!-- tag::a[] -->', '<!-- end::a[] -->'],
+    ['CSS', '/* tag::a[] */', '/* end::a[] */'],
+    ['SQL', '-- tag::a[]', '-- end::a[]'],
+    ['code before the marker', 'start(); // tag::a[]', 'stop(); // end::a[]'],
+  ])('takes the tagged part of a file whose tags are written as in %s', (_language, start, end) => {
+    files['tagged'] = `above\n${start}\nshown\n${end}\nbelow\n`;
+    expect(assemble('----\ninclude::tagged[tag=a]\n----').content).toBe('----\nshown\n----');
+  });
+
+  it('adds no blank line for the line break a file ends with', () => {
+    files['one.rb'] = 'puts 1\n';
+    const { content, sourceMap } = assemble('----\ninclude::one.rb[]\nputs 2\n----', { withSourceMap: true });
+    expect(content).toBe('----\nputs 1\nputs 2\n----');
+    expect(sourceMap?.lineToSource).toHaveLength(4);
+  });
+
+  it('keeps the blank line a selected part ends with', () => {
+    files['parts.rb'] = '# tag::a[]\none\n\n# end::a[]\n# tag::b[]\ntwo\n# end::b[]\n';
+    expect(assemble('----\ninclude::parts.rb[tag=a]\ninclude::parts.rb[tag=b]\n----').content).toBe('----\none\n\ntwo\n----');
+  });
+
+  it.each([
+    ['an example', '====\nText\n----', '----\n===='],
+    ['a block joined to a list item', '* item\n+\n--\n----', '----\n--'],
+    ['a table cell', '|===\na|\n....', '....\n|==='],
+    ['a block below another listing', '====\n----\n....\n----\n\n[source,ruby]\n----', '----\n===='],
+  ])('is text in a listing inside %s too', (_where, above, below) => {
+    expect(assemble(`${above}\ninclude::spec.rb[]\n${below}`).content).toContain(String.raw`\include::child.adoc[]`);
+  });
+
+  it('sets nothing with includes hidden either', () => {
+    expect(assemble(around('include::spec.rb[]'), { showIncludes: false }).content).not.toContain('other');
+  });
+
+  it('reads the directives of an AsciiDoc file there', () => {
+    files['sample.adoc'] = 'include::child.adoc[]';
+    expect(assemble('----\ninclude::sample.adoc[]\n----').content).toBe('----\nChild\n----');
   });
 });

@@ -21,6 +21,12 @@ const baseInput = (overrides: Partial<BuildProjectSnapshotInput> = {}): BuildPro
 });
 
 describe('buildProjectSnapshot', () => {
+  it('names the files the document only shows as they are', () => {
+    const files = [text('main.adoc', ''), text('card.js', '')];
+    expect(buildProjectSnapshot(baseInput({ files, verbatimPaths: ['card.js'] })).snapshot.verbatimPaths).toEqual(['card.js']);
+    expect(buildProjectSnapshot(baseInput({ files })).snapshot).not.toHaveProperty('verbatimPaths');
+  });
+
   describe('pictures named with an escape', () => {
     it('gives Asciidoctor-PDF the file every other reader decodes the target to, under the literal target', () => {
       const png = new Uint8Array([1, 2, 3]);

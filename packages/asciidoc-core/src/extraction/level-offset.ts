@@ -68,6 +68,7 @@ export function inheritedLevelOffset(tree: DocumentTree, fileId: string): number
   if (fileId === tree.rootFileId) return 0;
   const edgesByChild = new Map<string, IncludeEdge>();
   for (const edge of tree.edges) {
+    if (edge.verbatim) continue; // shown as it is, the file has no headings to shift
     if (!edgesByChild.has(edge.to)) edgesByChild.set(edge.to, edge);
   }
   let offset = 0;
@@ -256,7 +257,8 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
       }
       // An include inside an inactive branch is gated off (never expanded in the preview), so it is
       // not walked and contributes no inherited offset.
-      if (!conditionals.isActive()) continue;
+      // Nor does one in a listing: the file it brings has no headings there and shifts none.
+      if (!conditionals.isActive() || event.verbatim) continue;
       const resolved = context.resolveInclude(currentFileId, event.match[1].trim());
       if (resolved === null) continue;
       // The fan-out budget is charged inside the recursive call, only once the child clears the

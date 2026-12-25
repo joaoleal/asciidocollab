@@ -1044,9 +1044,11 @@ export function useEditorMount({
   // re-renders on every edit, so a newly added or removed `include::` shows up promptly) and only while
   // the cross-file pass is actually wanted, so a panel scoped to this file never walks the tree at all.
   const documentScopeWanted = grammarActive && lintScope === 'whole-document';
-  const includeTreeSignature = documentScopeWanted
-    ? (projectIndexAccessor()?.tree.nodes.join('|') ?? '')
-    : '';
+  const includeTree = documentScopeWanted ? projectIndexAccessor()?.tree : undefined;
+  // With the files the document only shows in a listing, which are not checked.
+  const includeTreeSignature = includeTree === undefined
+    ? ''
+    : `${includeTree.nodes.join('|')}\n${includeTree.verbatimNodes.join('|')}`;
 
   // "Whole document" scope: check the other files of the open file's `include::` tree and publish the
   // result to the Writing panel. It deliberately does NOT run on the local user's keystrokes — those
@@ -1086,7 +1088,8 @@ export function useEditorMount({
 
     const files: IncludedFile[] = [];
     for (const fileId of nodes) {
-      if (fileId === openFileId) continue;
+      // Source code or a sample in a listing is no writing.
+      if (fileId === openFileId || index.tree.verbatimNodes.includes(fileId)) continue;
       const path = index.pathOf(fileId);
       const content = index.getContent(fileId);
       if (path === null || content === null) continue; // not fetched yet — a later pass picks it up

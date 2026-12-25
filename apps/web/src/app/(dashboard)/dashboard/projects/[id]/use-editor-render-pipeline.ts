@@ -257,6 +257,12 @@ export function useEditorRenderPipeline({
     attributesAt: (path, content, positions) =>
       projectIndexReference.current?.attributeScopesAt(fileIdForPath(path) ?? '', positions, content, PDF_RENDER_INTRINSIC_ATTRIBUTES),
   }), [fileIdForPath]);
+  // What a PDF render rooted at a path only shows in a listing: `image: photos[0]` there is code.
+  const verbatimPathsFor = useCallback(
+    (rootPath: string | null) =>
+      projectIndexReference.current?.verbatimPaths(fileIdForPath(rootPath ?? '') ?? '', PDF_RENDER_INTRINSIC_ATTRIBUTES),
+    [fileIdForPath],
+  );
 
   // The single preview panel switches between its HTML and PDF renderings via the header's segmented
   // control.
@@ -393,6 +399,7 @@ export function useEditorRenderPipeline({
         .map(([path, content]): SnapshotFile => ({ path, kind: 'text', content }));
       const { snapshot } = buildProjectSnapshot({
         files: [...textFiles, ...binaryFiles],
+        verbatimPaths: verbatimPathsFor(snapshotMainPath ?? exportOpenPath),
         mainPath: snapshotMainPath,
         openPath: exportOpenPath,
         attributes: snapshotAttributes,
@@ -409,6 +416,7 @@ export function useEditorRenderPipeline({
       getRenderFiles,
       auxiliaryVersion,
       imageScopes,
+      verbatimPathsFor,
     ],
   );
 
@@ -441,14 +449,19 @@ export function useEditorRenderPipeline({
     if (exportOpenPath === null) return;
     if (!(await loadWholeDocument('PDF'))) return;
 
-    const assetPaths = collectReferencedAssetPaths({ files: getRenderFiles(), attributes: exportAttributes, ...imageScopes });
+    const assetPaths = collectReferencedAssetPaths({
+      files: getRenderFiles(),
+      verbatimPaths: verbatimPathsFor(exportMainPath ?? exportOpenPath),
+      attributes: exportAttributes,
+      ...imageScopes,
+    });
     const binaryFiles = await loadAssets(assetPaths);
     // The export/download ALWAYS renders from the configured main document (root = exportMainPath, or the
     // open file when no main is configured) — never the preview's per-open-file root.
     const snapshot = buildSnapshot(binaryFiles, exportMainPath, exportAttributes);
     if (snapshot === null) return;
     exportPdf(snapshot);
-  }, [exportOpenPath, getRenderFiles, exportAttributes, imageScopes, exportMainPath, loadAssets, buildSnapshot, exportPdf, loadWholeDocument]);
+  }, [exportOpenPath, getRenderFiles, exportAttributes, imageScopes, verbatimPathsFor, exportMainPath, loadAssets, buildSnapshot, exportPdf, loadWholeDocument]);
 
   // ── Export to HTML ──────────────────────────────────────────────────────────────────────────
   // The same whole-document scope as the PDF export, rendered by the engine that already draws the
@@ -527,6 +540,7 @@ export function useEditorRenderPipeline({
   const capturePreviewSnapshot = useCallback((): ProjectSnapshot | null => {
     const referencedAssets = collectReferencedAssetPaths({
       files: getRenderFiles(),
+      verbatimPaths: verbatimPathsFor(previewSnapshotMainPath ?? exportOpenPath),
       attributes: previewAttributes,
       ...imageScopes,
     });
@@ -547,7 +561,7 @@ export function useEditorRenderPipeline({
     // binary-arrival signal, that must refresh this callback's identity even though the functions it
     // calls are referentially stable across them (see the outline memo for the same repopulate
     // pattern) — the identity change is what schedules the next render.
-  }, [buildSnapshot, getAssets, ensureAssets, assetsSettled, getRenderFiles, previewSnapshotMainPath, previewAttributes, imageScopes, liveOverlayContent, reachableDocVersion, assetVersion]);
+  }, [buildSnapshot, getAssets, ensureAssets, assetsSettled, getRenderFiles, previewSnapshotMainPath, exportOpenPath, previewAttributes, imageScopes, verbatimPathsFor, liveOverlayContent, reachableDocVersion, assetVersion]);
   const {
     pdf: previewPdf,
     isRendering: isPreviewRendering,

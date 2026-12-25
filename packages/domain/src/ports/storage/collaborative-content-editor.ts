@@ -6,7 +6,7 @@ import { Result } from '../../types/result';
 export interface ContentReplacement {
   /** The exact text to find (e.g., an `include::old.adoc[]` reference macro). */
   readonly find: string;
-  /** The text every occurrence of `find` is replaced with. */
+  /** The text every occurrence of `find` is replaced with, except one escaped by a backslash before it. */
   readonly replace: string;
 }
 

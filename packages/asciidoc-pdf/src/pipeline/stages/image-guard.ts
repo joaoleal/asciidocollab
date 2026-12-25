@@ -88,10 +88,14 @@ function lineNumberAt(content: string, index: number): number {
   return line;
 }
 
-/** Collect every image macro occurrence across the snapshot's text files, in file/order encounter. */
-function collectImageReferences(files: Readonly<Record<string, string>>): ImageReference[] {
+/**
+ * Collect every image macro occurrence across the snapshot's text files, in file/order encounter. A file
+ * the document only shows in a listing has none: in source code, `image: photos[0]` is no macro.
+ */
+function collectImageReferences({ files, verbatimPaths = [] }: ProjectSnapshot): ImageReference[] {
   const references: ImageReference[] = [];
   for (const [path, content] of Object.entries(files)) {
+    if (verbatimPaths.includes(path)) continue;
     IMAGE_MACRO_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null = IMAGE_MACRO_PATTERN.exec(content);
     while (match !== null) {
@@ -170,7 +174,7 @@ export function createImageGuardStage(): PipelineStage {
     run: async (context: StageContext): Promise<StageResult> => {
       const { snapshot } = context.request;
       const diagnostics: RenderDiagnostic[] = [];
-      for (const reference of collectImageReferences(snapshot.files)) {
+      for (const reference of collectImageReferences(snapshot)) {
         const diagnostic = validate(reference, snapshot);
         if (diagnostic !== null) {
           diagnostics.push(diagnostic);
