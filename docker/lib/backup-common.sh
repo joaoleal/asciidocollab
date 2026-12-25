@@ -19,6 +19,9 @@ declare -A FILE_OF=(
 )
 CHECKSUMS=SHA256SUMS
 
+# Exists while restore.sh sets up a new server, so that a setup that failed is continued by the next run.
+UNFINISHED_SETUP="$DOCKER_DIR/.setup-unfinished"
+
 # ─── Messages ─────────────────────────────────────────────────────────────────
 say() { echo "==> $*"; }
 die() { echo "FATAL: $*" >&2; exit 1; }
@@ -56,6 +59,14 @@ is_chosen() { in_list "$1" "$(IFS=,; echo "${CHOSEN[*]}")"; }
 
 # ─── The installation ─────────────────────────────────────────────────────────
 compose() { docker compose --project-directory "$DOCKER_DIR" "$@"; }
+
+# One backup or restore at a time: each stops services that the other one would start. The lock is on the
+# docker folder itself and ends with the script.
+lock_installation() {
+  local lock
+  exec {lock}< "$DOCKER_DIR"
+  flock --nonblock "$lock" || die "another backup or restore of this installation is running. Wait until it is done."
+}
 
 require_postgres_running() {
   [ -n "$(compose ps -q postgres)" ] \

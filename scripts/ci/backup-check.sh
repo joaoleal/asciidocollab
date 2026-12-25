@@ -19,9 +19,11 @@ main() {
   set_markers old
   check_full_backup
   check_backup_of_chosen_parts
+  check_failed_backup
   set_markers new
   add_what_a_restore_must_remove
   check_refusals
+  check_one_at_a_time
   check_restore_of_chosen_parts
   check_full_restore
   check_new_server
@@ -88,17 +90,31 @@ wait_until_healthy() {
   die "not every service became healthy: $states"
 }
 
+# Runs a command with a Docker that cannot run new containers, as when the host is out of memory.
+without_docker_run() {
+  mkdir -p "$WORK/bin"
+  printf '#!/bin/sh\n[ "$1" != run ] || { echo "no new containers" >&2; exit 125; }\nexec "%s" "$@"\n' \
+    "$(command -v docker)" > "$WORK/bin/docker"
+  chmod +x "$WORK/bin/docker"
+  PATH="$WORK/bin:$PATH" "$@"
+}
+
+expect_writers_running() {
+  [ "$(docker compose ps -q --status running api collab git-worker | wc -l)" = 3 ] || die "$1 left a service stopped"
+}
+
 started_at() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q api)"; }
 
 # ─── Checks ───────────────────────────────────────────────────────────────────
 check_full_backup() {
   local listing
+  docker compose rm -f migrate   # as `docker container prune` does
   backup_as "$FULL"
   expect_files "$FULL" "SHA256SUMS admin-files.tar.gz database.dump env git-conflicts.tar.gz project-files.tar.gz"
   [ -z "$(find "$FULL" -perm /077)" ] || die "other users of the host can read the backup"
   listing="$(docker compose exec -T postgres pg_restore -l < "$FULL/database.dump")"
   grep -q "Compression: zstd" <<<"$listing" || die "the database backup is not compressed"
-  [ "$(docker compose ps -q --status running api collab git-worker | wc -l)" = 3 ] || die "the backup left a service stopped"
+  expect_writers_running "the backup"
 }
 
 check_backup_of_chosen_parts() {
@@ -109,6 +125,17 @@ check_backup_of_chosen_parts() {
   backup_as "$WORK/admin-only" --skip database,project-files,git-conflicts,env
   expect_files "$WORK/admin-only" "SHA256SUMS admin-files.tar.gz"
   [ "$(started_at)" = "$before" ] || die "a backup without files stopped the api"
+}
+
+check_failed_backup() {
+  expect_refusal "no new containers" without_docker_run bash "$STACK/backup.sh" --only git-conflicts "$WORK/failed"
+  [ -z "$(ls -A "$WORK/failed")" ] || die "a failed backup left files behind"
+  expect_writers_running "a failed backup"
+}
+
+check_one_at_a_time() {
+  expect_refusal "another backup or restore" flock "$STACK" bash "$STACK/backup.sh" "$WORK/second"
+  expect_refusal "another backup or restore" flock "$STACK" bash "$STACK/restore.sh" --yes "$FULL"
 }
 
 add_what_a_restore_must_remove() {
@@ -183,6 +210,26 @@ create_new_server_folder() {
   chmod +x "$folder/build-pdf-engine.sh"
 }
 
+# First while the settings are made, then while the project files are restored. The run after these two has to
+# finish the setup, with every service started.
+check_setup_that_fails_twice() {
+  local other_settings="$WORK/other-settings"
+  mv "$STACK/generate-secrets.sh" "$STACK/generate-secrets.real"
+  printf '#!/bin/sh\nexit 1\n' > "$STACK/generate-secrets.sh"
+  chmod +x "$STACK/generate-secrets.sh"
+  expect_refusal "goes on with the setup" restore --yes --new-server "$FULL"
+  mv "$STACK/generate-secrets.real" "$STACK/generate-secrets.sh"
+
+  expect_refusal "no new containers" without_docker_run bash "$STACK/restore.sh" --yes --new-server "$FULL"
+  [ -z "$(docker compose ps -q --status running api web caddy)" ] || die "an unfinished setup can be reached"
+
+  expect_refusal "not finished setting up" backup "$WORK/unfinished"
+  cp -r "$FULL" "$other_settings"
+  echo "# other" >> "$other_settings/env"
+  (cd "$other_settings" && sha256sum -- [!S]* > SHA256SUMS)
+  expect_refusal "other settings" restore --yes --new-server "$other_settings"
+}
+
 check_new_server() {
   local old_stack="$STACK"
   STACK="$WORK/new-server"
@@ -194,11 +241,13 @@ check_new_server() {
 
   expect_refusal "Add --new-server"    restore --yes "$FULL"
   expect_refusal "has no env"          restore --yes --new-server "$WORK/admin-only"
+  expect_refusal "has no project-files" restore --yes --new-server "$DATABASE_ONLY"
   expect_refusal "nothing was changed" restore "$FULL"
   grep -q "NO PRODUCTION INSTALLATION HERE YET" "$OUTPUT" || die "the setup was not announced: $(cat "$OUTPUT")"
   grep -q "https://$(sed -n 's/^ADC_DOMAIN=//p' "$FULL/env")" "$OUTPUT" || die "the setup did not name the address"
   [ ! -e "$STACK/.env" ] && [ ! -e "$STACK/engine-built" ] || die "a refused setup changed the new server"
 
+  check_setup_that_fails_twice
   restore --yes --new-server "$FULL"
   wait_until_healthy
   expect_markers "old old old old" "restoring on a new server"

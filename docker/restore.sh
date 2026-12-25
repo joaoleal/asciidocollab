@@ -24,7 +24,8 @@
 # database could not be read.
 #
 # The backup is checked before anything changes. Then api, collab and git-worker are stopped, so nobody can
-# edit. If the restore fails they stay stopped, because the data may be half restored: run it again.
+# edit. If the restore fails they stay stopped, because the data may be half restored: run it again. That
+# also goes on with the setup of a new server that did not finish.
 #
 # COMPOSE_FILE is honoured, for a deployment that adds compose files of its own.
 
@@ -39,7 +40,7 @@ trap 'exit 130' INT TERM HUP
 BACKUP=""
 ASK=1
 NEW_SERVER=""       # --new-server was given
-SET_UP=""           # this run set up the installation
+SET_UP=""           # this run sets up the installation
 
 main() {
   parse_arguments "$@"
@@ -51,7 +52,6 @@ main() {
     prepare_existing_installation
   fi
 
-  trap report_failure EXIT
   say "stopping ${WRITERS[*]}"
   compose stop "${WRITERS[@]}"
   local part
@@ -60,6 +60,7 @@ main() {
     restore_part "$part" "$BACKUP/${FILE_OF[$part]}"
   done
   start_installation
+  rm -f "$UNFINISHED_SETUP"
   say "restored ${CHOSEN[*]} from $BACKUP"
 }
 
@@ -67,12 +68,11 @@ prepare_new_server() {
   check_backup_for_new_server
   refuse_if_installation_exists
   [ -n "$ASK" ] || [ -n "$NEW_SERVER" ] \
-    || die "docker/.env is missing, so this would set up a new installation. Add --new-server if you want that."
+    || die "there is no finished installation here, so this would set up a new installation. Add --new-server if you want that."
   explain_new_server
-  if [ -n "$ASK" ]; then ask_to_type "set up"; fi
-  trap report_failed_setup EXIT
-  set_up_new_server
+  confirm "set up"
   SET_UP=1
+  set_up_new_server
 }
 
 prepare_existing_installation() {
@@ -82,7 +82,7 @@ prepare_existing_installation() {
   warn_about_parts_left_out
   echo "This replaces ${CHOSEN[*]} with the backup in $BACKUP."
   echo "What was written there since the backup is lost."
-  if [ -n "$ASK" ]; then ask_to_type "restore"; fi
+  confirm "restore"
 }
 
 parse_arguments() {
@@ -154,10 +154,14 @@ warn_about_parts_left_out() {
   fi
 }
 
-ask_to_type() {
-  local answer=""
-  read -r -p "Type '$1' to go on: " answer || true
+# The last step before anything changes.
+#   $1  what has to be typed, unless --yes was given
+confirm() {
+  local answer="$1"
+  if [ -n "$ASK" ]; then read -r -p "Type '$1' to go on: " answer || true; fi
   [ "$answer" = "$1" ] || die "nothing was changed."
+  lock_installation
+  trap report_failure EXIT
 }
 
 # ─── The parts ────────────────────────────────────────────────────────────────
@@ -197,23 +201,15 @@ start_installation() {
   fi
 }
 
-report_failed_setup() {
-  local status=$?
-  trap - EXIT
-  if is_new_server; then
-    echo "FATAL: the setup did not finish. There is still no installation here; fix what the output above says and run this again." >&2
-  else
-    echo "FATAL: the setup did not finish. docker/.env is in place, but nothing was restored. Fix what the output above says, run
-       docker compose -f docker/docker-compose.prod.yml up -d --build
-       and then this again." >&2
-  fi
-  exit "$status"
-}
-
 report_failure() {
   local status=$?
   trap - EXIT
-  [ "$status" -eq 0 ] || echo "FATAL: the restore did not finish, and ${WRITERS[*]} may be stopped. Fix what the output above says and run it again." >&2
+  if [ "$status" -eq 0 ]; then exit 0; fi
+  if [ -n "$SET_UP" ]; then
+    echo "FATAL: the setup did not finish. Fix what the output above says and run the same command again; it goes on with the setup." >&2
+  else
+    echo "FATAL: the restore did not finish, and ${WRITERS[*]} may be stopped. Fix what the output above says and run it again." >&2
+  fi
   exit "$status"
 }
 

@@ -396,13 +396,17 @@ The other parts stay as they are now. The database and the files refer to each o
 without the other can leave them inconsistent; the script says so before it asks.
 
 The script asks before it starts. It refuses a damaged backup, and one whose git encryption key differs
-from the one in `docker/.env`.
+from the one in `docker/.env`. If a restore fails, `api`, `collab` and `git-worker` stay stopped: fix the
+cause and run it again.
+
+Only one backup or restore runs at a time; a second one stops with an error. So a nightly backup that
+starts during a restore is not made.
 
 Try a restore on another machine before you need one.
 
 #### Moving to a new server
 
-Clone the repository there and restore a backup that has `env`:
+Clone the repository there and restore a backup that has `env`, `database` and `project-files`:
 
 ```bash
 git clone <this repository>
@@ -410,11 +414,14 @@ cd asciidocollab
 ./docker/restore.sh /mnt/backup/2026-12-24-031500
 ```
 
-Without a `docker/.env`, the script sets up a production installation before it restores the data. It builds
-the images, with the PDF engine in the web image, because no ready-made images are published yet. Then it
-creates `docker/.env` from the backup, and `docker/pki/`. It lists these steps
-first, with the address the installation will have, and starts only after you type `set up`. In a script of
-your own, `--yes` does that only together with `--new-server`.
+Without a `docker/.env`, the script sets up a production installation before it restores the data. It
+creates `docker/.env` from the backup, and `docker/pki/`. Then it builds the images, with the PDF engine in
+the web image, because no ready-made images are published yet. It lists these steps first, with the address
+the installation will have, and starts only after you type `set up`. In a script of your own, `--yes` does
+that only together with `--new-server`.
+
+If the setup fails, fix the cause and run the same command again: it goes on with the setup. The site can't
+be reached until everything is restored.
 
 Stop the old installation first: both would use the same address and email account.
 

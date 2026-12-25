@@ -29,6 +29,7 @@
 .env.*.local
 docker/.env
 docker/.env.bak.*
+docker/.env.partial
 docker/backups
 docker/pki
 docker/pki.bak.*

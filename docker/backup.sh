@@ -34,10 +34,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/backup-common.sh"
 DESTINATION=""
 UNFINISHED=""       # the folder being filled; renamed when it is complete
 STOPPED=()          # the services to start again
+STOPPED_CONTAINERS=()
 
 main() {
   parse_arguments "$@"
   check_installation
+  lock_installation
   create_unfinished_folder
   trap clean_up EXIT
   trap 'exit 130' INT TERM HUP
@@ -70,6 +72,7 @@ copies_project_volumes() { is_chosen project-files || is_chosen git-conflicts; }
 
 check_installation() {
   [ -f "$DOCKER_DIR/.env" ] || die "docker/.env is missing, so this is not an installation to back up."
+  [ ! -f "$UNFINISHED_SETUP" ] || die "restore.sh has not finished setting up this installation. Run it again first."
   if is_chosen database; then require_postgres_running; fi
   if copies_project_volumes; then require_deployed; fi
 }
@@ -82,22 +85,25 @@ create_unfinished_folder() {
 
 # Stops only what runs now, so a service somebody stopped on purpose is not started afterwards.
 stop_writers() {
-  local service
+  local service container
   for service in "${WRITERS[@]}"; do
-    if [ -n "$(compose ps -q --status running "$service")" ]; then STOPPED+=("$service"); fi
+    container="$(compose ps -q --status running "$service")"
+    if [ -n "$container" ]; then STOPPED+=("$service"); STOPPED_CONTAINERS+=("$container"); fi
   done
   [ ${#STOPPED[@]} -gt 0 ] || return 0
   say "stopping ${STOPPED[*]}"
   compose stop "${STOPPED[@]}"
 }
 
+# Starts the containers with `docker start`: `compose start` refuses when the finished container of the
+# migrations is gone, which any `docker container prune` removes.
 clean_up() {
   local status=$?
   trap - EXIT
   rm -rf "$UNFINISHED"
   if [ ${#STOPPED[@]} -gt 0 ]; then
     say "starting ${STOPPED[*]}"
-    compose start "${STOPPED[@]}" || die "could not start ${STOPPED[*]} again; see the output above."
+    docker start "${STOPPED_CONTAINERS[@]}" > /dev/null || die "could not start ${STOPPED[*]} again; see the output above."
   fi
   exit "$status"
 }
@@ -115,13 +121,12 @@ copy_part() {
 
 copy_database() { compose exec -T postgres pg_dump -U asciidocollab -Fc -Z zstd:9 asciidocollab; }
 
-# Without conflicts the archive is empty, so that a restore removes those that came later.
+# Without conflicts the archive is empty, so that a restore removes those that came later. The container
+# looks for the folder, so a Docker error is never taken for "no conflicts". A tar archive of nothing is
+# all zeros; the tar in the container refuses to make one.
 copy_git_conflicts() {
-  if in_project_volumes ro 'test -d /data/git/conflicts'; then
-    in_project_volumes ro 'tar cz -C /data/git conflicts'
-  else
-    tar czf - --files-from /dev/null
-  fi
+  in_project_volumes ro 'if [ -d /data/git/conflicts ]; then tar cz -C /data/git conflicts
+    else head -c 10240 /dev/zero | gzip; fi'
 }
 
 copy_admin_files() {

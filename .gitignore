@@ -15,6 +15,8 @@ coverage/
 # away from (and, for pki.bak, a CA key that can still mint trusted certs).
 docker/.env
 docker/.env.bak.*
+docker/.env.partial
+docker/.setup-unfinished
 docker/backups/
 docker/pki/
 # CA certificates an administrator adds for self-hosted git servers.
