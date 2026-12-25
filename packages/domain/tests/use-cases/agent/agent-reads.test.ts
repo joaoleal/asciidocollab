@@ -340,6 +340,14 @@ describe('agent reads', () => {
       ]);
     });
 
+    it('lists a section whose title a conditional holds on its line', () => {
+      const text = ':draft:\n\n== Intro\n\ntext\n\nifdef::draft[== Draft notes]\n\nmore\n';
+      expect(outlineOf('file', text).map(({ id, level, title, lines }) => [id, level, title.text, lines.from, lines.to])).toEqual([
+        ['_intro', 1, 'Intro', 3, 6],
+        ['_draft_notes', 1, 'Draft notes', 7, 10],
+      ]);
+    });
+
     it('gives a text file outline at its version and reports the use', async () => {
       const w = await readWorld();
       const id = await w.textFile(PROJECT, 'a.adoc', '== Intro\ntext', 200);

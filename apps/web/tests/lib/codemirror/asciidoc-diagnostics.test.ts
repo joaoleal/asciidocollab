@@ -61,6 +61,14 @@ describe('computeDiagnostics', () => {
     expect(computeDiagnostics(index, 'a', content).some((d) => d.code === 'duplicate-id')).toBe(true);
   });
 
+  test('does not flag a heading that a conditional on its line may leave out', () => {
+    const content = 'ifdef::book[== Install]\nifndef::book[=== Install]\n\nRun.\n\n== Use\n\n== Use\n';
+    const index = indexFor({ a: { path: 'a.adoc', content } }, 'a');
+    expect(computeDiagnostics(index, 'a', content).filter((d) => d.code === 'duplicate-id').map((d) => d.message)).toEqual([
+      'Duplicate id: _use', 'Duplicate id: _use',
+    ]);
+  });
+
   test('does not flag same-text headings when an explicit id disambiguates them', () => {
     const content = '====== Section 2.222\n\n== Section 3\n\n[#install-guide]\n====== Section 2.222\n';
     const index = indexFor({ a: { path: 'a.adoc', content } }, 'a');

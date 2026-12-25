@@ -1,5 +1,5 @@
 import type { EditorState, Text } from '@codemirror/state';
-import { extractSymbols, sectionTitleAt, type ProjectSymbol } from '@asciidocollab/asciidoc-core';
+import { extractSymbols, lineForTitles, sectionTitleAt, type ProjectSymbol } from '@asciidocollab/asciidoc-core';
 import { inheritedAttributesSeed } from '@/lib/codemirror/inherited-attributes-field';
 import { ANCHOR_RE, anchorId } from '@asciidocollab/asciidoc-core';
 import { ATTR_DEF_RE, covering } from '@/lib/codemirror/asciidoc-symbol-at-cursor';
@@ -111,7 +111,7 @@ export function definitionAtCursor(state: EditorState): DefinitionMatch | null {
   // `:sectids!:` means there is no id at all (extractSymbols then emits no section here). The cursor
   // may be anywhere on the heading line (the whole line is the definition).
   // `sectionTitleAt` is a cheap gate on the cursor line; the document title (level 0) is no such symbol.
-  const title = sectionTitleAt(text, line.number < state.doc.lines ? state.doc.line(line.number + 1).text : undefined);
+  const title = sectionTitleAt(lineForTitles(text).text, line.number < state.doc.lines ? state.doc.line(line.number + 1).text : undefined);
   if (title !== null && title.level > 0) {
     const previous = line.number > 1 ? state.doc.line(line.number - 1).text : '';
     if (EXPLICIT_ID_LINE_RE.test(previous)) return null;

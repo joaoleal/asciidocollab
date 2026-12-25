@@ -89,4 +89,11 @@ describe('asciidocFold', () => {
     expect(foldable(state, title.from, title.to)?.to).toBe(state.doc.line(13).to);
     expect(foldable(state, chapter.from, chapter.to)?.to).toBe(state.doc.line(11).to);
   });
+
+  test('a heading that a conditional holds on its line folds, and ends the section above, as one in a region does', () => {
+    const state = makeState('== Intro\n\ntext\n\nifdef::draft[== Draft]\n\nmore\n');
+    const [intro, draft] = [1, 5].map((line) => state.doc.line(line));
+    expect(foldable(state, intro.from, intro.to)?.to).toBe(state.doc.line(3).to);
+    expect(foldable(state, draft.from, draft.to)?.to).toBe(state.doc.line(7).to);
+  });
 });

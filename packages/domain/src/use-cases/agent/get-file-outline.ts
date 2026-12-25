@@ -67,13 +67,15 @@ export function outlineOf(fileId: string, text: string): OutlineSection[] {
   const titles = realSectionTitles(text);
   const lines = text.split('\n');
   const found: { id: string | null; level: number; title: string; line: number }[] = [];
-  let offset = 0;
-  for (const [index, line] of lines.entries()) {
-    const title = titles.get(offset);
-    if (title !== undefined) {
-      found.push({ id: ids.get(offset) ?? null, level: title.level, title: title.text, line: index + 1 });
+  // A title may start inside its line, in the brackets of a conditional that holds it.
+  let line = 1;
+  let nextLine = lines[0].length + 1;
+  for (const [offset, title] of titles) {
+    while (nextLine <= offset) {
+      nextLine += lines[line].length + 1;
+      line += 1;
     }
-    offset += line.length + 1;
+    found.push({ id: ids.get(offset) ?? null, level: title.level, title: title.text, line });
   }
   // Last heading first: where the nearest later heading at each level starts.
   const nextAtLevel: number[] = Array.from({ length: 6 }, () => lines.length + 1);

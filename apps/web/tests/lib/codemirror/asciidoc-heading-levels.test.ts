@@ -285,3 +285,10 @@ describe('asciidocHeadingLevels — a region opened inside a verbatim block', ()
     expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h2');
   });
 });
+
+test('a heading that a conditional holds on its line recedes the marker in the brackets', () => {
+  const view = mount(':draft:\n\nifdef::draft[== Draft]\n\nifndef::draft[== Released]');
+  expect(lineClasses(view)).toEqual(['cm-line', 'cm-line', 'cm-line cm-ad-h1', 'cm-line', 'cm-line']);
+  const marker = view.dom.querySelector('.cm-ad-heading-marker');
+  expect([marker?.previousSibling?.textContent, marker?.textContent]).toEqual(['ifdef::draft[', '==']);
+});

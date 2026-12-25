@@ -2,6 +2,7 @@ import {
   MAX_HEADING_LEVEL,
   parseLevelOffset,
   computeHeadingLevels,
+  headingTitle,
   isBoundaryBlockConstruct,
   type IncludeResolutionContext,
 } from '@/lib/codemirror/asciidoc-effective-levels';
@@ -728,5 +729,38 @@ describe('a title right under a document header or an include in a paragraph', (
 
   test('below an include in a list item that ends in a blank line', () => {
     expect(titles('* item\ninclude::child.adoc[]\n== After\n', 'more\n\n')).toEqual([3]);
+  });
+});
+
+/** The line, the effective level and the title of each heading, with `draft` set above the file. */
+const headings = (content: string, seed: ReadonlyMap<string, string> | undefined = new Map([['draft', '']])) => {
+  const lines = content.split('\n');
+  return computeHeadingLevels(content, 0, undefined, seed)
+    .map((info) => [info.line, info.effectiveLevel, headingTitle(lines[info.line - 1], info)]);
+};
+
+describe('a heading that a conditional holds on its line', () => {
+  test('is one where the condition holds, at the level in effect', () => {
+    expect(headings(':leveloffset: +1\n\nifdef::draft[== Draft notes]\nifndef::draft[== Released]\n\n=== Sub\n')).toEqual([
+      [3, 2, 'Draft notes'], [6, 3, 'Sub'],
+    ]);
+    expect(headings('ifdef::draft[Draft notes]\n-----------\n\n== Next\n')).toEqual([[1, 1, 'Draft notes'], [4, 1, 'Next']]);
+  });
+
+  test('counts either way when nothing says how the render decides', () => {
+    const content = 'ifdef::draft[== Draft]\nifndef::draft[== Released]\n';
+    expect(computeHeadingLevels(content).map(({ line, from }) => [line, from])).toEqual([[1, 0], [2, 23]]);
+    expect(computeHeadingLevels('ifdef::draft[Draft version.]\n== One\n').map(({ line }) => line)).toEqual([2]);
+  });
+
+  test('stands where the line would without the condition', () => {
+    expect(headings('Text\nifdef::draft[== No]\n\n* item\nifdef::draft[== No]\n\nifdef::draft[== Yes]\n')).toEqual([[7, 1, 'Yes']]);
+    expect(headings('[discrete]\nifdef::draft[== Aside]\n')).toEqual([[2, 1, 'Aside']]);
+    expect(headings('ifdef::draft[= Draft guide]\nifndef::draft[= Guide]\nAna Rita\nv1.0\n== First\n')).toEqual([[1, 0, 'Draft guide'], [5, 1, 'First']]);
+  });
+
+  test('is text under other text that its line brings, and none is where the condition fails', () => {
+    expect(headings('ifdef::draft[Draft version.]\n== No\n\n== Yes\n')).toEqual([[4, 1, 'Yes']]);
+    expect(headings('ifndef::draft[Final version.]\n== Yes\n')).toEqual([[2, 1, 'Yes']]);
   });
 });

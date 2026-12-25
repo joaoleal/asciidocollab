@@ -4,7 +4,7 @@
  * inside a verbatim range so code samples documenting AsciiDoc do not produce false references,
  * anchors, or attribute definitions. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { VERBATIM_FENCE_RE, COMPOUND_FENCE_RE, DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
+import { VERBATIM_FENCE_RE, COMPOUND_FENCE_RE, DELIMITER_LINE_RE, isBoundaryBlockConstruct, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 import { setextTitleLevel } from './headings';
 import { keepsBlockAttributes, PARAGRAPH_STYLES, STYLE_RE } from './list-scope';
 
@@ -142,7 +142,7 @@ export class VerbatimScope {
     if (!blank && (isItem || this.atBlockStart)) this.inList = isItem;
     this.inHeader = !blank && (this.inHeader || DOCUMENT_TITLE_RE.test(line));
     this.atBlockStart = blank ||
-      (this.atBlockStart && (BOUNDARY_CONSTRUCT_RE.test(line.trim()) || SECTION_TITLE_RE.test(line))) || (!this.inList && BLOCK_ATTRIBUTES_RE.test(line));
+      (this.atBlockStart && (isBoundaryBlockConstruct(line) || SECTION_TITLE_RE.test(line))) || (!this.inList && BLOCK_ATTRIBUTES_RE.test(line));
     const { style } = this;
     // Right under a list item, an attribute line is text of the item.
     if (BLOCK_ATTRIBUTES_RE.test(line)) this.style = this.atBlockStart && !this.inHeader && !this.isShown ? STYLE_RE.exec(line)?.[1] ?? style : undefined;

@@ -2246,3 +2246,81 @@ test('a scope decides the fences of a file without what the files that include i
   });
   expect(values).toEqual(new Map());
 });
+
+/** The ids of the sections of `content`, each with the text its range covers. */
+const sectionTexts = (content: string): string[][] => extractSymbols('f', content)
+  .filter(({ kind }) => kind === 'section')
+  .map(({ name, range }) => [name, content.slice(range.from, range.to)]);
+
+describe('a heading that a conditional holds on its line', () => {
+  test('is a section whose range is the title in the brackets', () => {
+    const content = ':draft:\n\nSee <<_draft_notes>>.\n\nifdef::draft[== Draft notes]\n\nText.\n';
+    expect(sectionTexts(content)).toEqual([['_draft_notes', '== Draft notes']]);
+  });
+
+  test('counts whether or not the condition holds, as one in a region does', () => {
+    expect(sectionTexts('ifdef::draft[== Draft]\nifndef::draft[== Released ==]\n\nText.\n')).toEqual([
+      ['_draft', '== Draft'], ['_released', '== Released =='],
+    ]);
+  });
+
+  test('has the id on the line above and the prefix set above it', () => {
+    expect(sectionTexts('[[notes]]\nifdef::draft[== Draft]\n\n:idprefix: s-\n\nifdef::draft[== Later]\n')).toEqual([
+      ['notes', '== Draft'], ['s-later', '== Later'],
+    ]);
+  });
+
+  test('ends a list a blank line above it, and is text in a paragraph, an item or a block', () => {
+    expect(sectionTexts('* item\n\nifdef::draft[== After]\n')).toEqual([['_after', '== After']]);
+    expect(sectionTexts('Text\nifdef::draft[== No]\n\n* item\nifdef::draft[== No]\n\n----\nifdef::draft[== No]\n----\n')).toEqual([]);
+  });
+
+  test('hides no heading below other text a condition may leave out', () => {
+    expect(sectionTexts('ifdef::draft[Draft version.]\n== One\n\nifdef::draft[----]\n\n== Two\n').map(([name]) => name)).toEqual(['_one', '_two']);
+  });
+});
+
+describe('a section title right under other lines', () => {
+  test.each([
+    ['an entry that unsets', 'Text\n\n:!sectnums:\n== First\n'],
+    ['an entry whose name starts with an underscore', ':_x: 1\n== First\n'],
+    ['an entry whose name is not ASCII', ':é: 1\n== First\n'],
+    ['a value that goes on over lines', 'Text\n\n:description: one \\\ntwo \\\nthree\n== First\n'],
+    ['a value that goes on over a fence', ':a: b \\\n----\n== First\n'],
+  ])('is one below %s', (_what, content) => {
+    expect(sectionTexts(content).map(([name]) => name)).toEqual(['_first']);
+  });
+
+  test.each([
+    ['= Guide\nAna Rita\nv1.0\n'],
+    ['= Guide\n:!toc:\nAna Rita\n// note\nv1.0\n:toc:\n'],
+    ['Guide\n=====\nAna Rita\n:a: b \\\nc\nv1.0\n'],
+    ['[[top]]\n= Guide\n////\nnote\n////\nAna Rita\nv1.0\n'],
+    ['ifdef::draft[= Draft guide]\nifndef::draft[= Guide]\nAna Rita\nv1.0\n'],
+  ])('is one below the author and the revision, in %j', (header) => {
+    expect(sectionTexts(`${header}== First\n`).map(([name]) => name)).toContain('_first');
+  });
+
+  test.each([
+    ['= Guide\nAna Rita\n'],
+    ['= Guide\nAna Rita\n:toc:\n'],
+    ['= Guide\n:!toc:\n'],
+    ['= Guide\n:a: b \\\nc\n'],
+    ['= Guide\nAna Rita\nv1.0\nText\n'],
+    ['Intro\n\n= Part\nOne line\nv1.0\n'],
+    ['[preface]\n= Part\nOne line\nv1.0\n'],
+  ])('is none where it stands for the author or the revision, or in a paragraph, in %j', (above) => {
+    expect(sectionTexts(`${above}== First\n`).map(([name]) => name)).not.toContain('_first');
+  });
+
+  test.each([
+    ['prose', 'The following\ncommands start\nthe server:\n-----------\nnpm start\n-----------\n'],
+    ['a list', '* one\n* two\n== Not\n'],
+  ])('is none in %s right under a chapter title, which hides nothing below', (_what, text) => {
+    expect(sectionTexts(`= Chapter\n${text}\n== Next\n`).map(([name]) => name)).toEqual(['_chapter', '_next']);
+  });
+
+  test('is one right below the title of a file, which an include may move down', () => {
+    expect(sectionTexts('= Chapter\n:toc:\n== First\n').map(([name]) => name)).toEqual(['_chapter', '_first']);
+  });
+});

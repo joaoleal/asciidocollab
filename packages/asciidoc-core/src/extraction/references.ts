@@ -69,9 +69,10 @@ export function extractReferences(fileId: string, content: string): Reference[] 
  * id, and rename/find-references key off the anchor kind.
  */
 function explicitSectionId(content: string, headingStart: number): string | null {
-  if (headingStart === 0 || content[headingStart - 1] !== '\n') return null;
-  const previousLineStart = content.lastIndexOf('\n', headingStart - 2) + 1;
-  const match = SECTION_ID_ATTR_RE.exec(content.slice(previousLineStart, headingStart - 1));
+  // The heading may start in the brackets of a conditional that holds it on its line.
+  const above = content.lastIndexOf('\n', headingStart - 1);
+  if (above === -1) return null;
+  const match = SECTION_ID_ATTR_RE.exec(content.slice(content.lastIndexOf('\n', above - 1) + 1, above));
   return match ? (match[1] ?? match[2]) : null;
 }
 

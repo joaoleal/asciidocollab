@@ -531,4 +531,9 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
     });
     expect(result.entries.map(({ title, level }) => [title, level])).toEqual(expected);
   });
+
+  test.each(['full', 'current'] as const)('the %s outline lists a heading its condition keeps on one line, without the directive', (scope) => {
+    const content = '= Doc\n:draft:\n:v: 2\n\nifdef::draft[== Draft {v}]\n\nText\n\nifndef::draft[== Released]\n\nifdef::nope[]\nifdef::draft[== Skipped]\nendif::[]\n';
+    expect(titlesOf(content, scope)).toEqual(['Doc', 'Draft 2']);
+  });
 });

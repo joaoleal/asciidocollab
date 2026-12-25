@@ -65,7 +65,19 @@ export const SECTION_ID_ATTR_RE = /^[ \t]*(?:\[#([\p{L}_:][\p{L}\p{N}_:.-]*)\]|\
 export const DELIMITER_LINE_RE = /^(?:-{4,}|\.{4,}|\+{4,}|\/{4,}|={4,}|\*{4,}|_{4,}|--|[|,:!]={3,})[ \t]*$/;
 // The fence of a block that holds other blocks, or of a table. Group 1 is the fence without trailing whitespace.
 export const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]={3,})[ \t]*$/;
-export const BOUNDARY_CONSTRUCT_RE = /^(?::[A-Za-z0-9][\w-]*!?:|\[.+\]$|\.[^\s.[]|\/\/|[A-Za-z0-9_-]+::\S)/;
+const BOUNDARY_CONSTRUCT_RE = /^(?::!?[\p{L}\p{N}_][\p{L}\p{N}_-]*!?:|\[.+\]$|\.[^\s.[]|\/\/|[A-Za-z0-9_-]+::\S)/u;
+
+/**
+ * Whether a line at a block boundary is a block of its own on one line, or leads up to one: an attribute
+ * entry, a block attribute line or anchor, a block title, a comment or a block macro. Unlike text it opens no
+ * paragraph, so a title right below it is one.
+ *
+ * @param line - The line; whitespace around it is ignored.
+ * @returns `false` for text, a list item, a title and a fence.
+ */
+export function isBoundaryBlockConstruct(line: string): boolean {
+  return BOUNDARY_CONSTRUCT_RE.test(line.trim());
+}
 // Verbatim/comment delimited-block fences whose bodies are NOT subject to xref/attribute/macro
 // substitution: listing (`----`), literal (`....`), passthrough (`++++`), and comment (`////`).
 // Example/sidebar/quote/open blocks DO substitute, so they are deliberately excluded here. The

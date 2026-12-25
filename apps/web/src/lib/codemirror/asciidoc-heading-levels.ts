@@ -1,4 +1,5 @@
 import { ViewPlugin, Decoration, EditorView, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { singleLineConditional } from '@asciidocollab/asciidoc-core';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../asciidoc/render-intrinsics';
 import { Facet, RangeSetBuilder, StateEffect, type Extension } from '@codemirror/state';
 import { computeHeadingLevels, type HeadingLevelInfo, type IncludeResolutionContext } from './asciidoc-effective-levels';
@@ -85,8 +86,9 @@ function buildDecorations(
     // zero-length line decoration (above) must always precede this positive-length mark.
     // A two-line title has no marker; the grammar styles its underline.
     if (!info.beyondMax && !info.underlined) {
-      const markerLength = info.rawLevel + 1;
-      builder.add(info.from, info.from + markerLength, HEADING_MARKER_DECO);
+      // In the brackets of a conditional that holds the title on its line.
+      const from = info.from + (singleLineConditional(view.state.doc.lineAt(info.from).text)?.start ?? 0);
+      builder.add(from, from + info.rawLevel + 1, HEADING_MARKER_DECO);
     }
   }
   return builder.finish();

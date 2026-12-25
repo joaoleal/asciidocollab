@@ -42,6 +42,12 @@ describe('buildProjectSymbolIndex', () => {
     expect(index.resolveXref('does-not-exist')).toBe('unresolved');
   });
 
+  test('resolves an xref to a heading that a conditional holds on its line', () => {
+    const content = ':draft:\n\nSee <<_draft_notes>>.\n\nifdef::draft[== Draft notes]\n';
+    const index = buildProjectSymbolIndex('main', (id) => (id === 'main' ? content : null), resolveInclude);
+    expect(index.resolveXref('_draft_notes')).toMatchObject({ kind: 'section', range: { from: content.indexOf('== Draft') } });
+  });
+
   test('resolves an attribute reference to its definition; unknown ⇒ unresolved', () => {
     const index = buildProjectSymbolIndex('main', getContent, resolveInclude);
     // main defines `:author: Ada`.

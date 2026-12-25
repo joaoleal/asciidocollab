@@ -13,9 +13,10 @@
  * are exported directly from the package root (the conditional-regions authority).
  */
 
-export { realSectionTitles, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
-export { LEVELOFFSET_ENTRY_RE, DELIMITER_LINE_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, VALUE_CONTINUATION_RE, isListItemLine, isTermLine } from './grammar';
+export { realSectionTitles, lineForTitles, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
+export { LEVELOFFSET_ENTRY_RE, DELIMITER_LINE_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, VALUE_CONTINUATION_RE, isListItemLine, isTermLine, isBoundaryBlockConstruct } from './grammar';
 export { ListScope, keepsBlockAttributes } from './list-scope';
+export { HeaderScope } from './header-scope';
 export { LineScope, type LineStanding } from './line-scope';
 export type { LinePlace } from './paragraph-scope';
 // The anchor pattern and its id accessor, so the editor's cursor detection recognises exactly the

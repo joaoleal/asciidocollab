@@ -5,7 +5,9 @@
  * The single authority for both — the symbol extractor and completions reuse it rather than
  * re-deriving headings/ids. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
+import { singleLineConditional } from '../conditional-regions';
+import { DELIMITER_LINE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, VALUE_CONTINUATION_RE, isBoundaryBlockConstruct, isListItemLine } from './grammar';
+import { HeaderScope } from './header-scope';
 import { ListScope, keepsBlockAttributes } from './list-scope';
 
 /** Asciidoctor's built-in defaults for the id-generation attributes. */
@@ -81,8 +83,22 @@ export function sectionTitleAt(line: string, nextLine: string | undefined): Sect
 }
 
 /**
- * The genuine section titles of a document, by the offset of their first line: those at a block boundary
- * rather than absorbed into a paragraph, so prose like `text\n== Foo` is not mistaken for a section.
+ * What a reader that decides no conditions takes a line for when it looks for titles: a marked title that a
+ * single-line conditional holds (`ifdef::flag[== Title]`) counts, as one in a region does, whether or not the
+ * condition holds. Other content may not be there, so it is left in its line and hides no title below it.
+ *
+ * @param line - One physical line of content.
+ * @returns The text to read, and where it starts in the line.
+ */
+export function lineForTitles(line: string): { readonly text: string; readonly start: number } {
+  const held = singleLineConditional(line);
+  return held !== null && MARKED_TITLE_RE.test(held.text) ? held : { text: line, start: 0 };
+}
+
+/**
+ * The genuine section titles of a document, by the offset where they start, inside the brackets for one that a
+ * conditional holds: those at a block boundary rather than absorbed into a paragraph, so prose like
+ * `text\n== Foo` is not mistaken for a section.
  *
  * @param content - The document text.
  * @returns The titles in document order, each with the length of its first line.
@@ -94,14 +110,26 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
   let inParagraph = false;
   let isDiscrete = false; // a `[discrete]` above makes the title a heading of its own, which an item may hold
   const list = new ListScope();
-  let underline = false; // the line above is a title this one underlines
+  const header = new HeaderScope();
+  // Right under a document title Asciidoctor takes a title for the author, but under the title of a chapter that
+  // an include moves down it is one. Nothing here tells the two apart, so it counts, except below an entry that
+  // unsets or whose value goes on over lines.
+  let isTitleAuthor = false;
+  let isUnderline = false; // the line above is a title this one underlines
+  let isValue = false; // the entry above goes on over this line
   const lines = content.split('\n');
-  for (const [index, line] of lines.entries()) {
+  for (const [index, physical] of lines.entries()) {
+    const { text: line, start: column } = lineForTitles(physical);
     const trimmed = line.trim();
-    const start = cursor;
-    cursor += line.length + 1;
-    if (underline) {
-      underline = false;
+    const start = cursor + column;
+    cursor += physical.length + 1;
+    if (isUnderline) {
+      isUnderline = false;
+      continue;
+    }
+    isValue &&= trimmed !== '';
+    if (isValue) {
+      isValue = VALUE_CONTINUATION_RE.test(line);
       continue;
     }
     if (openDelimiter !== null) {
@@ -111,6 +139,7 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
     if (trimmed === '') {
       inParagraph = false;
       list.read(line);
+      header.readBlank();
       continue;
     }
     // A delimiter ends a paragraph as well.
@@ -120,28 +149,43 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
       inParagraph = false;
       isDiscrete = false;
       list.openBlock();
+      header.readFence(openDelimiter);
       continue;
     }
     const isInItem = list.read(line);
     // An absorbed paragraph line starts no block, but block attributes end the paragraph.
     if (inParagraph && !BLOCK_ATTRIBUTES_RE.test(line)) continue;
     inParagraph = false;
+    if (header.readRevision(line)) {
+      // A revision names a number, a date or an attribute; other text goes on with a paragraph of a chapter.
+      inParagraph = !/[\d{]/.test(line);
+      continue;
+    }
     if (DISCRETE_TITLE_RE.test(line)) {
       isDiscrete = true;
       continue;
     }
     const isItem = isListItemLine(line);
     const title = sectionTitleAt(line, lines[index + 1]);
-    if (title !== null && (!isInItem || (isDiscrete && !isItem))) {
+    const isAuthor = isTitleAuthor && header.isAuthorNext();
+    if (title !== null && !isAuthor && (!isInItem || (isDiscrete && !isItem))) {
       titles.set(start, { ...title, length: line.length });
-      underline = title.underlined;
+      isUnderline = title.underlined;
+      header.readTitle(title.level === 0 && !isDiscrete);
       list.passBlock();
       isDiscrete = false;
       continue;
     }
-    if (!isInItem) list.startBlock(line);
     if (!keepsBlockAttributes(line)) isDiscrete = false;
-    if (!BOUNDARY_CONSTRUCT_RE.test(trimmed)) inParagraph = true;
+    if (isBoundaryBlockConstruct(line)) {
+      isValue = line.startsWith(':') && VALUE_CONTINUATION_RE.test(line);
+      if (header.isAuthorNext() && (isValue || line.startsWith(':!'))) isTitleAuthor = true;
+    } else if (header.readText()) {
+      continue;
+    } else {
+      inParagraph = true;
+    }
+    if (!isInItem) list.startBlock(line);
   }
   return titles;
 }
