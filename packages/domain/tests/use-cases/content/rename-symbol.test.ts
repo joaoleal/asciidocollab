@@ -88,6 +88,13 @@ describe('RenameSymbolUseCase', () => {
     expect(chapter).toContain('<<other>>'); // unrelated anchor untouched
   });
 
+  it('renames an attribute where a conditional on one line sets it, with the condition on that line', async () => {
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from('ifndef::Dir[:dir: src]\n\ninclude::{dir}/a.adoc[]\n\nifdef::web,dir[]\nText\nendif::web,dir[]\n\nifdef::dirs[Text]\n\n////\nifdef::dir[]\n////\n'));
+    const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'dir', newName: 'source' });
+    expect(result.success).toBe(true);
+    expect(await read('/book.adoc')).toBe('ifndef::source[:source: src]\n\ninclude::{source}/a.adoc[]\n\nifdef::web,dir[]\nText\nendif::web,dir[]\n\nifdef::dirs[Text]\n\n////\nifdef::dir[]\n////\n');
+  });
+
   it('renames an attribute in the target of an include a listing holds, and leaves the sample around it', async () => {
     await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(':dir: src\n\n----\ninclude::{dir}/app.rb[]\nputs "{dir}"\n----\n'));
     const result = await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'dir', newName: 'source' });
@@ -248,6 +255,21 @@ describe('RenameSymbolUseCase', () => {
     expect(book).toContain(':revision: 2'); // definition untouched
     expect(book).toContain('{revision} edition'); // reference propagated
     expect(book).not.toContain('{edition}');
+  });
+
+  it('with definitionAlreadyRenamed, renames a default another file gives the old name', async () => {
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(':revision: 2\n\ninclude::chapter.adoc[]\n'));
+    await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from('ifndef::edition[:edition: 1]\n\nThe {edition} edition.\n'));
+    const input = { symbolKind: 'attribute', oldName: 'edition', newName: 'revision', definitionAlreadyRenamed: true } as const;
+    const renamed = await useCase.execute(editorId, projectId, input);
+    expect(renamed.success).toBe(true);
+    expect(await read('/chapter.adoc')).toBe('ifndef::revision[:revision: 1]\n\nThe {revision} edition.\n');
+    // Under another condition it is a definition of its own.
+    for (const condition of ['ifndef::web', 'ifdef::edition', 'ifndef::edition+web']) {
+      await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from(`${condition}[:edition: 1]\n`));
+      const refused = await useCase.execute(editorId, projectId, input);
+      expect(refused.success).toBe(false);
+    }
   });
 
   it('with definitionAlreadyRenamed, STILL blocks a genuine merge when the old name is also still defined', async () => {
@@ -511,6 +533,17 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     let applied = book;
     for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
     expect(applied).toBe(':revision: 2\n\n----\ninclude::\\{edition}/{revision}/{revision}.rb[]\nputs "${edition}"\n----\n');
+  });
+
+  it('gives the live document a default with its condition before the plain entry its text contains', async () => {
+    await giveBookACollaborativeDocument();
+    const book = 'ifdef::web[]\n:edition: 2\nendif::[]\nifndef::edition[:edition: 1]\n';
+    await fileStore.write(projectId, FilePath.create('/book.adoc'), Buffer.from(book));
+
+    await useCase.execute(editorId, projectId, { symbolKind: 'attribute', oldName: 'edition', newName: 'revision' });
+    let applied = book;
+    for (const { find, replace } of editor.calls[0].replacements) applied = applied.split(find).join(replace);
+    expect(applied).toBe('ifdef::web[]\n:revision: 2\nendif::[]\nifndef::revision[:revision: 1]\n');
   });
 
   it('does not clobber the file store when the collab editor fails — warns instead', async () => {

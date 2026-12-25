@@ -229,6 +229,20 @@ describe('assembleOutline — full scope with provenance (feature 032)', () => {
     expect(result.entries.map((entry) => entry.title)).toEqual(['About {product}', 'More about Foo']);
   });
 
+  test.each(['full', 'current'] as const)('a title follows the attribute a conditional on one line sets above it, in the %s outline', (scopePreference) => {
+    const files = { 'main.adoc': 'ifndef::product[:product: Foo]\nifndef::product[:product: Bar]\n\n== About {product}\n\nifdef::product[:product: Baz]\n\n== More about {product}\n' };
+    const result = assembleOutline({
+      openFileId: 'f-main',
+      openFilePath: 'main.adoc',
+      rootPath: 'main.adoc',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'f-main' }),
+      resolvedScope: new Map([['product', 'Baz']]),
+      scopePreference,
+    });
+    expect(result.entries.map((entry) => entry.title)).toEqual(['About Foo', 'More about Baz']);
+  });
+
   test('unresolved includes are passed through in AssembledOutline.unresolved', () => {
     const files = {
       'main.adoc': '= Title\n\ninclude::missing.adoc[]\n\n== After\n',

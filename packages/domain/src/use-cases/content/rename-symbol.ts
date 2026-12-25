@@ -32,6 +32,7 @@ import {
   computeEdits,
   extractSymbols,
   hasConflictingDefinition,
+  isDefaultDefinition,
   nameMatcher,
 } from './rename-symbol-rewrite';
 
@@ -42,10 +43,12 @@ export type { RenamableSymbolKind } from './rename-symbol-validation';
  * collaborative editor applies. Every occurrence of an old symbol maps to the
  * same replacement, so deduping by `find` keeps the set minimal; the full
  * delimited slice (`[[intro]]`, `:intro:`, `<<intro,here>>`, `{intro}`) is used
- * as the find so the literal match stays specific to the symbol.
+ * as the find so the literal match stays specific to the symbol. The pairs apply in turn, so the longest
+ * comes first: `:dir:` would otherwise change the text `ifndef::dir[:dir:` looks for.
  */
 function toReplacements(content: string, edits: Edit[]): ContentReplacement[] {
-  return dedupeReplacements(edits.map((edit) => ({ find: content.slice(edit.from, edit.to), replace: edit.replacement })));
+  const pairs = edits.map((edit) => ({ find: content.slice(edit.from, edit.to), replace: edit.replacement }));
+  return dedupeReplacements(pairs.toSorted((a, b) => b.find.length - a.find.length));
 }
 
 /** Each kind of symbol as the refusal of a taken name calls it, with its article. */
@@ -233,7 +236,8 @@ export class RenameSymbolUseCase {
       // heading rename that carries a real reference is wrongly refused as a two-symbol merge (the
       // author renamed their own heading, the reference is real, yet Apply silently fails). An explicit
       // `[[id]]` anchor (or an attribute) DOES share a project-wide namespace, so it still counts.
-      if (definitions.some((symbol) => symbol.kind !== 'section' && matchesOld(symbol.name))) oldStillDefined = true;
+      // Nor does a default (`ifndef::old[:old: x]`), which the rename rewrites with its condition.
+      if (definitions.some((symbol) => symbol.kind !== 'section' && matchesOld(symbol.name) && !isDefaultDefinition(content, symbol, matchesOld))) oldStillDefined = true;
       // Same per-document reasoning for the NEW name: a section elsewhere deriving the new id is a
       // distinct section, not a colliding definition of this symbol (and is never rewritten). The
       // client's collision check ignores it too, so counting it here would make Apply silently fail on

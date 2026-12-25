@@ -6,10 +6,10 @@
  * attribute scope; they never re-scan `:name:` lines themselves. The single copy shared by the server
  * (`@asciidocollab/domain`) and the editor (`apps/web`).
  */
-import type { DocumentOrderEvent, ResolvedAttributeScope } from '../types';
+import type { ResolvedAttributeScope } from '../types';
 import { ATTR_REF_RE, ATTR_DEF_VALUE_RE } from './grammar';
 import { verbatimRanges, isInRanges } from './text-ranges';
-import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type WalkEvent } from './document-order';
+import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, ownAttributeFold, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type WalkEvent } from './document-order';
 import { includedLines } from './level-offset';
 import type { LinePlace } from './paragraph-scope';
 import { ConditionalRegionStack } from '../conditional-regions';
@@ -85,10 +85,40 @@ export function extractAttributeDefinitions(content: string): Array<{ name: stri
  * its children inherit. No inherited seed applies here (own scope only).
  *
  * @param content - The file's full text.
+ * @param start - The attributes in effect at the top of the file. They decide which single-line
+ *   conditionals count and are not part of the result. Defaults to none. With null,
+ *   none counts: a render that starts the file with the result reads them itself.
  * @returns The file's own attribute map (lowercase name → value); empty when none.
  */
-export function extractOwnAttributes(content: string): ReadonlyMap<string, string> {
-  return stripReservedAttributes(applyOwnAttributes(content, new Map()));
+export function extractOwnAttributes(content: string, start?: ReadonlyMap<string, string> | null): ReadonlyMap<string, string> {
+  return stripReservedAttributes(applyOwnAttributes(content, new Map(), start));
+}
+
+/**
+ * Where a file that sets or unsets an attribute in a single-line conditional does so for each name. What
+ * such a line gives, and every value written with it, can depend on what the file starts from or includes,
+ * so {@link extractOwnAttributes} cannot tell. The value is the one in the scope at the last position given
+ * here that the render reads.
+ *
+ * @param content - The file's full text.
+ * @returns For each name (lowercase), the positions just past everything that sets or unsets it, in order.
+ *   Empty for a file without such a conditional.
+ */
+export function conditionalAttributePositions(content: string): ReadonlyMap<string, readonly number[]> {
+  const positions = new Map<string, number[]>();
+  let isInLine = false;
+  let isConditional = false;
+  for (const event of documentOrderEvents(content)) {
+    if (event.kind === 'region-open') isInLine = event.isLine === true;
+    if (event.kind === 'region-close') isInLine = false;
+    if (event.kind !== 'attribute' && event.kind !== 'inline-set') continue;
+    if (isInLine) isConditional = true;
+    // A position in a conditional line the render skips would see what the line sets, so it goes below.
+    const lineEnd = content.indexOf('\n', event.pos);
+    const position = isInLine ? (lineEnd === -1 ? content.length : lineEnd) : event.pos + 1;
+    positions.set(event.name, [...(positions.get(event.name) ?? []), position]);
+  }
+  return isConditional ? positions : new Map();
 }
 
 /** A `{name}` attribute reference resolved to its value, with the reference's character range. */
@@ -114,21 +144,22 @@ export interface ResolvedAttributeReference {
  *
  * @param content - The file's full text.
  * @param seed - Attributes inherited from including documents (name → value); case-insensitive keys.
+ * @param start - The attributes in effect at the top of the file, the renderer's own included. They only
+ *   decide which single-line conditionals count. Defaults to none.
  * @returns The resolved references in document order.
  */
 export function resolveAttributeReferences(
   content: string,
   seed: ReadonlyMap<string, string> = new Map(),
+  start?: ReadonlyMap<string, string>,
 ): ResolvedAttributeReference[] {
   const attributes = new Map<string, string>();
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
 
   const verbatim = verbatimRanges(content);
   const valueSpans = attributeEntryValueRanges(content, verbatim);
-  const attributeEvents = documentOrderEvents(content).filter(
-    (event): event is Extract<DocumentOrderEvent, { kind: 'attribute' | 'inline-set' }> =>
-      event.kind === 'attribute' || event.kind === 'inline-set',
-  );
+  const events = documentOrderEvents(content);
+  const apply = ownAttributeFold(attributes, start);
 
   // Reference tokens, excluding those in verbatim/comment blocks or inside an attribute entry's own
   // value span (a `{ref}` there is substituted into the stored value by applyAttributeEvent).
@@ -144,8 +175,8 @@ export function resolveAttributeReferences(
   const resolved: ResolvedAttributeReference[] = [];
   let nextEvent = 0;
   for (const reference of references) {
-    while (nextEvent < attributeEvents.length && attributeEvents[nextEvent].pos <= reference.pos) {
-      applyAttributeEvent(attributeEvents[nextEvent], attributes);
+    while (nextEvent < events.length && events[nextEvent].pos <= reference.pos) {
+      apply(events[nextEvent]);
       nextEvent += 1;
     }
     // `leveloffset` is retained in the map for gating but its raw string is not a resolvable value —
@@ -168,6 +199,9 @@ export function resolveAttributeReferences(
  * FIRST include point from the root, with the file's own definitions applied on top.
  *   A file unreachable from the root inherits nothing.
  *
+ * What the file sets in a single-line conditional is left out: the preview starts the file with these
+ * values, and with a default in them (`ifndef::name[:name: x]`) the file would find the name already set.
+ *
  * Cycle/depth-safe via the include-graph guard. Unset (`:!name:`), inline `{set:}`, wrapping values,
  * and soft-set precedence are all honored.
  *
@@ -186,7 +220,7 @@ export function resolveAttributeScope(arguments_: ProjectScopeArguments): Resolv
   const content = readContent(fileId);
   const origin = rootFileId === null ? 'standalone' : (fileId === rootFileId ? 'root' : 'inherited');
   const seed = inheritedAttributeSeed(arguments_);
-  const values = stripReservedAttributes(content === null ? new Map(seed) : applyOwnAttributes(content, seed));
+  const values = stripReservedAttributes(content === null ? new Map(seed) : applyOwnAttributes(content, seed, null));
   return { fileId, values, origin };
 }
 
@@ -344,14 +378,7 @@ function attributeFolder(
   includes: IncludedFileReader | undefined,
   unsets: Set<string>,
 ): AttributeFold {
-  if (includes === undefined) {
-    return {
-      apply: (event) => {
-        if (event.kind === 'attribute' || event.kind === 'inline-set') applyAttributeEvent(event, attributes);
-      },
-      complete: () => true,
-    };
-  }
+  if (includes === undefined) return { apply: ownAttributeFold(attributes), complete: () => true };
   const parsedParts = includes.parsedParts ?? new IncludedPartsCache();
   const seed = includes.seedAttributes ?? new Map<string, string>();
   // Expansions of includes the render expands, which share its limit, and of includes inside a region

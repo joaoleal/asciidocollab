@@ -9,7 +9,8 @@
  */
 import type { DocumentOrderEvent } from '../types';
 import { substitutePathAttributes } from '../attribute-substitution';
-import { conditionalLineKind } from '../conditional-regions';
+import { conditionalLineKind, ConditionalRegionStack, singleLineConditional } from '../conditional-regions';
+import { gatingScope } from '../render-intrinsics';
 import { ATTR_ENTRY_LINE_RE, INLINE_SET_RE, INCLUDE_RE, VALUE_CONTINUATION_RE, SOFT_SET_SUFFIX } from './grammar';
 import { linePlaces, type LinePlace } from './paragraph-scope';
 import { verbatimRanges, directivelessRanges, isInRanges, type TextSpan } from './text-ranges';
@@ -47,21 +48,21 @@ export function stripReservedAttributes(attributes: ReadonlyMap<string, string>)
 /**
  * A {@link DocumentOrderEvent} extended with the conditional REGION boundaries (`region-open` /
  * `region-close`) the include-graph and level-offset walks need to gate includes the same way the
- * assembler does. These are internal to the walk — attribute folding ignores them. An include also tells
- * where its line stands.
+ * assembler does. A single-line conditional is a region around its own content, marked `isLine`. An include
+ * also tells where its line stands.
  */
 export type WalkEvent =
   | Exclude<DocumentOrderEvent, { kind: 'include' }>
   | (Extract<DocumentOrderEvent, { kind: 'include' }> & { place: LinePlace })
-  | { kind: 'region-open'; pos: number; line: string }
+  | { kind: 'region-open'; pos: number; line: string; isLine?: true }
   | { kind: 'region-close'; pos: number };
 
 /** One attribute-entry line and the characters it occupies, as scanned by {@link attributeEntrySpans}. */
 interface AttributeEntrySpan {
   /**
    * The whole entry: the `:name:` itself, the value, and every `\`-continuation line (the trailing
-   * newline of the last one included). It starts at column 0 because an attribute entry IS the whole
-   * line — Asciidoctor recognizes no indented form.
+   * newline of the last one included). It starts at column 0, as Asciidoctor recognizes no indented form,
+   * or where the content of a single-line conditional does.
    */
   readonly span: TextSpan;
   /** True for a SET entry (`:name: value`, value possibly empty), false for an unset (`:name!:`/`:!name:`). */
@@ -87,11 +88,14 @@ function attributeEntrySpans(content: string, verbatim: readonly TextSpan[]): At
     const start = cursor;
     cursor += lines[index].length + 1;
     if (places[index] === 'text' || isInRanges(start, verbatim)) continue;
-    const match = ATTR_ENTRY_LINE_RE.exec(lines[index]);
+    const held = singleLineConditional(lines[index]);
+    const from = start + (held?.start ?? 0);
+    let to = held === null ? cursor : from + held.text.length;
+    const match = ATTR_ENTRY_LINE_RE.exec(held?.text ?? lines[index]);
     if (match === null) continue;
     if (match[2] === undefined) {
       // An unset (`:name!:` / `:!name:`) — a single line, with no value to continue.
-      entries.push({ span: { from: start, to: cursor }, isSet: false });
+      entries.push({ span: { from, to }, isSet: false });
       continue;
     }
     let raw = match[2];
@@ -99,8 +103,9 @@ function attributeEntrySpans(content: string, verbatim: readonly TextSpan[]): At
       raw = raw.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + lines[index + 1].trim();
       index += 1;
       cursor += lines[index].length + 1;
+      to = cursor;
     }
-    entries.push({ span: { from: start, to: cursor }, isSet: true });
+    entries.push({ span: { from, to }, isSet: true });
   }
   return entries;
 }
@@ -181,7 +186,8 @@ export function includeDirectives(
  * becomes a `value: null` event, and a soft-set (`value@`) carries overridable-default precedence.
  * Inline `{set:name:value}` / `{set:name!}` assignments in body text become `inline-set` events at their
  * position. Include directives carry their matched directive for later expansion, marked `verbatim`
- * where the render shows what they bring as it is.
+ * where the render shows what they bring as it is. A single-line conditional gives a region that holds what
+ * its content sets, so a walk that follows regions applies it only where the render reads it.
  *
  * @param content - The file's full text.
  * @param isVerbatim - True when the file itself is shown as it is, by an include in a listing: it then
@@ -215,9 +221,10 @@ export function documentOrderEvents(content: string, isVerbatim = false, firstPl
     cursor += lines[index].length + 1;
     const inVerbatim = isInRanges(start, verbatim);
     // Conditional region boundaries are document-order events too, so include-gating sees them
-    // interleaved with the attribute state. A single-line `ifdef::name[text]` content form is NOT a
-    // region opener (handled by conditionalLineKind), so it never gates the lines below it.
-    const condKind = inVerbatim && isInRanges(start, directiveless) ? null : conditionalLineKind(lines[index]);
+    // interleaved with the attribute state. A single-line `ifdef::name[text]` content form opens and
+    // closes its region around its own content, so it never gates the lines below it.
+    const isDirectiveless = inVerbatim && isInRanges(start, directiveless);
+    const condKind = isDirectiveless ? null : conditionalLineKind(lines[index]);
     if (condKind === 'endif') {
       events.push({ kind: 'region-close', pos: start });
       continue;
@@ -226,30 +233,38 @@ export function documentOrderEvents(content: string, isVerbatim = false, firstPl
       events.push({ kind: 'region-open', pos: start, line: lines[index] });
       continue;
     }
+    const held = isDirectiveless ? null : singleLineConditional(lines[index]);
+    const text = held?.text ?? lines[index];
+    const textStart = start + (held?.start ?? 0);
+    if (held !== null) {
+      events.push(
+        { kind: 'region-open', pos: start, line: held.opener, isLine: true },
+        { kind: 'region-close', pos: textStart + text.length },
+      );
+    }
     if (lines[index].includes('include::')) includePlaces.set(start, places[index]);
     if (inVerbatim || places[index] === 'text') continue; // inside a verbatim/comment block or a paragraph — literal text
-    const match = ATTR_ENTRY_LINE_RE.exec(lines[index]);
+    const match = ATTR_ENTRY_LINE_RE.exec(text);
     if (match === null) continue;
     const unsetName = match[3] ?? match[4];
     if (unsetName !== undefined) {
-      events.push({ kind: 'attribute', pos: start, name: unsetName.toLowerCase(), value: null });
+      events.push({ kind: 'attribute', pos: textStart, name: unsetName.toLowerCase(), value: null });
       continue;
     }
     // A set entry: join `\`-continued lines into a single value. The ENTIRE entry span — the first
     // line's value AND any continuation lines — is value TEXT, so it is marked `consumed`: a
     // `{set:}`/`include::` appearing inside an attribute value is not a document-order directive and
     // must not be double-counted by the body scans below.
-    const entryStart = start;
     let raw = match[2];
     while (VALUE_CONTINUATION_RE.test(raw) && index + 1 < lines.length) {
       raw = raw.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + lines[index + 1].trim();
       index += 1;
       cursor += lines[index].length + 1;
     }
-    consumed.push({ from: entryStart, to: cursor });
+    consumed.push({ from: textStart, to: cursor });
     // The raw value (soft-set `@` marker still attached) is carried through; precedence is applied
     // in applyAttributeEvent (a `value@` is an overridable default; a plain entry is a normal set).
-    events.push({ kind: 'attribute', pos: start, name: match[1].toLowerCase(), value: raw.trimEnd() });
+    events.push({ kind: 'attribute', pos: textStart, name: match[1].toLowerCase(), value: raw.trimEnd() });
   }
 
   const inConsumedValue = (pos: number): boolean => consumed.some((range) => pos >= range.from && pos < range.to);
@@ -331,16 +346,63 @@ export function applyLineAttributes(line: string, attributes: Map<string, string
 }
 
 /**
+ * A step that folds a file's own events into `attributes` for a reader that counts every conditional
+ * region, as it does not follow which of them the render shows. What a single-line conditional sets
+ * counts only where the render is sure to read it: decided by what the render has set by then, not in a
+ * region it skips, and not below an include, which may set what the condition names.
+ *
+ * @param attributes - The accumulator, mutated in place.
+ * @param start - Attributes in effect at the top of the file that `attributes` leaves out, such as the
+ *   renderer's own. They decide conditions alone. With null, no single-line conditional counts: a
+ *   render that starts the file with `attributes` reads them itself.
+ * @returns The step, to call with every event in document order.
+ */
+export function ownAttributeFold(attributes: Map<string, string>, start: ReadonlyMap<string, string> | null = new Map()): (event: WalkEvent) => void {
+  // What the render has set so far, without the regions it skips.
+  const rendered = new Map(attributes);
+  const unsets = new Set<string>();
+  const conditionScope = gatingScope(start ?? new Map(), rendered, unsets);
+  const regions = new ConditionalRegionStack();
+  let isInLine = false;
+  let isBelowInclude = false;
+  return (event) => {
+    switch (event.kind) {
+      case 'region-open': {
+        regions.open(event.line, conditionScope);
+        isInLine = event.isLine === true;
+        break;
+      }
+      case 'region-close': {
+        regions.close();
+        isInLine = false;
+        break;
+      }
+      case 'include': {
+        if (event.verbatim !== true && regions.isActive()) isBelowInclude = true;
+        break;
+      }
+      default: {
+        if (isInLine && start === null) break;
+        const isRead = regions.isActive() && !(isInLine && isBelowInclude);
+        if (isRead) {
+          applyAttributeEvent(event, rendered);
+          if (rendered.has(event.name)) unsets.delete(event.name);
+          else unsets.add(event.name);
+        }
+        if (isRead || !isInLine) applyAttributeEvent(event, attributes);
+      }
+    }
+  };
+}
+
+/**
  * Apply a file's OWN attribute events (set/unset/inline-set, in document order) on top of a seeded
  * scope (its inherited context), honoring soft-set/unset precedence. Returns the resulting name →
- * value map.
+ * value map. `start` decides conditions only, as {@link ownAttributeFold} tells.
  */
-export function applyOwnAttributes(content: string, seed: ReadonlyMap<string, string>): Map<string, string> {
+export function applyOwnAttributes(content: string, seed: ReadonlyMap<string, string>, start?: ReadonlyMap<string, string> | null): Map<string, string> {
   const attributes = new Map(seed);
-  for (const event of documentOrderEvents(content)) {
-    if (event.kind === 'attribute' || event.kind === 'inline-set') {
-      applyAttributeEvent(event, attributes);
-    }
-  }
+  const apply = ownAttributeFold(attributes, start);
+  for (const event of documentOrderEvents(content)) apply(event);
   return attributes;
 }

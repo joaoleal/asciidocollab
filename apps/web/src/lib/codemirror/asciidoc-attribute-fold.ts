@@ -55,13 +55,16 @@ export interface AttributeReplacement {
  * @param documentText - The open file's full text.
  * @param inherited - Attributes inherited from the documents that include this file; these seed the
  *   in-scope set so cross-document references collapse. Defaults to none.
+ * @param regionStart - The attributes in effect at the top of the file, the renderer's own included, which
+ *   decide whether an attribute set in a conditional on one line counts. Defaults to none.
  * @returns The replacements, each with the raw reference's offsets and its resolved value.
  */
 export function computeAttributeReplacements(
   documentText: string,
   inherited: ReadonlyMap<string, string> = NO_INHERITED_ATTRIBUTES,
+  regionStart?: ReadonlyMap<string, string>,
 ): AttributeReplacement[] {
-  return resolveAttributeReferences(documentText, inherited);
+  return resolveAttributeReferences(documentText, inherited, regionStart);
 }
 
 class AttributeValueWidget extends WidgetType {
@@ -93,10 +96,14 @@ class AttributeValueWidget extends WidgetType {
   }
 }
 
-function buildDecorations(view: EditorView, getInheritedAttributes: () => ReadonlyMap<string, string>): DecorationSet {
+function buildDecorations(
+  view: EditorView,
+  getInheritedAttributes: () => ReadonlyMap<string, string>,
+  getRegionStart: () => ReadonlyMap<string, string>,
+): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const { from: selectionFrom, to: selectionTo } = view.state.selection.main;
-  for (const replacement of computeAttributeReplacements(view.state.doc.toString(), getInheritedAttributes())) {
+  for (const replacement of computeAttributeReplacements(view.state.doc.toString(), getInheritedAttributes(), getRegionStart())) {
     // Reveal the raw reference when the selection/cursor overlaps it, so editing works.
     if (selectionFrom <= replacement.to && selectionTo >= replacement.from) continue;
     builder.add(
@@ -115,16 +122,19 @@ function buildDecorations(view: EditorView, getInheritedAttributes: () => Readon
  * refreshAttributeFoldEffect} re-evaluates once the symbol index resolves those values.
  *
  * @param getInheritedAttributes - Returns the open file's inherited attribute map (default none).
+ * @param getRegionStart - Returns the attributes in effect at the top of the file, as the conditional
+ *   dimming reads them (default none).
  * @returns The attribute collapse-to-value view plugin.
  */
 export function asciidocAttributeFold(
   getInheritedAttributes: () => ReadonlyMap<string, string> = () => NO_INHERITED_ATTRIBUTES,
+  getRegionStart: () => ReadonlyMap<string, string> = () => NO_INHERITED_ATTRIBUTES,
 ) {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view, getInheritedAttributes);
+        this.decorations = buildDecorations(view, getInheritedAttributes, getRegionStart);
       }
 
       update(update: ViewUpdate) {
@@ -132,7 +142,7 @@ export function asciidocAttributeFold(
           tr.effects.some((effect) => effect.is(refreshAttributeFoldEffect)),
         );
         if (update.docChanged || update.selectionSet || update.viewportChanged || refreshed) {
-          this.decorations = buildDecorations(update.view, getInheritedAttributes);
+          this.decorations = buildDecorations(update.view, getInheritedAttributes, getRegionStart);
         }
       }
     },

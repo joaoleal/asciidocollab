@@ -44,6 +44,14 @@ describe('computeAttributeReplacements', () => {
     expect(computeAttributeReplacements(source)).toHaveLength(0);
   });
 
+  test('a value a conditional on one line sets is shown when the render reads it', () => {
+    const source = 'ifndef::web[:edition: print]\nifdef::web[:edition: online]\n\nThe {edition} edition.\n';
+    const valueFrom = (...names: string[]) =>
+      computeAttributeReplacements(source, new Map(), new Map(names.map((name) => [name, '']))).map(({ value }) => value);
+    expect(valueFrom()).toEqual(['print']);
+    expect(valueFrom('web')).toEqual(['online']);
+  });
+
   test('ignores unknown attributes', () => {
     expect(computeAttributeReplacements('Use {missing} here.\n')).toHaveLength(0);
   });

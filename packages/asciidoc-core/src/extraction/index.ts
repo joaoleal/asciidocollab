@@ -39,6 +39,7 @@ export { extractReferences, extractSymbols, resolveReference, definitionSymbols 
 export {
   extractAttributeDefinitions,
   extractOwnAttributes,
+  conditionalAttributePositions,
   resolveAttributeReferences,
   resolveAttributeScope,
   resolveAttributeScopesAt,

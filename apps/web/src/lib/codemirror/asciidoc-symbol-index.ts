@@ -6,9 +6,12 @@ import {
   extractOwnAttributes,
   resolveReference,
   resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
   effectiveLevelOffset,
   readsAsUri,
+  conditionalAttributePositions,
   IncludedPartsCache,
+  type DocumentStartAttributes,
   type IncludeGraphResult,
 } from '@asciidocollab/asciidoc-core';
 import { resolveSandboxedPath } from '../asciidoc/sandbox-path';
@@ -66,9 +69,11 @@ export interface ProjectSymbolIndex {
    * map to use when substituting `{attr}` / `:imagesdir:` in that file's own include/image targets.
    *
    * @param fileId - Identifier of the file whose effective attributes are wanted.
+   * @param renderer - The attributes a renderer sets itself, when the map is for that renderer to start
+   *   the file with. A name the file sets only in a conditional on one line is then left out.
    * @returns The effective attribute map (lowercase name → value).
    */
-  effectiveAttributes(fileId: string): ReadonlyMap<string, string>;
+  effectiveAttributes(fileId: string, renderer?: ReadonlyMap<string, string>): ReadonlyMap<string, string>;
   /**
    * The attributes Asciidoctor renders each position of a file with: the project's render options,
    * then what the includers set above the file's include point, then the file's own lines above the
@@ -239,6 +244,50 @@ export function buildProjectSymbolIndex(
     return graph;
   };
 
+  const regionStart = (fileId: string): ReadonlyMap<string, string> => {
+    const options = projectAttributes();
+    const graph = graphFor(RENDER_INTRINSIC_ATTRIBUTES, options);
+    return withRenderGating(
+      graph.inheritedAttributes.get(fileId) ?? new Map(),
+      renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, options),
+      graph.inheritedUnsets.get(fileId),
+    );
+  };
+
+  // The parsed parts of the files includes take, shared by every scope this index answers (each
+  // preview render, completion and link click asks): an included chapter is parsed once per index
+  // instance, not once per question. It lives as long as the content it read.
+  const parsedParts = new IncludedPartsCache();
+  const documentStart = (fileId: string, intrinsics: ReadonlyMap<string, string>): DocumentStartAttributes => {
+    const options = projectAttributes();
+    const graph = graphFor(intrinsics, options);
+    return {
+      projectDefaults: options,
+      inherited: graph.inheritedAttributes.get(fileId),
+      inheritedUnsets: graph.inheritedUnsets.get(fileId),
+      includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options), parsedParts },
+    };
+  };
+
+  // A file's OWN net attributes, as a render ends up with them where the file sets one in a conditional on
+  // one line. A render keeps the values it starts with and reads such a line itself, so a map for one to
+  // start from (`renderer`) leaves out a name only such lines set.
+  const ownAttributes = (fileId: string, content: string, renderer?: ReadonlyMap<string, string>): ReadonlyMap<string, string> => {
+    const plain = extractOwnAttributes(content, null);
+    const names = [...conditionalAttributePositions(content)].filter(([name]) => renderer === undefined || plain.has(name));
+    if (names.length === 0) return plain;
+    const own = new Map(plain);
+    const start = documentStart(fileId, renderer ?? RENDER_INTRINSIC_ATTRIBUTES);
+    const scopes = resolveRenderedPositionsAt(content, names.flatMap(([, positions]) => positions), start);
+    for (const [name, positions] of names) {
+      const last = scopes.splice(0, positions.length).findLast(({ rendered }) => rendered);
+      const value = last?.scope.get(name);
+      if (value !== undefined) own.set(name, value);
+      else if (last !== undefined) own.delete(name);
+    }
+    return own;
+  };
+
   const symbols: ProjectSymbol[] = [];
   const references: Reference[] = [];
   const attributes = new Map<string, string>();
@@ -255,7 +304,7 @@ export function buildProjectSymbolIndex(
     // A file's OWN net attributes (in document order): `:name:` entries AND inline `{set:}`
     // assignments alike, so a `{set:}`-defined name is project-wide known. Later files in
     // tree-node order win for the project-wide view (a coarse last-wins, as before).
-    for (const [name, value] of extractOwnAttributes(content)) attributes.set(name, value);
+    for (const [name, value] of ownAttributes(fileId, content)) attributes.set(name, value);
   }
 
   const inheritedAttributesOf = (fileId: string): ReadonlyMap<string, string> =>
@@ -268,10 +317,6 @@ export function buildProjectSymbolIndex(
   const offsetCache = new Map<string, number>();
   // The render options the cached offsets were walked with; a change empties the cache.
   let offsetOptions = buildOptions;
-  // The parsed parts of the files includes take, shared by every scope this index answers (each
-  // preview render, completion and link click asks): an included chapter is parsed once per index
-  // instance, not once per question. Like `offsetCache`, it lives as long as the content it read.
-  const parsedParts = new IncludedPartsCache();
 
   return {
     tree,
@@ -280,27 +325,18 @@ export function buildProjectSymbolIndex(
     references,
     attributes,
     inheritedAttributes: inheritedAttributesOf,
-    effectiveAttributes: (fileId) => {
+    effectiveAttributes: (fileId, renderer) => {
       const effective = new Map(inheritedAttributesOf(fileId));
       const content = getContent(fileId);
+      if (content === null) return effective;
       // Apply the file's OWN definitions on top of what it inherits (own wins): `:name:` entries AND
       // inline `{set:}` assignments, via the same document-order model the inheritance walk
       // uses — so an own `{set:basedir:...}` folds to its value just like a `:name:` entry.
-      if (content !== null) {
-        for (const [name, value] of extractOwnAttributes(content)) effective.set(name, value);
-      }
+      for (const [name, value] of ownAttributes(fileId, content, renderer)) effective.set(name, value);
       return effective;
     },
-    attributeScopesAt: (fileId, positions, content, intrinsics = RENDER_INTRINSIC_ATTRIBUTES) => {
-      const options = projectAttributes();
-      const graph = graphFor(intrinsics, options);
-      return resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, {
-        projectDefaults: options,
-        inherited: graph.inheritedAttributes.get(fileId),
-        inheritedUnsets: graph.inheritedUnsets.get(fileId),
-        includes: { fileId, readContent: getContent, resolveInclude, seedAttributes: renderGatingAttributes(intrinsics, options), parsedParts },
-      });
-    },
+    attributeScopesAt: (fileId, positions, content, intrinsics = RENDER_INTRINSIC_ATTRIBUTES) =>
+      resolveRenderedAttributeScopesAt(content ?? getContent(fileId) ?? '', positions, documentStart(fileId, intrinsics)),
     verbatimPaths: (renderRootId, intrinsics) => {
       const options = projectAttributes();
       const { tree: rendered } = renderRootId === rootFileId
@@ -314,15 +350,7 @@ export function buildProjectSymbolIndex(
         .flatMap((fileId) => pathOf(fileId) ?? []);
     },
     gatingAttributes: () => renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, projectAttributes()),
-    regionStart: (fileId) => {
-      const options = projectAttributes();
-      const graph = graphFor(RENDER_INTRINSIC_ATTRIBUTES, options);
-      return withRenderGating(
-        graph.inheritedAttributes.get(fileId) ?? new Map(),
-        renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, options),
-        graph.inheritedUnsets.get(fileId),
-      );
-    },
+    regionStart,
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
     resolveAttribute: (name) =>

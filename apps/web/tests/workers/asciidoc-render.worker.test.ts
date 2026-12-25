@@ -1689,6 +1689,22 @@ describe('asciidoc-render.worker', () => {
     expect(options.attributes.idprefix).toBe('local_@');
   });
 
+  it('leaves a default the child sets in a conditional on one line to the render, which would find it set', async () => {
+    mockFindBy.mockReturnValueOnce([]);
+    require('@/workers/asciidoc-render.worker');
+    const content = 'ifndef::product[:product: Foo]\n\n== About {product}\n';
+    await sendMessage({
+      requestId: 92,
+      content,
+      rootFileId: 'main.adoc',
+      openFileId: 'child.adoc',
+      files: { 'main.adoc': 'ifndef::edition[:edition: 2]\n\ninclude::child.adoc[]\n', 'child.adoc': content },
+    });
+    const options = mockLoad.mock.calls[0][1] as { attributes: Record<string, string> };
+    expect(options.attributes.product).toBeUndefined();
+    expect(options.attributes.edition).toBe('2@');
+  });
+
   // ── xrefstyle seeding ────────────────────────────────────
   // <<id>> link text follows the resolved xrefstyle. The worker seeds an inherited xrefstyle so
   // native xref text matches; default (unset) is left to Asciidoctor.

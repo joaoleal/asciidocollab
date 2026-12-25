@@ -94,7 +94,7 @@ function extractHeadingsFromText(
   const entries: SectionOutlineEntry[] = [];
   const lines = documentText.split('\n');
   // Regions and levels decide in document order from what is in effect at the top of the text.
-  const inactiveLines = regionLines(documentText, regionStart).inactive;
+  const { inactive: inactiveLines, read } = regionLines(documentText, regionStart);
   // Index headings by 1-based line so each title can resolve against the attribute scope accumulated
   // up to that point as we walk the document in order.
   const headingByLine = new Map<number, ReturnType<typeof computeHeadingLevels>[number]>();
@@ -137,7 +137,8 @@ function extractHeadingsFromText(
     // Accumulate attribute definitions from active, non-verbatim, non-comment lines only (an inactive
     // conditional branch's definitions don't apply, and a `:name:` inside a verbatim/comment block or
     // a `//` line comment is literal text), so later `{attr}` titles resolve to the value in effect.
-    if (active && !isVerbatim && places[index] !== 'text' && !rawLine.startsWith('//')) applyAttributeLine(rawLine, attributes);
+    const content = read[lineNumber];
+    if (content !== null && !isVerbatim && places[index] !== 'text' && !rawLine.startsWith('//')) applyAttributeLine(content, attributes);
   }
   return entries;
 }

@@ -12,6 +12,7 @@ import {
   resolveAttributeReferences,
   resolveAttributeScope,
   resolveRenderedAttributeScopesAt,
+  resolveRenderedPositionsAt,
   parseIncludeTags,
   parseIncludeLines,
   headingToId,
@@ -1861,5 +1862,112 @@ describe('an attribute entry in the middle of a paragraph', () => {
     expect(extractOwnAttributes(content).size).toBe(0);
     expect(resolveAttributeReferences(content, new Map([['name', 'x']]))).toHaveLength(1);
     expect(effectiveLevelOffset({ rootFileId: 'main.adoc', fileId: 'a.adoc', readContent: read(project), resolveInclude: resolveInclude(project) })).toBe(0);
+  });
+});
+
+describe('an attribute set in a conditional on one line', () => {
+  test.each([
+    ['whose condition holds', 'ifdef::dir[:dir: b]'],
+    ['under a title', '== Section\nifndef::x[:dir: b]'],
+    ['right under another one', 'ifndef::x[:x: 1]\nifdef::x[:dir: b]'],
+    ['as an inline assignment', 'ifdef::dir[{set:dir:b}]'],
+  ])('counts for the include below, %s', (_which, block) => {
+    expect(includedAround(block)).toEqual(['b.adoc']);
+  });
+
+  test.each([
+    ['whose condition does not hold', 'ifndef::dir[:dir: b]'],
+    ['as an inline assignment that is skipped', 'ifndef::dir[{set:dir:b}]'],
+    ['in the middle of a paragraph', 'Text\nifdef::dir[:dir: b]'],
+    ['in the middle of a paragraph, under another one', 'Text\nifdef::x[more]\nifdef::dir[:dir: b]'],
+    ['in a listing', '----\nifdef::dir[:dir: b]\n----'],
+    ['in a comment block', '////\nifdef::dir[:dir: b]\n////'],
+    ['in a region the render skips', 'ifdef::x[]\nifdef::dir[:dir: b]\nendif::[]'],
+    ['that is indented', ' ifdef::dir[:dir: b]'],
+  ])('sets nothing for the include below, %s', (_which, block) => {
+    expect(includedAround(block)).toEqual(['a.adoc']);
+  });
+
+  test('takes the rest of its value from the next line', () => {
+    expect(extractOwnAttributes('ifndef::x[:name: one \\]\ntwo\n').get('name')).toBe('one two');
+  });
+
+  test.each([
+    ['', 'images'],
+    [':imagesdir: pictures\n\n', 'pictures'],
+  ])('is inherited by the chapters included below it, and gives way to a value set above it, after %j', (above, expected) => {
+    const files = { 'main.adoc': `${above}ifndef::imagesdir[:imagesdir: images]\n\ninclude::a.adoc[]\n`, 'a.adoc': 'Text\n' };
+    const { inheritedAttributes } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(inheritedAttributes.get('a.adoc')?.get('imagesdir')).toBe(expected);
+  });
+
+  test('moves the headings of the chapters below it', () => {
+    const files = { 'main.adoc': 'ifndef::x[:leveloffset: 1]\n\ninclude::a.adoc[]\n', 'a.adoc': '== A\n' };
+    expect(effectiveLevelOffset({ rootFileId: 'main.adoc', fileId: 'a.adoc', readContent: read(files), resolveInclude: resolveInclude(files) })).toBe(1);
+  });
+
+  test('counts among the attributes of a file when what the file starts from meets the condition', () => {
+    const content = 'ifndef::name[:name: ch]\nifdef::name[:more: yes]\nifdef::backend-html5[:web: yes]\nifndef::backend-html5[:print: yes]\n';
+    expect(Object.fromEntries(extractOwnAttributes(content, new Map([['name', 'x'], ['backend-html5', '']])))).toEqual({ more: 'yes', web: 'yes' });
+    expect(extractOwnAttributes(content).get('name')).toBe('ch');
+  });
+
+  test.each([
+    ['in a region the render skips', 'ifdef::print[]\nifndef::name[:name: a]\nendif::[]\nifndef::name[:name: b]\n', 'b'],
+    ['whose condition names what a skipped region sets', ':name: a\n\nifdef::print[]\n:paper:\nendif::[]\nifdef::paper[:name: b]\n', 'a'],
+    ['below another value a skipped region sets', 'ifdef::print[]\n:name: a\nendif::[]\nifndef::name[:name: b]\n', 'b'],
+    ['below an include, which may set the name', 'include::names.adoc[]\n\nifndef::name[:name: a]\n', undefined],
+    ['below an include the render skips', 'ifdef::print[]\ninclude::names.adoc[]\nendif::[]\nifndef::name[:name: a]\n', 'a'],
+    ['below code a listing includes', '----\ninclude::names.rb[]\n----\n\nifndef::name[:name: a]\n', 'a'],
+  ])('counts among the attributes of a file only where it is certain, %s', (_where, content, value) => {
+    expect(extractOwnAttributes(content).get('name')).toBe(value);
+    expect(resolveAttributeReferences(`${content}\n{name}\n`).map((reference) => reference.value)).toEqual(value === undefined ? [] : [value]);
+  });
+
+  test('is left out of the values a chapter is previewed with, which would decide its own condition', () => {
+    const files = {
+      'main.adoc': 'ifndef::up[:up: 1]\n\ninclude::a.adoc[]\n',
+      'a.adoc': 'ifndef::name[:name: ch]\n\n:own: 1\n:up: 2\nifdef::up[:up: 3]\n:both: 1\nifdef::web[:both: 2]\n',
+    };
+    const { values } = resolveAttributeScope({ rootFileId: 'main.adoc', fileId: 'a.adoc', readContent: read(files), resolveInclude: resolveInclude(files) });
+    expect(Object.fromEntries(values)).toEqual({ up: '2', own: '1', both: '1' });
+  });
+
+  test('counts right under a conditional that may include a document title', () => {
+    expect(includedAround('ifdef::x[include::extra.adoc[]]\nJane Doe\n:dir: b')).toEqual(['b.adoc']);
+  });
+
+  test('a conditional between a short line and a listing leaves the listing one', () => {
+    expect(includedAround('Run:\nifdef::x[in the shell]\n----\nnpm install\n----\n\nText\n:dir: b')).toEqual(['a.adoc']);
+  });
+
+  test('gives a reference below it its value, and a reference in its own value none', () => {
+    const content = 'ifndef::name[:name: {base}/x]\n\nSee {name}.\n';
+    const valuesWith = (seed: Record<string, string>, start: Record<string, string> = {}) =>
+      resolveAttributeReferences(content, new Map(Object.entries(seed)), new Map(Object.entries(start))).map(({ value }) => value);
+    expect(valuesWith({ base: 'b' })).toEqual(['b/x']);
+    expect(valuesWith({ base: 'b', name: 'n' })).toEqual(['n']);
+    expect(valuesWith({ base: 'b' }, { name: 'n' })).toEqual([]);
+  });
+
+  test('applies at the positions below it, while an image in a skipped one is not shown', () => {
+    const content = 'ifndef::imagesdir[:imagesdir: images]\n\nimage::a.png[]\n\nifdef::print[image::b.png[]]\n';
+    const includes = { fileId: 'f', readContent: () => null, resolveInclude: () => null };
+    const positions = [{}, { includes }].flatMap((start) =>
+      resolveRenderedPositionsAt(content, [content.indexOf('image::a'), content.indexOf('image::b')], start));
+    expect(positions.map(({ scope, rendered }) => [scope.get('imagesdir'), rendered]))
+      .toEqual([['images', true], ['images', false], ['images', true], ['images', false]]);
+  });
+
+  test('is a definition at its own place in the line, whether its condition holds or not', () => {
+    const content = 'ifndef::name[:Name: ch {base}]\nifdef::name[:gone!:]\n\nText\nifndef::name[:shown: text]\n';
+    expect(extractSymbols('f', content).map(({ name, range }) => [name, content.slice(range.from, range.to)])).toEqual([['Name', ':Name:']]);
+    expect(attributeEntryLineRanges(content).map(({ from, to }) => content.slice(from, to))).toEqual([':Name: ch {base}', ':gone!:']);
+  });
+
+  test('decides how the ids of the headings below it are made', () => {
+    const defaults = 'ifndef::idprefix[:idprefix: sec-]\n\n== One\n';
+    expect(sections(defaults)).toEqual(['sec-one']);
+    expect(sections(`:idprefix: x-\n${defaults}`)).toEqual(['x-one']);
   });
 });

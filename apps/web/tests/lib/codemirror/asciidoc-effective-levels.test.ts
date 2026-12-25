@@ -558,3 +558,12 @@ test.each([
 ])('a line that only looks like a list term opens no list, in %j', (content, expected) => {
   expect(computeHeadingLevels(content).map(({ line }) => line)).toEqual(expected);
 });
+
+test.each([
+  ['ifndef::x[:leveloffset: 1]\n\n== H\n', 2],
+  ['ifdef::x[:leveloffset: 1]\n\n== H\n', 1],
+  ['ifndef::x[:x:]\n\nifdef::x[]\n:leveloffset: 1\nendif::[]\n\n== H\n', 2],
+  ['Text\nifndef::x[:leveloffset: 1]\n\n== H\n', 1],
+])('a level a conditional on one line sets counts when the render reads it, in %j', (content, level) => {
+  expect(computeHeadingLevels(content, 0, undefined, new Map()).map(({ effectiveLevel }) => effectiveLevel)).toEqual([level]);
+});

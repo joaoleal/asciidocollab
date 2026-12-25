@@ -75,6 +75,27 @@ export function hasConflictingDefinition(
   );
 }
 
+/** The start of the line a definition stands on, when that is a conditional (`ifndef::name[`), else `''`. */
+function conditionBefore(content: string, definition: ProjectSymbol): string {
+  const before = content.slice(content.lastIndexOf('\n', definition.range.from) + 1, definition.range.from);
+  return /^ifn?def::[^[\]\s]+\[$/.test(before) ? before : '';
+}
+
+/**
+ * Reports whether a definition only gives the name a default (`ifndef::name[:name: x]`). It belongs to
+ * the attribute defined elsewhere rather than being another one of the same name.
+ *
+ * @param content - The file's full text.
+ * @param symbol - The definition, as found in `content`.
+ * @param matches - Predicate matching the attribute's name.
+ * @returns True when the definition stands in a conditional on one line that skips it once the name is set.
+ */
+export function isDefaultDefinition(content: string, symbol: ProjectSymbol, matches: NameMatcher): boolean {
+  // In a `+` list, one name being set does not skip the line, so it can still replace a value.
+  const names = /^ifndef::(.+)\[$/.exec(conditionBefore(content, symbol))?.[1] ?? '';
+  return names.split(',').some((name) => matches(name));
+}
+
 /**
  * Builds the definition + reference edits needed to rename `oldName` to `newName`
  * within one file's content.
@@ -100,9 +121,14 @@ export function computeEdits(
   // Definitions (the `[[old]]` / `:old:` declaration itself).
   for (const symbol of symbols) {
     if (symbol.kind !== symbolKind || !matchesOld(symbol.name)) continue;
-    const slice = content.slice(symbol.range.from, symbol.range.to);
-    const replacement = slice.replace(symbol.name, newName);
-    if (replacement !== slice) edits.push({ from: symbol.range.from, to: symbol.range.to, replacement });
+    // With the condition on its line, or `ifndef::old[:old: x]` would no longer give way to a value.
+    const condition = symbolKind === 'attribute' ? conditionBefore(content, symbol) : '';
+    const from = symbol.range.from - condition.length;
+    const slice = content.slice(from, symbol.range.to);
+    const replacement =
+      condition.replaceAll(/(?<=[:,+])[^:,+[]+/g, (name) => (matchesOld(name) ? newName : name)) +
+      content.slice(symbol.range.from, symbol.range.to).replace(symbol.name, newName);
+    if (replacement !== slice) edits.push({ from, to: symbol.range.to, replacement });
   }
 
   // A `<<old>>` reference in a file that locally defines `old` as a SECTION heading resolves to THAT

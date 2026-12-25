@@ -103,6 +103,55 @@ describe('buildProjectSymbolIndex', () => {
     expect(index.effectiveAttributes('c').get('v')).toBe('child');
   });
 
+  test('a default a file sets in a conditional on one line gives way to what the file starts from', () => {
+    const files: Record<string, string> = {
+      m: ':name: book\n\ninclude::c.adoc[]\n',
+      c: ':folder: web\nifdef::backend-pdf[:folder: print]\nifndef::name[:name: ch]\nifndef::other[:other: ch]\nifndef::option[:option: ch]\nifndef::backend-html5[:print: yes]\n',
+    };
+    const resolve = makeIncludeResolver(
+      (id) => ({ m: 'm.adoc', c: 'c.adoc' })[id] ?? null,
+      (path) => ({ 'm.adoc': 'm', 'c.adoc': 'c' })[path] ?? null,
+    );
+    const index = buildProjectSymbolIndex('m', (id) => files[id] ?? null, resolve, 'm', () => null, () => new Map([['option', 'set']]));
+    expect(Object.fromEntries(index.attributes)).toEqual({ name: 'book', folder: 'web', other: 'ch', option: 'set' });
+    expect(Object.fromEntries(index.effectiveAttributes('c'))).toEqual({ name: 'book', folder: 'web', other: 'ch', option: 'set' });
+    // The PDF reads such a line itself, but the value of another entry would hide it.
+    expect(Object.fromEntries(index.effectiveAttributes('c', PDF_RENDER_INTRINSIC_ATTRIBUTES))).toEqual({ name: 'book', folder: 'print' });
+    expect(index.resolveAttribute('print')).not.toBe('unresolved');
+  });
+
+  test.each([
+    ['ifndef::name[:name: ch]\nifdef::backend-pdf[]\nifndef::name[:name: pdf]\nendif::[]\n', 'ch', undefined],
+    [':name: a\nifdef::backend-pdf[:name: b]\nifdef::backend-html5[]\nifdef::name[:name: c]\nendif::[]', 'c', 'b'],
+    [':name: a\nifdef::backend-pdf[:name!:]', 'a', undefined],
+    [':name: a\nifdef::backend-pdf[{set:name!}]\n', 'a', undefined],
+    ['ifndef::version[:version: 1]\nifdef::backend-pdf[:print: , print]\n:name: Guide {version}{print}\n', 'Guide 1{print}', 'Guide 1, print'],
+  ])('a conditional on one line counts in the render that reads it: %j', (content, html, pdf) => {
+    const index = buildProjectSymbolIndex('m', () => content, () => null);
+    expect(index.attributes.get('name')).toBe(html);
+    expect(index.effectiveAttributes('m').get('name')).toBe(html);
+    expect(index.effectiveAttributes('m', PDF_RENDER_INTRINSIC_ATTRIBUTES).get('name')).toBe(pdf);
+  });
+
+  test('a name a file unsets below a conditional on one line is not known by the value it had', () => {
+    const index = buildProjectSymbolIndex('m', () => 'ifndef::draft[:draft: yes]\nifndef::beta[:beta: yes]\n\nText\n\n:draft!:\nifdef::beta[:beta!:]\n', () => null);
+    expect(index.attributes.size).toBe(0);
+    expect(index.effectiveAttributes('m').size).toBe(0);
+  });
+
+  test('a render starts with the value of a conditional on one line only where another entry would hide it', () => {
+    const files: Record<string, string> = {
+      m: 'include::a.adoc[]\n:pdf-theme: main.yml\nifdef::draft[:pdf-theme: draft.yml]\n:imagesdir: images\nifdef::backend-pdf[:imagesdir: print]\nifndef::fonts[:fonts: main]\n:name: m\nifndef::name[:name: other]\n:skipped: print\nifdef::backend-html5[]\nifdef::skipped[:skipped: web]\n:web: 1\nendif::[]\n\ninclude::b.adoc[]\n',
+      a: ':name: a\n',
+      b: ':fonts: b\n:imagesdir: b\n',
+    };
+    const index = buildProjectSymbolIndex('m', (id) => files[id] ?? null, (_from, target) => target.replace('.adoc', ''));
+    // The editor knows a name set below an include too.
+    expect(index.attributes.get('fonts')).toBe('b');
+    expect(index.effectiveAttributes('m').get('fonts')).toBe('main');
+    expect(Object.fromEntries(index.effectiveAttributes('m', PDF_RENDER_INTRINSIC_ATTRIBUTES))).toEqual({ web: '1', skipped: 'print', 'pdf-theme': 'main.yml', imagesdir: 'print', name: 'm' });
+  });
+
   test('an inline `{set:}` own definition is recognized in `attributes` and `effectiveAttributes`', () => {
     // Regression: a `{set:basedir:src/main}`-defined attribute was only honored for cross-file
     // INHERITANCE, never for the file's OWN project-wide/effective view, so the editor did not

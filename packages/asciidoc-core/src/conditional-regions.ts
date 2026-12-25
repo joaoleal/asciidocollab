@@ -37,6 +37,47 @@ export const CONDITIONAL_REGION_OPENER_RE =
 // target, group 2 = attribute list.
 export const INCLUDE_LINE_RE = /^[ \t]*include::([^[\n]+)\[([^\]\n]*)\]\s*$/;
 
+// The single-line form of a conditional, which holds its content in the brackets (`ifdef::flag[text]`):
+// group 1 is the directive head, group 2 the content. Unlike a region's, it starts at the first column.
+// A name to test is required: without one the render reports the line and reads none of it.
+const SINGLE_LINE_CONDITIONAL_RE = /^(ifn?def::[^[\]\s]+)\[(.+)\]$/;
+
+/** The parts of a conditional that holds its content on its own line (`ifdef::flag[text]`). */
+export interface SingleLineConditional {
+  /** The directive without its content (`ifdef::flag[]`), as it would open a region. */
+  readonly opener: string;
+  /** What the render reads in place of the line when the condition holds. */
+  readonly text: string;
+  /** Where the content starts in the line. */
+  readonly start: number;
+}
+
+/**
+ * Takes apart a conditional that holds its content on its own line.
+ *
+ * @param line - One physical line of content.
+ * @returns Its parts, or `null` for any other line, an `ifdef::flag[]` that opens a region included.
+ */
+export function singleLineConditional(line: string): SingleLineConditional | null {
+  const match = SINGLE_LINE_CONDITIONAL_RE.exec(line.trimEnd());
+  return match === null ? null : { opener: `${match[1]}[]`, text: match[2].trimEnd(), start: match[1].length + 1 };
+}
+
+/**
+ * What the render reads of a line outside the regions it skips: the content of a single-line conditional
+ * whose condition holds, and any other line as it is.
+ *
+ * @param line - One physical line of content.
+ * @param scope - The attributes in effect at the line (lowercase name → value).
+ * @returns The text read, or `null` for a single-line conditional the render skips.
+ */
+export function lineAsRead(line: string, scope: ReadonlyMap<string, string>): string | null {
+  const held = singleLineConditional(line);
+  if (held === null) return line;
+  const condition = parseConditional(held.opener);
+  return condition !== null && evaluateConditional(condition, scope) ? held.text : null;
+}
+
 /**
  * Parse a single conditional preprocessor directive line into a structured, non-`eval` expression
  * (Constitution IX). Recognizes `ifdef::names[]`, `ifndef::names[]`, and `ifeval::[lhs op rhs]`;

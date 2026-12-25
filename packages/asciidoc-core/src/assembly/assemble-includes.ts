@@ -16,6 +16,7 @@ export { MAX_INCLUDED_CHARACTERS } from '../extraction/include-selectors';
 
 import {
   ConditionalRegionStack,
+  lineAsRead,
   parseConditional,
   evaluateConditional,
   INCLUDE_LINE_RE,
@@ -167,10 +168,6 @@ const DIRECTIVE_LINE_RE = /^(?:include::[^\s[](?:[^[]*[^\s[])?|(?:ifn?def|ifeval
 
 // The document title line (`= Title`, or the Markdown-style `# Title`) that opens a header.
 const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
-
-// The single-line form of a conditional, which holds its content in the brackets (`ifdef::flag[text]`):
-// group 1 is the directive head, group 2 the content.
-const SINGLE_LINE_CONDITIONAL_RE = /^(ifn?def::[^[\]]*)\[(.+)\]$/;
 
 // A block-attribute or block-anchor line (`[[top]]`, `[.role]`), which the header parser skips above
 // the title.
@@ -610,15 +607,12 @@ export function assembleIncludes(
         lineIndex = commentEnd;
         continue;
       }
-      // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
-      const held = SINGLE_LINE_CONDITIONAL_RE.exec(line.trimEnd());
-      const text = held === null ? line : held[2];
-      const condition = held === null ? null : parseConditional(`${held[1]}[]`);
       // Asciidoctor never sees the lines of an inactive conditional region, so they do not move the walks.
-      const isRead = conditionals.isActive() && (held === null || (condition !== null && evaluateConditional(condition, conditionScope)));
-      if (header !== null && isRead) {
+      // A single-line conditional (`ifdef::flag[text]`) is the text it holds when active, else nothing.
+      const text = conditionals.isActive() ? lineAsRead(line, conditionScope) : null;
+      if (header !== null && text !== null) {
         const wasAboveTitle = header.isAboveTitle();
-        if (held === null) header.advance(lines, lineIndex);
+        if (text === line) header.advance(lines, lineIndex);
         else header.advance([text], 0);
         if (wasAboveTitle && !header.isAboveTitle()) {
           if (header.isInHeader()) pending.length = 0;
@@ -642,7 +636,7 @@ export function assembleIncludes(
       // An attribute entry in a listing, literal or passthrough block, or in the middle of a paragraph, is text.
       const isShown = blocks.isInVerbatim();
       const isText = isShown || blocks.nextPlace() === 'text';
-      if (match === null && isRead) blocks.read(text);
+      if (match === null && text !== null) blocks.read(text);
       // The single-line form `ifdef::flag[include::target[]]` — the gating condition wraps an inline
       // include. Evaluate the condition against current attributes and only expand the inner include
       // when active (and the enclosing regions are too); the directive line is emitted verbatim in
@@ -659,17 +653,18 @@ export function assembleIncludes(
         if (active && conditionals.isActive()) out.push(...expandIncludeLine(inlineCond[2], inlineCond[3], fileLine(lineIndex)));
         continue;
       }
-      if (!match && !conditionals.isActive()) {
-        // Asciidoctor never reads a line of a region it skips, so it sets no attribute and moves no
-        // offset here either. Shown, the line stays for the renderer, which skips it too; in a hidden
-        // subtree, whose conditionals are not emitted, it is dropped, or the renderer would apply it.
-        if (emit) {
-          out.push(line);
-          if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
-        }
-        continue;
-      }
       if (!match) {
+        if (text === null) {
+          // Asciidoctor never reads a line of a region it skips, or the content of a single-line
+          // conditional it skips, so it sets no attribute and moves no offset here either. Shown, the line
+          // stays for the renderer, which skips it too; in a hidden subtree, whose conditionals are not
+          // emitted, it is dropped, or the renderer would apply it.
+          if (emit) {
+            out.push(line);
+            if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
+          }
+          continue;
+        }
         // A wrapping attribute value (`:name: value \` continued on the next line) must be JOINED
         // before tracking, because applyLineAttributes works on a single physical line and would
         // otherwise track only the first fragment (with the trailing `\`). Each physical line is still
@@ -677,9 +672,11 @@ export function assembleIncludes(
         // is preserved — only the value the assembler TRACKS is joined.
         // Attribute-set continuation lines are always emitted (even in emit:false mode) because they
         // constitute attribute-entry lines that must survive into the assembled output.
-        const setEntry = isText ? null : ATTR_SET_LINE_RE.exec(line);
+        const setEntry = isText ? null : ATTR_SET_LINE_RE.exec(text);
         if (setEntry !== null && VALUE_CONTINUATION_RE.test(setEntry[2])) {
-          out.push(line);
+          // The renderer reads a single-line conditional itself. A hidden subtree emits no conditional, so
+          // there its text stands in its place.
+          out.push(emit ? line : text);
           if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
           let joined = setEntry[2];
           while (VALUE_CONTINUATION_RE.test(joined) && lineIndex + 1 < lines.length) {
@@ -691,7 +688,7 @@ export function assembleIncludes(
             joined = joined.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + continuation.trim();
           }
           applyLineAttributes(`:${setEntry[1]}: ${joined.trimEnd()}`, attributes);
-          offset = applyLevelOffsetEntry(line, offset, baseOffset);
+          offset = applyLevelOffsetEntry(text, offset, baseOffset);
           continue;
         }
         // Apply this line's attribute effects in document order so an include sees only the
@@ -699,10 +696,10 @@ export function assembleIncludes(
         // `{set:}` all count, with soft-set precedence. A parent's definitions persist into its
         // includes, but an attribute defined (or unset) after an include is not in scope for it.
         if (emit) {
-          if (!isShown) applyLineAttributes(line, attributes, isText);
+          if (!isShown) applyLineAttributes(text, attributes, isText);
           // Track the attribute-form `:leveloffset:` in effect so a later include's restoration knows
           // the enclosing offset to return to. The line itself is still emitted for the renderer.
-          if (!isText) offset = applyLevelOffsetEntry(line, offset, baseOffset);
+          if (!isText) offset = applyLevelOffsetEntry(text, offset, baseOffset);
           // In hide mode, substitute known attribute references in prose lines so the assembled
           // content already reflects the values defined by hidden includes — the writer sees resolved
           // values in the preview rather than raw `{attr}` placeholders.
@@ -710,7 +707,7 @@ export function assembleIncludes(
           // non-entry prose lines have their `{name}` refs expanded against the current attribute map.
           // A listing shows its lines as they are.
           const emittedLine =
-            hideMode && !isShown && !ATTR_ENTRY_RE.test(line)
+            hideMode && !isShown && !ATTR_ENTRY_RE.test(text)
               ? substitutePathAttributes(line, attributes)
               : line;
           out.push(emittedLine);
@@ -719,13 +716,13 @@ export function assembleIncludes(
           // emit:false — keep bookkeeping but only emit attribute-entry lines.
           // Snapshot the attribute map to detect inline {set:} mutations on non-attribute-entry prose.
           if (isShown) continue;
-          const isAttributeEntry = !isText && ATTR_ENTRY_RE.test(line);
+          const isAttributeEntry = !isText && ATTR_ENTRY_RE.test(text);
           const previousSnapshot = isAttributeEntry ? null : new Map(attributes);
-          applyLineAttributes(line, attributes, isText);
-          if (!isText) offset = applyLevelOffsetEntry(line, offset, baseOffset);
+          applyLineAttributes(text, attributes, isText);
+          if (!isText) offset = applyLevelOffsetEntry(text, offset, baseOffset);
           if (isAttributeEntry) {
             // Attribute-entry lines are always emitted so the renderer sees them in document order.
-            out.push(line);
+            out.push(text);
           } else if (previousSnapshot !== null) {
             // Prose line: check whether an inline {set:name:value} mutated the attribute map and, if
             // so, emit synthetic `:name: value` lines so the change survives into the assembled output.

@@ -1,4 +1,4 @@
-import { applyLineAttributes, directivelessRanges, flatGatingScope, linePlaces, verbatimRanges } from '@asciidocollab/asciidoc-core';
+import { applyLineAttributes, directivelessRanges, flatGatingScope, lineAsRead, linePlaces, verbatimRanges } from '@asciidocollab/asciidoc-core';
 import { ConditionalRegionStack } from './conditional-regions';
 import { RENDER_INTRINSIC_ATTRIBUTES } from './render-intrinsics';
 
@@ -34,6 +34,11 @@ export interface RegionLines {
   readonly inactive: readonly boolean[];
   /** True for an `ifdef`/`ifndef`/`ifeval`/`endif` line, which moves the regions and is no content. */
   readonly directive: readonly boolean[];
+  /**
+   * What the render reads of each line, before it reads blocks: the content of a conditional on one line,
+   * or the line itself. Null for a directive, and for what a region or a conditional skips.
+   */
+  readonly read: ReadonlyArray<string | null>;
 }
 
 /**
@@ -47,12 +52,13 @@ export interface RegionLines {
  * @param text - The file's full text.
  * @param start - The attributes in effect at the top of the file: what it inherits, over
  *   {@link withRenderGating}'s renderer attributes and render options.
- * @returns The skipped and the directive lines.
+ * @returns The skipped and the directive lines, and what the render reads of each line.
  */
 export function regionLines(text: string, start: ReadonlyMap<string, string>): RegionLines {
   const lines = text.split('\n');
   const inactive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
   const directive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
+  const read: Array<string | null> = Array.from({ length: lines.length + 1 }, () => null);
   const verbatim = verbatimRanges(text);
   const places = linePlaces(lines);
   const directiveless = directivelessRanges(text, verbatim);
@@ -70,9 +76,11 @@ export function regionLines(text: string, start: ReadonlyMap<string, string>): R
     const inComment = comment < directiveless.length && directiveless[comment].from <= cursor;
     directive[index + 1] = !inComment && stack.applyLine(line, conditionScope) !== null;
     const literal = (span < verbatim.length && verbatim[span].from <= cursor) || line.trimStart().startsWith('//');
-    if (!literal && !directive[index + 1] && stack.isActive()) applyLineAttributes(line, attributes, places[index] === 'text');
+    if (!directive[index + 1] && stack.isActive()) read[index + 1] = inComment ? line : lineAsRead(line, conditionScope);
+    const content = read[index + 1];
+    if (!literal && content !== null) applyLineAttributes(content, attributes, places[index] === 'text');
     inactive[index + 1] = !stack.isActive();
     cursor += line.length + 1;
   }
-  return { inactive, directive };
+  return { inactive, directive, read };
 }

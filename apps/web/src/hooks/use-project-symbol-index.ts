@@ -74,9 +74,10 @@ interface UseProjectSymbolIndexResult {
    * before the index has built or when the file is unreachable from the root.
    *
    * @param fileId - Identifier of the file whose resolved scope is wanted.
+   * @param renderer - The attributes a renderer sets itself, when the scope is for it to start from.
    * @returns The resolved attribute map (lowercase name → value); empty when none.
    */
-  resolvedScopeOf: (fileId: string) => ReadonlyMap<string, string>;
+  resolvedScopeOf: (fileId: string, renderer?: ReadonlyMap<string, string>) => ReadonlyMap<string, string>;
   /**
    * Force a full rebuild from the server, discarding the cached file contents and
    * tree. This is needed after an operation that rewrites persisted content
@@ -148,13 +149,13 @@ export function useProjectSymbolIndex({
   const idByPath = useRef<Map<string, string>>(new Map());
   const treeLoaded = useRef(false);
   const buildToken = useRef(0);
-  // Memoises resolved scopes per (index identity, fileId): `effectiveAttributes` builds a fresh Map on
+  // Memoises resolved scopes per (index identity, renderer, fileId): `effectiveAttributes` builds a fresh Map on
   // every call, so without this cache `resolvedScopeOf(fileId)` would return a new identity each render
   // and the editor's `[resolvedScope]` effect would re-dispatch CodeMirror effects + re-publish the
   // outline on every parent re-render (keystroke/cursor move). Invalidated whenever the index rebuilds.
-  const scopeCache = useRef<{ index: ProjectSymbolIndex | null; byFile: Map<string, ReadonlyMap<string, string>> }>({
+  const scopeCache = useRef<{ index: ProjectSymbolIndex | null; byRenderer: Map<ReadonlyMap<string, string> | undefined, Map<string, ReadonlyMap<string, string>>> }>({
     index: null,
-    byFile: new Map(),
+    byRenderer: new Map(),
   });
 
   // Hold the live overlay in a ref so a rebuild reads the latest text without re-subscribing.
@@ -402,20 +403,22 @@ export function useProjectSymbolIndex({
   // file's own winning) drives the editor's known-vs-unknown `{name}` highlighting.
   // `effectiveAttributes` already composes inheritance with the file's own entries — the same
   // result `resolveAttributeScope` produces against the project main file as root. The result is
-  // cached per (index, fileId) so the returned Map keeps a STABLE identity across renders until the
+  // cached per (index, renderer, fileId) so the returned Map keeps a STABLE identity across renders until the
   // index rebuilds — otherwise the editor re-runs its `[resolvedScope]` effect on every render.
-  const resolvedScopeOf = useCallback((fileId: string): ReadonlyMap<string, string> => {
+  const resolvedScopeOf = useCallback((fileId: string, renderer?: ReadonlyMap<string, string>): ReadonlyMap<string, string> => {
     const current = indexReference.current;
     if (current === null) return EMPTY_RESOLVED_SCOPE;
     const cache = scopeCache.current;
     if (cache.index !== current) {
       cache.index = current;
-      cache.byFile = new Map();
+      cache.byRenderer = new Map();
     }
-    let scope = cache.byFile.get(fileId);
+    const byFile = cache.byRenderer.get(renderer) ?? new Map<string, ReadonlyMap<string, string>>();
+    cache.byRenderer.set(renderer, byFile);
+    let scope = byFile.get(fileId);
     if (scope === undefined) {
-      scope = current.effectiveAttributes(fileId);
-      cache.byFile.set(fileId, scope);
+      scope = current.effectiveAttributes(fileId, renderer);
+      byFile.set(fileId, scope);
     }
     return scope;
   }, []);

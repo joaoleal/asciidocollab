@@ -28,7 +28,8 @@ export const ANCHOR_RE = /\[\[\[([\p{L}_:][\p{L}\p{N}_:.-]*)(?:,(?:[^[\]\n]|\[(?
 export function anchorId(match: RegExpMatchArray): string | undefined {
   return match[1] ?? match[2] ?? match[3] ?? match[4];
 }
-export const ATTR_DEF_RE = /^:([A-Za-z0-9][\w-]*)(!?):/gm;
+// The name an attribute entry starts with; group 2 marks an unset.
+export const ATTR_DEF_RE = /^:([A-Za-z0-9][\w-]*)(!?):/;
 // Attribute definition WITH its value: `:name: value` (an unset `:name!:` does not match). Group 2
 // captures the raw remainder of the line; the caller trims surrounding spaces/tabs. Capturing the
 // whole tail (rather than a `[ \t]*(value)[ \t]*$` sandwich) keeps matching linear — the two

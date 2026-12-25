@@ -6,11 +6,12 @@
  * explicit `[[id]]` overrides are honoured per heading), and headings come from the single
  * `realSectionTitles` authority. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import type { DocumentOrderEvent, ProjectSymbol, Reference } from '../types';
+import type { ProjectSymbol, Reference } from '../types';
 import { XREF_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLINE_SET_RE, SECTION_ID_ATTR_RE } from './grammar';
 import { verbatimRanges, directivelessRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
 import { realSectionTitles, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
-import { documentOrderEvents, includeDirectives, applyAttributeEvent, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
+import { RENDER_INTRINSIC_ATTRIBUTES } from '../render-intrinsics';
+import { documentOrderEvents, includeDirectives, ownAttributeFold, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
 /**
  * Extract all references (xref/include/image/attributeRef) from a file's content. Inside a listing,
@@ -98,17 +99,16 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
   // An inherited `sectids` unset cannot be represented in the seed map (unset deletes the key), so a
   // parent's `:sectids!:` above the include does not propagate here — the file's own entries do.
   if (!idAttributes.has('sectids')) idAttributes.set('sectids', '');
-  const idAttributeEvents = documentOrderEvents(content).filter(
-    (event): event is Extract<DocumentOrderEvent, { kind: 'attribute' | 'inline-set' }> =>
-      event.kind === 'attribute' || event.kind === 'inline-set',
-  );
+  // Every reader of an id decides a single-line conditional as the HTML render does, so they agree on the id.
+  const applyIdEvent = ownAttributeFold(idAttributes, RENDER_INTRINSIC_ATTRIBUTES);
+  const idEvents = documentOrderEvents(content);
   let nextIdEvent = 0;
   for (const [start, title] of realSectionTitles(content)) {
     const range = { from: start, to: start + title.length };
     // Fold in every attribute event defined ABOVE this heading line so its id reflects only the
     // id-generation state established above it (later-defined entries do not affect earlier headings).
-    while (nextIdEvent < idAttributeEvents.length && idAttributeEvents[nextIdEvent].pos < start) {
-      applyAttributeEvent(idAttributeEvents[nextIdEvent], idAttributes);
+    while (nextIdEvent < idEvents.length && idEvents[nextIdEvent].pos < start) {
+      applyIdEvent(idEvents[nextIdEvent]);
       nextIdEvent += 1;
     }
     const explicitId = explicitSectionId(content, start);
@@ -131,10 +131,10 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
     if (name) symbols.push({ kind: 'anchor', name, fileId, range: rangeOf(match) });
   }
   // An entry in a listing or in the middle of a paragraph is text, and defines nothing.
-  const entryStarts = new Set(entries.map((entry) => entry.from));
-  for (const match of content.matchAll(ATTR_DEF_RE)) {
-    if (!entryStarts.has(match.index)) continue;
-    if (match[2] !== '!') symbols.push({ kind: 'attribute', name: match[1], fileId, range: rangeOf(match) });
+  for (const { from, to } of entries) {
+    const match = ATTR_DEF_RE.exec(content.slice(from, to));
+    if (match === null || match[2] === '!') continue;
+    symbols.push({ kind: 'attribute', name: match[1], fileId, range: { from, to: from + match[0].length } });
   }
   // Inline `{set:name:value}` assignments define an attribute exactly like a `:name:` entry, so they
   // surface as `attribute` symbols too — otherwise a `{set:}`-defined name would not be

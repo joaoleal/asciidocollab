@@ -86,7 +86,7 @@ interface UseEditorRenderPipelineOptions {
   contentState: FileContentState;
   projectIndex: ProjectSymbolIndex | null;
   getProjectFiles: () => Record<string, string>;
-  resolvedScopeOf: (fileId: string) => ReadonlyMap<string, string>;
+  resolvedScopeOf: (fileId: string, renderer?: ReadonlyMap<string, string>) => ReadonlyMap<string, string>;
   loadDocument: () => Promise<DocumentLoad>;
   fileIdForPath: (path: string) => string | null;
   reachableDocVersion: number;
@@ -237,7 +237,7 @@ export function useEditorRenderPipeline({
   // there is nothing to layer; it no longer fires in practice, since the app render defaults
   // (`withAppRenderDefaults`) always contribute at least one entry.
   const baseExportAttributes =
-    exportRootFileId && projectIndex ? resolvedScopeOf(exportRootFileId) : NO_EXPORT_ATTRIBUTES;
+    exportRootFileId && projectIndex ? resolvedScopeOf(exportRootFileId, PDF_RENDER_INTRINSIC_ATTRIBUTES) : NO_EXPORT_ATTRIBUTES;
   const exportAttributes = useMemo<ReadonlyMap<string, string>>(() => {
     const projectAttributes = projectRenderAttributes.attributes;
     if (Object.keys(projectAttributes).length === 0) return baseExportAttributes;
@@ -314,7 +314,7 @@ export function useEditorRenderPipeline({
     openFileId: selectedFile?.nodeId ?? null,
   });
   const basePreviewAttributes =
-    previewRootFileId && projectIndex ? resolvedScopeOf(previewRootFileId) : NO_EXPORT_ATTRIBUTES;
+    previewRootFileId && projectIndex ? resolvedScopeOf(previewRootFileId, PDF_RENDER_INTRINSIC_ATTRIBUTES) : NO_EXPORT_ATTRIBUTES;
   const previewAttributes = useMemo<ReadonlyMap<string, string>>(() => {
     const projectAttributes = projectRenderAttributes.attributes;
     if (Object.keys(projectAttributes).length === 0) return basePreviewAttributes;

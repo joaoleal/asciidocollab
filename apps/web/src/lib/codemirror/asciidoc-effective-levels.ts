@@ -19,6 +19,7 @@ import {
   applyLevelOffsetEntry,
   applyLineAttributes,
   flatGatingScope,
+  lineAsRead,
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
   VERBATIM_FENCE_RE,
@@ -290,9 +291,12 @@ export function computeHeadingLevels(
     // DOES run inside a structural block (example/open/sidebar/
     // quote/table), which the preview also processes. Order matters: an `ifdef::x[]` opener is evaluated
     // against attributes established ABOVE it, before this line's own definition (a line is never both).
+    // The content of a conditional on one line counts in its place, when its condition holds.
+    let content: string | null = line;
     if (attributes && !trimmed.startsWith('//')) {
       tracingConditionals?.applyLine(line, conditionScope ?? attributes);
-      if (tracingConditionals?.isActive() !== false) applyLineAttributes(line, attributes, places[index] === 'text');
+      content = lineAsRead(line, conditionScope ?? attributes);
+      if (content !== null && tracingConditionals?.isActive() !== false) applyLineAttributes(content, attributes, places[index] === 'text');
     }
 
     if (trimmed === '') {
@@ -350,8 +354,8 @@ export function computeHeadingLevels(
     // offset authority, so the editor and the preview resolve it identically. `parseLevelOffset` only
     // detects a `:leveloffset:` line here; the value application flows through `applyLevelOffsetEntry`.
     // Runs inside a structural block too (a `:leveloffset:` set there persists after the block).
-    if (parseLevelOffset(line) !== null) {
-      if (places[index] !== 'text' && tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
+    if (content !== null && parseLevelOffset(content) !== null) {
+      if (places[index] !== 'text' && tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(content, offset, inheritedOffset);
       cursor += line.length + 1;
       continue;
     }

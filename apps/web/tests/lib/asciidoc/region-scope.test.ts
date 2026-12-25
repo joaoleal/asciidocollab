@@ -45,6 +45,13 @@ describe('regionLines', () => {
     expect(regionLines(text, new Map()).inactive[7]).toBe(true);
   });
 
+  test('reads the content of a conditional on one line when its condition holds', () => {
+    const text = 'ifndef::draft[:draft:]\nifndef::draft[:final:]\nifdef::draft[]\nshown\nendif::[]\nifdef::final[]\nskipped\nendif::[]\n';
+    const { inactive, read } = regionLines(text, new Map());
+    expect([inactive[4], inactive[7]]).toEqual([false, true]);
+    expect(read.slice(1, 8)).toEqual([':draft:', null, null, 'shown', null, null, null]);
+  });
+
   test('follows directives inside a verbatim block, as the preprocessor does', () => {
     const text = '----\nifdef::backend-pdf[]\npdf only\nendif::[]\nboth\n----\n';
     const { inactive, directive } = regionLines(text, withRenderGating(new Map()));

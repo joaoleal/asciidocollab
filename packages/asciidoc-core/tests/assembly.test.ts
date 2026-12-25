@@ -1418,3 +1418,53 @@ describe('assembleIncludes: an attribute entry that is text', () => {
     expect(assemble(aboveInclude(block)).content).toContain('Wrong');
   });
 });
+
+describe('assembleIncludes with an attribute set in a conditional on one line', () => {
+  const files: Record<string, string> = {
+    'x.adoc': 'Wrong',
+    'ch.adoc': 'Chapter',
+    'sets.adoc': 'ifndef::name[:name: ch]\nifdef::nope[:name: x]\nifdef::nope[{set:name:x}]',
+    'long.adoc': 'ifndef::name[:name: c\\]\nh',
+  };
+  const assemble = (main: string, options: AssembleIncludesOptions = {}) =>
+    assembleIncludes('main.adoc', deps({ ...files, 'main.adoc': main }), options);
+
+  it.each([
+    ['its condition holds', 'ifndef::name[:name: ch]'],
+    ['it replaces a value', ':name: x\n\nifdef::name[:name: ch]'],
+    ['it is an inline assignment', 'ifndef::name[{set:name:ch}]'],
+    ['an included file holds it', 'include::sets.adoc[]'],
+  ])('takes the file it names when %s, and leaves the line for the renderer', (_when, above) => {
+    const { content, unresolved } = assemble(`${above}\n\ninclude::{name}.adoc[]`);
+    expect(unresolved).toEqual([]);
+    expect(content).toBe(`${above.replace('include::sets.adoc[]', files['sets.adoc'])}\n\nChapter`);
+    expect(assemble(`${above}\n\ninclude::{name}.adoc[]`, { showIncludes: false }).content.endsWith('[placeholder ch.adoc]')).toBe(true);
+  });
+
+  it.each([
+    ['its condition does not hold', 'ifdef::nope[:name: x]'],
+    ['it is an inline assignment that is skipped', 'ifdef::nope[{set:name:x}]'],
+    ['it unsets the name but is skipped', 'ifdef::nope[:name!:]'],
+    ['it stands in a paragraph', 'Text\nifdef::name[:name: x]'],
+    ['it stands in a listing', '----\nifdef::name[:name: x]\n----'],
+    ['it stands in a region the render skips', 'ifdef::nope[]\nifdef::name[:name: x]\nendif::[]'],
+  ])('keeps the earlier value when %s', (_when, block) => {
+    expect(assemble(`:name: ch\n\n${block}\n\ninclude::{name}.adoc[]`).content.endsWith('\n\nChapter')).toBe(true);
+  });
+
+  it('brings the entries a hidden include sets that way, and no others', () => {
+    const { content } = assemble('Text\n\ninclude::sets.adoc[]\n\nIn {name}', { showIncludes: false });
+    expect(content).toBe('Text\n\n[placeholder sets.adoc]\n:name: ch\n\nIn ch');
+  });
+
+  it('follows a value that goes on over the next line', () => {
+    const wrapped = 'ifndef::name[:name: ch \\]\n\ninclude::{name}.adoc[]';
+    expect(assemble(wrapped).content.endsWith('Chapter')).toBe(true);
+    expect(assemble('Text\n\ninclude::long.adoc[]', { showIncludes: false }).content.endsWith(':name: c\\\nh')).toBe(true);
+  });
+
+  it('returns to the heading level it sets after an include that moves it', () => {
+    const { content } = assemble('ifndef::x[:leveloffset: 1]\n\ninclude::ch.adoc[leveloffset=+1]');
+    expect(content).toBe('ifndef::x[:leveloffset: 1]\n\n:leveloffset: 2\nChapter\n\n:leveloffset: 1');
+  });
+});

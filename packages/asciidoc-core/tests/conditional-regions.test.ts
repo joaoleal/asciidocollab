@@ -3,6 +3,8 @@ import {
   evaluateConditional,
   conditionalLineKind,
   ConditionalRegionStack,
+  lineAsRead,
+  singleLineConditional,
 } from '../src/conditional-regions';
 
 const scope = (entries: Record<string, string>) => new Map(Object.entries(entries));
@@ -145,5 +147,29 @@ describe('ConditionalRegionStack', () => {
     expect(stack.applyLine('ifdef::d[]', scope({ d: '' }))).toBe('opener');
     expect(stack.applyLine('body', scope({}))).toBeNull();
     expect(stack.applyLine('endif::[]', scope({}))).toBe('endif');
+  });
+});
+
+describe('a conditional on one line', () => {
+  test.each([
+    ['ifndef::name[:name: ch]', {}, ':name: ch'],
+    ['ifndef::name[:name: ch]', { name: 'x' }, null],
+    ['ifdef::a,b[Text [1]]  ', { b: '' }, 'Text [1]'],
+    ['ifdef::a+b[Text]', { b: '' }, null],
+    ['ifdef::a[Text  ]', { a: '' }, 'Text'],
+    ['ifdef::a[]', { a: '' }, 'ifdef::a[]'],
+    [' ifdef::a[Text]', {}, ' ifdef::a[Text]'],
+    [String.raw`\ifdef::a[Text]`, {}, String.raw`\ifdef::a[Text]`],
+    ['ifndef::[:name: ch]', {}, 'ifndef::[:name: ch]'],
+    ['Text', {}, 'Text'],
+  ])('%j is read with %j as %j', (line, attributes, expected) => {
+    expect(lineAsRead(line, scope({ ...attributes }))).toBe(expected);
+  });
+
+  test('tells where its text starts', () => {
+    const line = 'ifndef::name[:name: ch]';
+    const held = singleLineConditional(line);
+    expect(held).toEqual({ opener: 'ifndef::name[]', text: ':name: ch', start: 13 });
+    expect(line.slice(held?.start)).toBe(':name: ch]');
   });
 });

@@ -289,7 +289,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
       inheritedHeadingOffsetFacet.of(getInheritedOffset),
       // {attr} collapse-to-value display fold — source text unchanged. Seeded with the
       // attributes inherited from including documents so cross-file references collapse too.
-      asciidocAttributeFold(getInheritedAttributes),
+      asciidocAttributeFold(getInheritedAttributes, getRegionStartScope),
       // Mark `{name}` references that resolve in the file's RESOLVED cross-document scope,
       // so the theme can distinguish known cross-document references from unknown ones. The accessor is
       // read lazily; a refresh effect re-evaluates the marks live as the symbol index resolves values.
