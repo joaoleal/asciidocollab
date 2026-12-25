@@ -36,6 +36,8 @@ Off:: No assistant can read or change the project. Every project starts here.
 Suggest only:: Assistants read and suggest, and a person decides on every change.
 Allowed:: Assistants also make the kinds of changes the owners switch on. The rest stay suggestions.
 
+When an assistant edits a file itself, its name marks the lines it is working on, and the text it changed stays marked for 30 days.
+
 Even then, a push to your Git repository waits for a person to approve it, and so does deleting a lot at once.
 
 == Ask it from a comment

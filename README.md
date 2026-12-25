@@ -45,7 +45,7 @@ and then each project's owners decide for their project.
 
 ## Run it on your server
 
-You need Docker with the Compose plugin, about 4 GB of memory and 10 GB of disk, a domain name (a fixed IP address or a
+You need Docker with the Compose plugin, about 4 GB of memory and 15 GB of disk, a domain name (a fixed IP address or a
 LAN hostname also works) and an SMTP account. Sign-up, invitations and password resets are sent by email.
 
 ```bash
@@ -101,6 +101,7 @@ Planned:
 - opening pull requests from the editor;
 - single sign-on with SAML 2.0, including Microsoft Entra ID;
 - two-factor authentication and IP-based access rules;
+- ready-made Docker images;
 - replacing Asciidoctor PDF with [adocpdf](https://github.com/joaoleal/adocpdf), a PDF converter written in Rust.
 
 ## Help and contributing

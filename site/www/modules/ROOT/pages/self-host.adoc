@@ -2,48 +2,80 @@
 :description: Run AsciiDoCollab on your own server with Docker Compose.
 
 [.lead]
-AsciiDoCollab runs on your own server. There is no hosted version, no telemetry, and no account to create anywhere else.
+AsciiDoCollab runs on your own server. There is no hosted version, and it sends no telemetry.
+
+== Try it first
+
+You can look around on your own computer before you set up a server. The {repo-url}#try-it-on-your-computer[trial setup] needs no domain name and no email account.
 
 == What you need
 
-* A server with Docker Engine 24 or later and the Compose plugin, about 4 GB of memory and 10 GB of disk.
-* A domain name pointing at it, with ports 80 and 443 open. A fixed IP address or a LAN hostname also works.
-* An SMTP account. Email is required: sign-up, invitations and password resets depend on it.
+* A server with Docker Engine 24 or later and the Compose plugin, about 4{nbsp}GB of memory and 15{nbsp}GB of disk.
+* A domain name that points to it, with ports 80 and 443 open. A fixed IP address or a name on your own network also works, but browsers show a certificate warning until you {repo-url}/blob/main/docker/README.md#deploying-without-a-domain[install its certificate].
+* An SMTP account to send email. New accounts, invitations and password resets depend on it.
 
 == Install
 
+Get the code and generate the settings, with your own domain and email address:
+
 [source,bash]
 ----
-git clone https://github.com/asciidocollab/asciidocollab.git && cd asciidocollab
-./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
-$EDITOR docker/.env   # add your SMTP details
+git clone https://github.com/asciidocollab/asciidocollab.git
+cd asciidocollab
+./docker/generate-secrets.sh --domain docs.example.com \
+  --acme-email ops@example.com
+----
+
+The script creates every password, key and internal certificate. The email address is for warnings about your HTTPS certificate. If the script ends with a note about file permissions, run the command it gives you.
+
+Open `docker/.env` in an editor and fill in the email settings:
+
+[source,bash]
+----
+ASCIIDOCOLLAB_AUTH_EMAIL_FROM=noreply@docs.example.com
+ASCIIDOCOLLAB_AUTH_SMTP_HOST=smtp.example.com
+ASCIIDOCOLLAB_AUTH_SMTP_PORT=587
+ASCIIDOCOLLAB_AUTH_SMTP_USER=your-user
+ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD=your-password
+----
+
+Build the PDF engine, then build and start everything else:
+
+[source,bash]
+----
+./docker/build-pdf-engine.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ----
 
-Then open `https://docs.example.com` and create an account.
-The first account to register becomes the administrator, so do it straight away.
+The PDF engine takes 15 to 25 minutes the first time. After that it is only built again when an upgrade changes it.
 
-The script generates every password, key and internal certificate. Caddy obtains the HTTPS certificate, and the database schema is applied on first start.
+Open your domain in a browser and create an account straight away, because the first account becomes the administrator. After that, people join by invitation unless you open registration.
 
 == Your first document
 
-After you sign in, the dashboard lists your projects. One is there already: the Guided Tour, a short document about AsciiDoc and the editor that you can open and read.
+The dashboard lists your projects. One is there already: the Guided Tour, a short document about AsciiDoc and the editor that you can open and read.
 
 For your own work, create an empty project or import a repository that already has AsciiDoc files.
 
 image::start-dashboard.webp["The dashboard with a project and the Guided Tour, and buttons to create a project or import one from Git.",1280,330]
 
 . Open the project and select a file, or create one. The preview appears beside it.
-. If the document is split across files, choose the main one in the project's options. The outline and the exports then cover all of it.
-. Add the people you work with from the project's members page. Invite them to the server first if they have no account.
+. If the document is split across files, choose the main file in the project's settings. The outline and the exports then cover all of it.
+. Add the people you work with on the project's members page. Invite them to the server first if they have no account.
 
-== Next
+== Keep it running
 
-* {repo-url}/blob/main/docker/README.md[Deployment guide]: deploying without a domain, backups, upgrades, and the security measures in the stack.
-* {repo-url}/blob/main/CONFIGURATION.md[Configuration reference]: every setting, with its default.
+Back up the database, the project files and `docker/.env` together. Without the key in that file, the Git tokens in a backup can't be read.
+
+Before you upgrade, take a backup. The {repo-url}/blob/main/docker/README.md#4-operations[deployment guide] has the commands for both.
+
+== Read more
+
+* {repo-url}/blob/main/docker/README.md[Deployment guide]: running without a domain, backups, upgrades and security.
+* {repo-url}/blob/main/CONFIGURATION.md[Configuration reference]: the settings and their defaults.
 * link:architecture/index.html[Architecture diagrams]: the parts of the system, how they talk to each other, and what runs in each container.
 
 .Before you rely on it
 ****
-AsciiDoCollab has not reached 1.0, and until then an upgrade may need a manual step. The xref:status.adoc[status page] says what to expect.
+AsciiDoCollab has not reached 1.0 and is not ready for production. Use it for trials and internal work, and keep your documents in a Git repository as well. The xref:status.adoc[status page] says what to expect.
 ****

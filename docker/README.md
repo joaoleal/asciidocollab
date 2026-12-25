@@ -25,7 +25,7 @@ Everything Docker-related lives in this folder:
 - An SMTP account. **Email is not optional**: account verification, invitations
   and password resets all depend on it, and the api refuses to start without a
   sender address.
-- Roughly 4 GB RAM and 10 GB disk to start. Project storage grows with use.
+- Roughly 4 GB RAM and 15 GB disk to start, most of it for building the images. Project storage grows with use.
 
 ## 2. Deploy
 

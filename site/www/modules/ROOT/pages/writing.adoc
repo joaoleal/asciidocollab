@@ -16,7 +16,7 @@ image::writing-overview.webp["The editor with a chapter open. The project's file
 
 == You don't have to know the markup
 
-AsciiDoc is plain text with a few marks for headings, lists and notes. The toolbar adds those marks for you, and pointing at a button shows what it will write. 
+AsciiDoc is plain text with a few marks for headings, lists and notes. The toolbar adds those marks for you, and pointing at a button shows what it will write.
 You can also paste from a web page or a word processor, and the text arrives as AsciiDoc. Paste an image and it is added to the project.
 
 image::writing-toolbar.webp["The Insert tab of the toolbar with its Admonition menu open: note, tip, warning, important and caution.",948,330]
