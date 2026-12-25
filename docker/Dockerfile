@@ -96,8 +96,10 @@ COPY packages/shared/package.json          packages/shared/package.json
 COPY packages/testing/package.json         packages/testing/package.json
 
 # ─── deps: full workspace install (incl. dev deps — needed to compile) ────────
+# Every pnpm step that installs mounts the package store as `locked`, so they take turns.
+# The images build side by side, and six installs at once need more than 4 GB of memory.
 FROM manifests AS deps
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile
 
 # ─── build-backend: compile the shared packages and the Node services ─────────
@@ -180,10 +182,11 @@ RUN set -eu; \
 # brings @prisma/studio-core, effect and pglite. re2's vendored C++ sources and
 # object files are only needed to compile it.
 FROM manifests AS prod-api
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/api..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/api --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/api \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm --filter @asciidocollab/api --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/api \
  && rm -rf /prod/api/node_modules/prisma \
            /prod/api/node_modules/typescript \
            /prod/api/node_modules/@prisma/studio-core \
@@ -193,10 +196,11 @@ RUN pnpm --filter @asciidocollab/api --prod --config.inject-workspace-packages=t
            /prod/api/node_modules/re2/build/Release/obj.target
 
 FROM manifests AS prod-collab
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/collab..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/collab --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/collab \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm --filter @asciidocollab/collab --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/collab \
  && rm -rf /prod/collab/node_modules/prisma \
            /prod/collab/node_modules/typescript \
            /prod/collab/node_modules/@prisma/studio-core \
@@ -206,10 +210,11 @@ RUN pnpm --filter @asciidocollab/collab --prod --config.inject-workspace-package
            /prod/collab/node_modules/re2/build/Release/obj.target
 
 FROM manifests AS prod-git-worker
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/git-worker..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/git-worker --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/git-worker \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm --filter @asciidocollab/git-worker --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/git-worker \
  && rm -rf /prod/git-worker/node_modules/prisma \
            /prod/git-worker/node_modules/typescript \
            /prod/git-worker/node_modules/@prisma/studio-core \
@@ -220,18 +225,20 @@ RUN pnpm --filter @asciidocollab/git-worker --prod --config.inject-workspace-pac
 
 # The MCP server depends on `shared` only: no Prisma client, nothing to remove.
 FROM manifests AS prod-mcp
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/mcp..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/mcp --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/mcp
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm --filter @asciidocollab/mcp --prod --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/mcp
 
 # The migrate job runs the Prisma CLI, a dev dependency of the db package, so this
 # install keeps the dev dependencies.
 FROM manifests AS prod-db
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --filter "@asciidocollab/db..."
 COPY --from=artifacts /artifacts/ ./
-RUN pnpm --filter @asciidocollab/db --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/db
+RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
+    pnpm --filter @asciidocollab/db --config.inject-workspace-packages=true --node-linker=hoisted deploy /prod/db
 
 # ─── Runtime base: no toolchain, non-root ─────────────────────────────────────
 FROM base AS runtime
