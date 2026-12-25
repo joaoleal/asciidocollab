@@ -1,5 +1,5 @@
 /**
- * The three Playwright configurations, held to the two properties that decide whether a CI failure
+ * The four Playwright configurations, held to the two properties that decide whether a CI failure
  * arrives as a diagnosis or as a shrug.
  *
  * Both were asserted only by comment until now, and both had already drifted:
@@ -97,6 +97,12 @@ const CONFIGS = [
     load: (): ConfigExports => require('../playwright.render-equivalence.config.ts'),
     job: 'render-equivalence',
     jobTimeoutMinutes: 25,
+  },
+  {
+    path: '../playwright.production-images.config.ts',
+    load: (): ConfigExports => require('../playwright.production-images.config.ts'),
+    job: 'docker',
+    jobTimeoutMinutes: 60,
   },
 ];
 

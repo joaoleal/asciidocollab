@@ -1,8 +1,4 @@
 # Build context excludes for the production image build (docker/Dockerfile).
-#
-# Never exclude packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm, the vendored
-# Asciidoctor-PDF engine. It is git-ignored, but the web prebuild copies it into
-# public/vendor.
 
 # Dependencies + build output (reinstalled / recompiled inside the image)
 **/node_modules
@@ -45,8 +41,16 @@ docker/pki.bak.*
 specs
 docs
 
-# Multi-GB build tree of the wasm engine. The built .wasm file is outside it.
+# What a build of the PDF engine leaves in a checkout: several GB, and an engine that may be out of
+# date. docker/Dockerfile builds its own.
+packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm*
+packages/asciidoc-pdf/ruby/.wasm-build
+packages/asciidoc-pdf/ruby/.bundle
+packages/asciidoc-pdf/ruby/.engine-build.*
 packages/asciidoc-pdf/ruby/build
+packages/asciidoc-pdf/ruby/rubies
+apps/web/public/vendor/asciidoctor-pdf
+apps/web/public/vendor/harper
 
 # The project website and its video work files (frames, encodes, signed-in sessions): never part of
 # the image.

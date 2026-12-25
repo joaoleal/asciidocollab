@@ -10,7 +10,7 @@ You can look around on your own computer before you set up a server. The {repo-u
 
 == What you need
 
-* A server with Docker Engine 24 or later and the Compose plugin, about 4{nbsp}GB of memory and 15{nbsp}GB of disk.
+* An x86-64 server with Docker Engine 24 or later and the Compose and buildx plugins, about 4{nbsp}GB of memory and 15{nbsp}GB of disk.
 * A domain name that points to it, with ports 80 and 443 open. A fixed IP address or a name on your own network also works, but browsers show a certificate warning until you {repo-url}/blob/main/docker/README.md#deploying-without-a-domain[install its certificate].
 * An SMTP account to send email. New accounts, invitations and password resets depend on it.
 
@@ -39,15 +39,14 @@ ASCIIDOCOLLAB_AUTH_SMTP_USER=your-user
 ASCIIDOCOLLAB_AUTH_SMTP_PASSWORD=your-password
 ----
 
-Build the PDF engine, then build and start everything else:
+Build and start everything:
 
 [source,bash]
 ----
-./docker/build-pdf-engine.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ----
 
-The PDF engine takes 15 to 25 minutes the first time. After that it is only built again when an upgrade changes it.
+The first build takes about half an hour, most of it for the PDF engine. After that the engine is only built again when an upgrade changes it.
 
 Open your domain in a browser and create an account straight away, because the first account becomes the administrator. After that, people join by invitation unless you open registration.
 

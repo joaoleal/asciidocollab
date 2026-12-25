@@ -9,7 +9,8 @@
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
 # cannot choose the client address the api or mcp sees, while both see the one Caddy worked out, web's server
 # rendering included; that the edge neither routes the internal agent interface nor logs a token; and that a
-# backup of the stack restores it. It sends no other user requests; the e2e job covers behaviour, against the dev build rather than these images.
+# backup of the stack restores it; and that the first user can export a PDF in a browser. It sends no other user
+# requests; the e2e job covers behaviour, against a web server run from the checkout rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
 set -euo pipefail
@@ -23,6 +24,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 command -v docker &>/dev/null || die "docker is required."
+for tool in node pnpm; do command -v "$tool" &>/dev/null || die "$tool is required, for the browser check."; done
 docker buildx version &>/dev/null || die "docker buildx is required (Docker 23+ ships it; otherwise: docker buildx install)."
 
 # Every runtime target in docker/Dockerfile's stage graph. Keep in step with it: a target added there
@@ -36,11 +38,26 @@ CACHE_ARGS=("$@")
 # Throwaway names: the images a real deployment on this machine uses are left alone.
 IMAGE_PREFIX=asciidocollab-image-check
 
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+# An up-to-date engine in the checkout goes in as the pdf-engine stage of docker/Dockerfile, which saves
+# compiling it. Otherwise the stage itself builds it. CI's cache key covers the Dockerfile, so there a change
+# to the stage is always compiled.
+source "$ROOT/scripts/lib/wasm-engine.sh"
+if ! wasm_engine_matches_inputs; then
+  step "Building the PDF engine (15-25 minutes the first time)"
+  wasm_engine_build_in_docker
+fi
+mkdir "$WORK/pdf-engine"
+cp "$WASM_ENGINE" "$WORK/pdf-engine/"
+
 for target in "${TARGETS[@]}"; do
   step "Building target: $target"
   docker buildx build \
     --file docker/Dockerfile \
     --target "$target" \
+    --build-context "pdf-engine=$WORK/pdf-engine" \
     --tag "$IMAGE_PREFIX/$target" \
     --load \
     "${CACHE_ARGS[@]}" \
@@ -51,8 +68,7 @@ done
 # An image that builds can still be unable to start: a required setting missing from the compose file, a
 # dependency that differs from the lockfile, a module the image does not contain. So the production
 # compose file is started with freshly generated secrets, under its own project name and without
-# published ports, and every service has to become healthy.
-WORK="$(mktemp -d)"
+# a port open to other machines, and every service has to become healthy.
 OVERRIDE="$WORK/override.yml"
 compose() { docker compose -p "$IMAGE_PREFIX" -f "$WORK/docker/docker-compose.prod.yml" -f "$OVERRIDE" "$@"; }
 cleanup() {
@@ -73,7 +89,7 @@ chmod 644 "$WORK"/docker/pki/*.key
 {
   echo "services:"
   for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target, build: !reset null}"; done
-  echo "  caddy: {ports: !reset []}"
+  echo '  caddy: {ports: !override ["127.0.0.1::443"]}'
 } > "$OVERRIDE"
 
 if ! compose up -d --no-build --wait --wait-timeout 240; then
@@ -213,8 +229,12 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 [ "$mcp_statuses" = "429 429" ] \
   || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
+step "Checking that the first user can export a PDF …"
+PRODUCTION_STACK_HOST=stack-check.internal PRODUCTION_STACK_ADDRESS="$(compose port caddy 443)" \
+  pnpm --filter @asciidocollab/web run production-images
+
 step "Checking that a backup restores the stack …"
 COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-compose.prod.yml:$OVERRIDE" \
   bash scripts/ci/backup-check.sh "$WORK/docker" "$WORK/backup-check"
 
-ok "All production images built (${TARGETS[*]}) and the stack they form is healthy and restores from a backup."
+ok "All production images built (${TARGETS[*]}) and the stack they form is healthy, exports a PDF and restores from a backup."
