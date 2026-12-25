@@ -347,13 +347,14 @@ the stack running too. Recreate the services afterwards with
 
 The folder it makes holds everything a restore needs:
 
-| File                   | What is in it                                                                                                      |
-|------------------------|--------------------------------------------------------------------------------------------------------------------|
-| `database.dump`        | The database: users, projects, comments and settings. Compressed with zstd                                         |
-| `project-files.tar.gz` | The files of every project, with their git history                                                                 |
-| `git-conflicts.tar.gz` | Pulls and branch switches that wait for a conflict to be resolved. Missing when there are none                     |
+| File                   | What is in it                                                                                                       |
+|------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `database.dump`        | The database: users, projects, comments and settings. Compressed with zstd                                          |
+| `project-files.tar.gz` | The files of every project, with their git history                                                                  |
+| `git-conflicts.tar.gz` | Pulls and branch switches that wait for a conflict to be resolved. Missing when there are none                      |
+| `admin-files.tar.gz`   | The CA certificates and PDF extensions you put in `docker/git-ca/` and `docker/pdf-extensions/`                     |
 | `env`                  | A copy of `docker/.env`. Without its git encryption key, the stored repository tokens in the database can't be read |
-| `SHA256SUMS`           | Checksums, compared before a restore                                                                               |
+| `SHA256SUMS`           | Checksums, compared before a restore                                                                                |
 
 The database and the files refer to each other, so the script stops `api`, `collab` and `git-worker`
 while it copies them, and starts them again. Nobody can edit during that time. Run it when few people
@@ -374,10 +375,12 @@ To go back to a backup:
 ```
 
 This **replaces** the database and all project files with those in the backup, so what was written since
-is lost. The script asks before it starts. It refuses a damaged backup, and one whose git encryption key
+is lost. It also puts back your CA certificates and PDF extensions, and leaves other files in those
+folders alone. The script asks before it starts. It refuses a damaged backup, and one whose git encryption key
 differs from the one in `docker/.env`.
 
-To move to a new server, copy the backup's `env` to `docker/.env`, follow [Deploy](#2-deploy) from
+To move to a new server, copy the backup's `env` to `docker/.env`, unpack its
+`admin-files.tar.gz` inside `docker/`, follow [Deploy](#2-deploy) from
 `generate-secrets.sh` on, without registering an account, and then restore.
 
 Try a restore on another machine before you need one.

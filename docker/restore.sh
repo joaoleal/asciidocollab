@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Puts an installation back to a backup made by backup.sh. EVERYTHING the installation holds now is
-# replaced: the database, the project files and the unfinished conflict resolutions. docker/.env is
-# compared with the backup's copy and left alone.
+# replaced: the database, the project files and the unfinished conflict resolutions. The backup's own CA
+# certificates and PDF extensions are put back in docker/git-ca/ and docker/pdf-extensions/, and other
+# files there stay. docker/.env is compared with the backup's copy and left alone.
 #
 # The backup is checked before anything changes, and the database is loaded beside the current one
 # before it takes its place. api, collab and git-worker are stopped meanwhile. When a restore fails
@@ -12,7 +13,8 @@
 #   ./docker/restore.sh docker/backups/2026-12-24-031500          # asks before it starts
 #   ./docker/restore.sh --yes docker/backups/2026-12-24-031500
 #
-# On a new server: copy the backup's `env` to docker/.env, deploy as in README.md, then run this.
+# On a new server: copy the backup's `env` to docker/.env, unpack its admin-files.tar.gz in docker/,
+# deploy as in README.md, then run this.
 #
 set -euo pipefail
 
@@ -37,7 +39,7 @@ compose() { docker compose --project-directory "$HERE" "$@"; }
 die() { echo "FATAL: $*" >&2; exit 1; }
 
 # ─── Checks, before anything changes ──────────────────────────────────────────
-for file in SHA256SUMS database.dump project-files.tar.gz env; do
+for file in SHA256SUMS database.dump project-files.tar.gz admin-files.tar.gz env; do
   [ -f "$BACKUP/$file" ] || die "$BACKUP has no $file, so it is not a complete backup."
 done
 BACKUP="$(cd "$BACKUP" && pwd)"
@@ -101,6 +103,10 @@ if [ -n "$conflicts" ]; then
   echo "==> replacing the unfinished conflict resolutions"
   with_files 'tar xz -C /data/git' < "$BACKUP/git-conflicts.tar.gz"
 fi
+
+echo "==> putting back CA certificates and PDF extensions"
+# --no-same-owner: they belong to whoever runs this, also when that is root.
+tar xzf "$BACKUP/admin-files.tar.gz" -C "$HERE" --no-same-owner
 
 # `up`, not `start`: it runs the migrations too, which a backup from an older version needs.
 echo "==> starting the installation"

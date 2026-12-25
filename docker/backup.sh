@@ -5,10 +5,11 @@
 #   database.dump             the database, in pg_dump's custom format, compressed with zstd
 #   project-files.tar.gz      every project's files and git history
 #   git-conflicts.tar.gz      pulls and branch switches that wait for a conflict to be resolved, if any
+#   admin-files.tar.gz        what you put in docker/git-ca/ and docker/pdf-extensions/
 #   env                       a copy of docker/.env
 #   SHA256SUMS                checksums, which restore.sh compares before it changes anything
 #
-# The four reference each other, so api, collab and git-worker are stopped while they are copied and
+# The database and the files reference each other, so api, collab and git-worker are stopped while they are copied and
 # started again afterwards, also when the backup fails. Nobody can edit in the meantime.
 #
 # THE FOLDER HOLDS SECRETS: `env` has every key and password of the installation. Only you can read it
@@ -28,7 +29,7 @@ export COMPOSE_FILE="${COMPOSE_FILE:-$HERE/docker-compose.prod.yml}"
 WRITERS=(api collab git-worker)
 
 case "${1:-}" in
-  -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
+  -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}"; exit 0 ;;
   -*) echo "unknown option: $1" >&2; exit 2 ;;
 esac
 [ $# -le 1 ] || { echo "usage: ./docker/backup.sh [folder]" >&2; exit 2; }
@@ -83,6 +84,11 @@ if with_files 'test -d /data/git/conflicts'; then
   echo "==> copying unfinished conflict resolutions"
   with_files 'tar cz -C /data/git conflicts' > "$partial/git-conflicts.tar.gz"
 fi
+# Certificates of your own CA and PDF extensions live beside the compose file, not in a volume. Both
+# folders come with the repository, so one that is missing is one somebody deleted.
+folders=()
+for folder in git-ca pdf-extensions; do [ ! -d "$HERE/$folder" ] || folders+=("$folder"); done
+tar czf "$partial/admin-files.tar.gz" -C "$HERE" --exclude=README.md --files-from <(printf '%s\n' "${folders[@]}")
 cp "$HERE/.env" "$partial/env"
 (cd "$partial" && sha256sum -- * > "$partial.sums" && mv "$partial.sums" SHA256SUMS)
 

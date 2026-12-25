@@ -221,17 +221,20 @@ export COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-co
 sql "INSERT INTO \"SystemSetting\" (key, value, \"updatedAt\") VALUES ('backup-check', 'kept', now())"
 files 'mkdir -p /data/storage/backup-check /data/git/conflicts/backup-check
   echo kept > /data/storage/backup-check/.file; echo kept > /data/git/conflicts/backup-check/file'
+echo kept > "$WORK/docker/git-ca/check.pem"; echo kept > "$WORK/docker/pdf-extensions/check.rb"
 bash "$WORK/docker/backup.sh" "$WORK/backups"
 backup="$(echo "$WORK"/backups/*)"
-[ "$(LC_ALL=C ls "$backup" | tr '\n' ' ')" = "SHA256SUMS database.dump env git-conflicts.tar.gz project-files.tar.gz " ] \
+[ "$(LC_ALL=C ls "$backup" | tr '\n' ' ')" = "SHA256SUMS admin-files.tar.gz database.dump env git-conflicts.tar.gz project-files.tar.gz " ] \
   || die "The backup holds: $(ls "$backup")"
 [ -z "$(find "$backup" -perm /077)" ] || die "Other users of the host can read the backup."
-compose exec -T postgres pg_restore -l < "$backup/database.dump" | grep -q "Compression: zstd" \
+listing="$(compose exec -T postgres pg_restore -l < "$backup/database.dump")"
+grep -q "Compression: zstd" <<<"$listing" \
   || die "The database backup is not compressed."
 [ "$(compose ps -q --status running api collab git-worker | wc -l)" = 3 ] || die "The backup left a service stopped."
 
 sql "UPDATE \"SystemSetting\" SET value = 'later' WHERE key = 'backup-check'; CREATE TABLE backup_check_later (id int)"
 files 'echo later > /data/storage/backup-check/.file; echo later > /data/storage/.later; rm -r /data/git/conflicts/backup-check'
+rm "$WORK/docker/git-ca/check.pem"; echo later > "$WORK/docker/pdf-extensions/check.rb"
 
 # Refused before anything changes: a damaged backup, and one whose Git tokens this installation cannot read.
 cp -r "$backup" "$WORK/damaged" && echo x >> "$WORK/damaged/project-files.tar.gz"
@@ -249,5 +252,7 @@ compose up -d --no-build --wait --wait-timeout 240 || die "The restored stack di
 [ -z "$(sql "SELECT to_regclass('backup_check_later')")" ] || die "A table made after the backup survived the restore."
 restored="$(files 'cat /data/storage/backup-check/.file /data/git/conflicts/backup-check/file; ls -A /data/storage | grep -c later; stat -c %u /data/storage/backup-check/.file' | tr '\n' ' ')"
 [ "$restored" = "kept kept 0 1000 " ] || die "The files were not restored: $restored"
+[ "$(cat "$WORK/docker/git-ca/check.pem" "$WORK/docker/pdf-extensions/check.rb" | tr '\n' ' ')" = "kept kept " ] \
+  || die "The CA certificates or PDF extensions were not restored."
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy and restores from a backup."
