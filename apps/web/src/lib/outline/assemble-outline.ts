@@ -1,4 +1,4 @@
-import { linePlaces } from '@asciidocollab/asciidoc-core';
+import type { LinePlace } from '@asciidocollab/asciidoc-core';
 import { assembleIncludes, type UnresolvedInclude } from '@/workers/assemble-includes';
 import { regionLines, withRenderGating } from '@/lib/asciidoc/region-scope';
 import { computeHeadingLevels, headingTitle } from '@/lib/codemirror/asciidoc-effective-levels';
@@ -66,11 +66,6 @@ const EMPTY_SCOPE: ReadonlyMap<string, string> = new Map();
 // polynomial). An empty value therefore yields `undefined`, normalized to '' by the caller.
 const ATTR_SET_RE = /^:([A-Za-z0-9][\w-]*):(?:[ \t]*(\S+(?:[ \t]+\S+)*))?[ \t]*$/;
 const ATTR_UNSET_RE = /^:([A-Za-z0-9][\w-]*)!:[ \t]*$/;
-// Verbatim/comment delimited-block fences whose bodies are NOT subject to attribute substitution:
-// listing (`----`), literal (`....`), passthrough (`++++`), and comment (`////`). A `:name:` line
-// inside one of these is literal text, not an attribute definition (mirrors `verbatimRanges` in
-// lib/asciidoc/extraction.ts). Capture group 1 is the delimiter token for length-sensitive closing.
-const VERBATIM_FENCE_RE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,})[ \t]*$/;
 
 /** Apply one attribute-definition line to a mutable scope (sets the value, or removes it on unset). */
 function applyAttributeLine(line: string, attributes: Map<string, string>): void {
@@ -89,12 +84,14 @@ function extractHeadingsFromText(
   scope: ReadonlyMap<string, string>,
   regionStart: ReadonlyMap<string, string>,
   inheritedOffset: number,
+  firstPlace: LinePlace,
   getProvenance: (lineNumber: number) => { sourceFileId: string; sourcePath: string; sourceLine: number; isOpenFile: boolean },
 ): SectionOutlineEntry[] {
   const entries: SectionOutlineEntry[] = [];
   const lines = documentText.split('\n');
-  // Regions and levels decide in document order from what is in effect at the top of the text.
-  const { inactive: inactiveLines, read } = regionLines(documentText, regionStart);
+  // Regions and levels decide in document order from what is in effect at the top of the text. An attribute
+  // entry in a verbatim or comment block, or in the middle of a paragraph, is text.
+  const { inactive: inactiveLines, read, literal, places } = regionLines(documentText, regionStart, firstPlace);
   // Index headings by 1-based line so each title can resolve against the attribute scope accumulated
   // up to that point as we walk the document in order.
   const headingByLine = new Map<number, ReturnType<typeof computeHeadingLevels>[number]>();
@@ -103,24 +100,9 @@ function extractHeadingsFromText(
   for (const info of computeHeadingLevels(documentText, inheritedOffset, undefined, regionStart)) headingByLine.set(info.line, info);
   // Working attribute scope, seeded with the inherited scope and extended in document order.
   const attributes = new Map(scope);
-  // Where each line stands: an attribute entry in the middle of a paragraph is text.
-  const places = linePlaces(lines, 'start');
-  // Tracks the delimiter token of the currently-open verbatim/comment block, or null when outside one.
-  let openVerbatimDelimiter: string | null = null;
   for (const [index, rawLine] of lines.entries()) {
     const lineNumber = index + 1;
     const active = !inactiveLines[lineNumber];
-    // Maintain verbatim-block state so attribute definitions inside listing/literal/passthrough/
-    // comment blocks (and `//` line comments) are treated as literal text, not real definitions.
-    // The underline of a two-line title is no fence.
-    const fence = headingByLine.get(index)?.underlined ? null : VERBATIM_FENCE_RE.exec(rawLine);
-    const insideVerbatim = openVerbatimDelimiter !== null;
-    if (insideVerbatim) {
-      if (fence && fence[1] === openVerbatimDelimiter) openVerbatimDelimiter = null;
-    } else if (fence) {
-      openVerbatimDelimiter = fence[1];
-    }
-    const isVerbatim = insideVerbatim || fence !== null;
     const info = headingByLine.get(lineNumber);
     if (info && active && !info.beyondMax && !info.discrete && info.effectiveLevel >= 0) {
       const rawTitle = headingTitle(rawLine, info);
@@ -138,7 +120,7 @@ function extractHeadingsFromText(
     // conditional branch's definitions don't apply, and a `:name:` inside a verbatim/comment block or
     // a `//` line comment is literal text), so later `{attr}` titles resolve to the value in effect.
     const content = read[lineNumber];
-    if (content !== null && !isVerbatim && places[index] !== 'text' && !rawLine.startsWith('//')) applyAttributeLine(content, attributes);
+    if (content !== null && !literal[lineNumber] && places[lineNumber] !== 'text') applyAttributeLine(content, attributes);
   }
   return entries;
 }
@@ -159,12 +141,15 @@ export function assembleOutline(input: AssembleOutlineInput): AssembledOutline {
   const fileStart = withRenderGating(input.inheritedAttributes ?? EMPTY_SCOPE, input.gatingAttributes);
   const rootStart = withRenderGating(EMPTY_SCOPE, input.gatingAttributes);
 
+  // An included file may go on with the document header or a paragraph of the file above it.
+  const isIncluded = rootPath !== null && rootPath !== openFilePath;
+
   // Current-file scope: extract headings from the open file only.
   const currentFileOutline = (): AssembledOutline => {
     const content = readFile(openFilePath);
     const entries = content === null
       ? []
-      : extractHeadingsFromText(content, scope, fileStart, 0, (line) => ({
+      : extractHeadingsFromText(content, scope, fileStart, 0, isIncluded ? 'unknown' : 'start', (line) => ({
           sourceFileId: openFileId,
           sourcePath: openFilePath,
           sourceLine: line,
@@ -190,7 +175,7 @@ export function assembleOutline(input: AssembleOutlineInput): AssembledOutline {
 
   // Full scope: extract headings over the assembled text with provenance from the source map.
   const rootFileId = fileIdForPath(rootPath);
-  const entries = extractHeadingsFromText(content, scope, rootStart, 0, (assembledLine) => {
+  const entries = extractHeadingsFromText(content, scope, rootStart, 0, 'start', (assembledLine) => {
     const entry = lineToSource[assembledLine - 1];
     if (entry === undefined) {
       return { sourceFileId: openFileId, sourcePath: openFilePath, sourceLine: assembledLine, isOpenFile: true };

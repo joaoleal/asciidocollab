@@ -37,10 +37,10 @@ export function keepsBlockAttributes(line: string): boolean {
 const BLOCK_MACRO_RE = /^(?:(?:image|video|audio)::[^\s[][^[]*|toc::|include::[^\s[][^[]*)\[.*\][ \t]*$/;
 
 /** The style an attribute line names; a later line's replaces it. */
-const STYLE_RE = /^\[([A-Za-z][\w-]*)(?=[\],.#%])/;
+export const STYLE_RE = /^\[([A-Za-z][\w-]*)(?=[\],.#%])/;
 
 /** The styles that make the paragraph below one block, whatever its lines look like. */
-const PARAGRAPH_STYLES = new Set(['source', 'listing', 'literal', 'verse']);
+export const PARAGRAPH_STYLES = new Set(['source', 'listing', 'literal', 'verse']);
 
 /** Follows a document line by line and tells the lines a list item holds from those after every list. */
 export class ListScope {
@@ -49,6 +49,15 @@ export class ListScope {
   private isUnderTerm = false;
   /** Whether an attribute line above makes the next block a paragraph even where a list marker opens it. */
   private isParagraphNext = false;
+
+  /**
+   * A follower of its own that starts where this one is.
+   *
+   * @returns A follower whose reading leaves this one where it is.
+   */
+  copy(): ListScope {
+    return Object.assign(new ListScope(), this);
+  }
 
   /**
    * Take the next line outside every delimited block in.

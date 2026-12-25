@@ -277,7 +277,7 @@ describe('030 — heading = marker recedes via cm-ad-heading-marker', () => {
 
 describe('asciidocHeadingLevels — a region opened inside a verbatim block', () => {
   test('gates the :leveloffset: below it, as the preprocessor reads the directive there', () => {
-    const view = mount('----\nifdef::backend-pdf[]\n----\n:leveloffset: +1\nendif::[]\n\n== After');
+    const view = mount('----\nifdef::backend-pdf[]\n----\n:leveloffset: +1\nendif::[]\n----\n\n== After');
     expect(lineClasses(view).at(-1)).toBe('cm-line cm-ad-h1');
   });
   test('reads no region inside a comment block', () => {

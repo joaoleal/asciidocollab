@@ -9,11 +9,12 @@
  */
 import type { DocumentOrderEvent } from '../types';
 import { substitutePathAttributes } from '../attribute-substitution';
-import { conditionalLineKind, ConditionalRegionStack, singleLineConditional } from '../conditional-regions';
+import { conditionalLineKind, ConditionalRegionStack, singleLineConditional, type SingleLineConditional } from '../conditional-regions';
 import { gatingScope } from '../render-intrinsics';
 import { ATTR_ENTRY_LINE_RE, INLINE_SET_RE, INCLUDE_RE, VALUE_CONTINUATION_RE, SOFT_SET_SUFFIX } from './grammar';
-import { linePlaces, type LinePlace } from './paragraph-scope';
-import { verbatimRanges, directivelessRanges, isInRanges, type TextSpan } from './text-ranges';
+import { LineScope } from './line-scope';
+import type { LinePlace } from './paragraph-scope';
+import { isInRanges, type TextSpan } from './text-ranges';
 
 /**
  * The one attribute whose resolved VALUE is owned exclusively by `level-offset.ts` (it is
@@ -76,18 +77,18 @@ interface AttributeEntrySpan {
  * the grammar's {@link ATTR_ENTRY_LINE_RE}.
  *
  * @param content - The file's full text.
- * @param verbatim - The already-computed verbatim/comment ranges, so callers that have them do not re-scan.
  * @returns One entry per attribute-entry line, in document order.
  */
-function attributeEntrySpans(content: string, verbatim: readonly TextSpan[]): AttributeEntrySpan[] {
+function attributeEntrySpans(content: string): AttributeEntrySpan[] {
   const entries: AttributeEntrySpan[] = [];
   const lines = content.split('\n');
-  const places = linePlaces(lines);
+  const scope = new LineScope();
   let cursor = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const start = cursor;
     cursor += lines[index].length + 1;
-    if (places[index] === 'text' || isInRanges(start, verbatim)) continue;
+    const { place, isLiteral } = scope.read(lines[index]);
+    if (place === 'text' || isLiteral) continue;
     const held = singleLineConditional(lines[index]);
     const from = start + (held?.start ?? 0);
     let to = held === null ? cursor : from + held.text.length;
@@ -102,6 +103,7 @@ function attributeEntrySpans(content: string, verbatim: readonly TextSpan[]): At
     while (VALUE_CONTINUATION_RE.test(raw) && index + 1 < lines.length) {
       raw = raw.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + lines[index + 1].trim();
       index += 1;
+      scope.read(lines[index]);
       cursor += lines[index].length + 1;
       to = cursor;
     }
@@ -113,11 +115,10 @@ function attributeEntrySpans(content: string, verbatim: readonly TextSpan[]): At
 /**
  * Character spans occupied by attribute-entry VALUES (`:name: value`, including any `\`-continuation
  * lines), excluding entries inside verbatim/comment blocks. A `{set:}`/`include::` that falls inside
- * such a span is value TEXT, not a document-order directive, so body scans skip it. The caller passes
- * the already-computed verbatim ranges to avoid re-scanning.
+ * such a span is value TEXT, not a document-order directive, so body scans skip it.
  */
-export function attributeEntryValueRanges(content: string, verbatim: readonly TextSpan[]): TextSpan[] {
-  return attributeEntrySpans(content, verbatim)
+export function attributeEntryValueRanges(content: string): TextSpan[] {
+  return attributeEntrySpans(content)
     .filter((entry) => entry.isSet) // an unset carries no value, so it spans nothing a body scan may skip
     .map((entry) => entry.span);
 }
@@ -138,7 +139,7 @@ export function attributeEntryValueRanges(content: string, verbatim: readonly Te
  * @returns The entry spans in document order (non-overlapping, ascending).
  */
 export function attributeEntryLineRanges(content: string): TextSpan[] {
-  return attributeEntrySpans(content, verbatimRanges(content)).map((entry) => entry.span);
+  return attributeEntrySpans(content).map((entry) => entry.span);
 }
 
 /** An `include::` directive of a file, and whether what it brings is shown as it is. */
@@ -171,17 +172,59 @@ export function includeDirectives(
     const start = cursor;
     cursor += line.length + 1;
     if (!line.includes('include::')) continue;
-    const held = singleLineConditional(line);
-    for (const match of (held?.text ?? line).matchAll(INCLUDE_RE)) {
-      // The match tells where it stands in the file, not in the line.
-      match.index += start + (held?.start ?? 0);
-      if (isInRanges(match.index, directiveless)) continue;
-      const inVerbatim = isInRanges(match.index, verbatim);
-      if ((inVerbatim || held !== null) && !match[0].startsWith('include')) continue;
-      directives.push({ match, verbatim: inVerbatim });
-    }
+    if (isInRanges(start, directiveless)) continue;
+    directives.push(...includesOnLine(line, start, singleLineConditional(line), isInRanges(start, verbatim)));
   }
   return directives;
+}
+
+/** {@link includeDirectives} for one line outside a comment block, which starts at `start` and may hold its content in a conditional. */
+function includesOnLine(line: string, start: number, held: SingleLineConditional | null, isVerbatim: boolean): IncludeDirective[] {
+  const directives: IncludeDirective[] = [];
+  for (const match of (held?.text ?? line).matchAll(INCLUDE_RE)) {
+    if ((isVerbatim || held !== null) && !match[0].startsWith('include')) continue;
+    // The match tells where it stands in the file, not in the line.
+    match.index += start + (held?.start ?? 0);
+    directives.push({ match, verbatim: isVerbatim });
+  }
+  return directives;
+}
+
+/** What a walk decides the conditional regions of a file with, as it follows the events. */
+export interface RegionDecisions {
+  /**
+   * Whether the render reads the lines from the last event on.
+   *
+   * @returns `true` when every region open there is read.
+   */
+  isActive(): boolean;
+}
+
+/** A walk that decides the conditional regions of a file itself, given its events. */
+export interface RegionWalk extends RegionDecisions {
+  /**
+   * Takes one event in.
+   *
+   * @param event - The file's next event, in document order.
+   */
+  readonly apply: (event: WalkEvent) => void;
+}
+
+/** How {@link documentOrderEvents} reads a file; by default as a file on its own whose regions all count. */
+export interface FileReading {
+  /**
+   * Tells after each `region-open` and `region-close` event whether the render reads on. The caller must take
+   * an event in before it asks for the next one: a fence in a region the render skips is then none for the
+   * lines below it. Without it, the lines of every region count.
+   */
+  readonly regions?: RegionDecisions;
+  /** True when the file is shown as it is, by an include in a listing: it then has include and region events alone. */
+  readonly isVerbatim?: boolean;
+  /**
+   * Where the first line of the file stands: as the include that brings it tells, or a block's start for the
+   * main document. By default a file on its own, which says less.
+   */
+  readonly firstPlace?: LinePlace;
 }
 
 /**
@@ -198,101 +241,94 @@ export function includeDirectives(
  * where the render shows what they bring as it is. A single-line conditional gives a region that holds what
  * its content sets or includes, so a walk that follows regions applies it only where the render reads it.
  *
+ * Lines are read in the pass that asks `regions` for each decision, as Asciidoctor finds blocks only in the
+ * lines it keeps. The lines of a region the render skips have events too, as if it read them, for a walk that
+ * looks inside; other walks leave out what comes while `regions` is not active.
+ *
  * @param content - The file's full text.
- * @param isVerbatim - True when the file itself is shown as it is, by an include in a listing: it then
- *   has include and region events alone.
- * @param firstPlace - Where the first line of the file stands: as the include that brings it tells, or
- *   a block's start for the main document. By default a file on its own, which says less.
+ * @param reading - How the file is read.
  * @returns The events, in document order.
  */
-export function documentOrderEvents(content: string, isVerbatim = false, firstPlace: LinePlace = 'unknown'): WalkEvent[] {
-  if (isVerbatim && !content.includes('include::')) return [];
-  const events: WalkEvent[] = [];
-
+export function* documentOrderEvents(content: string, { regions, isVerbatim = false, firstPlace }: FileReading = {}): Generator<WalkEvent, undefined> {
+  if (isVerbatim && !content.includes('include::')) return;
   // Verbatim/comment regions (listing/literal/passthrough/comment blocks + `//` lines): an
   // attribute-looking line or `{set:}` INSIDE one is literal sample text, so a code sample documenting
   // AsciiDoc cannot pollute scope. The preprocessor still reads the conditional and include directives
-  // there, before any block is parsed, except in a comment block.
-  const verbatim = isVerbatim ? [{ from: 0, to: content.length + 1 }] : verbatimRanges(content);
-  const directiveless = isVerbatim ? [] : directivelessRanges(content, verbatim);
-
-  // Attribute ENTRIES, scanned per line so wrapping continuation and unset are expressible.
-  // Character ranges consumed as `\`-continuation lines of a wrapped value: a directive-looking line
-  // (an `include::` or `{set:}`) that is actually the continuation of an attribute value is value
-  // TEXT, not a directive, so the body scans below must skip any match that starts inside one.
-  const consumed: TextSpan[] = [];
-  let cursor = 0;
+  // there, before any block is parsed, except in a comment block. A file shown as it is has no blocks.
+  const scope = isVerbatim ? null : new LineScope(firstPlace);
+  const inlineSets = isVerbatim ? [] : [...content.matchAll(INLINE_SET_RE)];
+  let nextSet = 0;
   const lines = content.split('\n');
-  const places = isVerbatim ? [] : linePlaces(lines, firstPlace);
-  const includePlaces = new Map<number, LinePlace>();
+  let cursor = 0;
   for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     const start = cursor;
-    cursor += lines[index].length + 1;
-    const inVerbatim = isInRanges(start, verbatim);
+    cursor += line.length + 1;
     // Conditional region boundaries are document-order events too, so include-gating sees them
     // interleaved with the attribute state. A single-line `ifdef::name[text]` content form opens and
     // closes its region around its own content, so it never gates the lines below it.
-    const isDirectiveless = inVerbatim && isInRanges(start, directiveless);
-    const condKind = isDirectiveless ? null : conditionalLineKind(lines[index]);
-    if (condKind === 'endif') {
-      events.push({ kind: 'region-close', pos: start });
+    const condKind = scope?.readsDirectives() === false ? null : conditionalLineKind(line);
+    if (condKind !== null) {
+      yield condKind === 'endif' ? { kind: 'region-close', pos: start } : { kind: 'region-open', pos: start, line };
+      if (regions !== undefined) scope?.follow(regions.isActive());
+      scope?.read(line);
       continue;
     }
-    if (condKind === 'opener') {
-      events.push({ kind: 'region-open', pos: start, line: lines[index] });
-      continue;
-    }
-    const held = isDirectiveless ? null : singleLineConditional(lines[index]);
-    const text = held?.text ?? lines[index];
+    const isDirectiveless = scope?.isInComment() === true;
+    const held = isDirectiveless ? null : singleLineConditional(line);
+    if (held !== null) yield { kind: 'region-open', pos: start, line: held.opener, isLine: true };
+    const { place, isLiteral } = scope?.read(line, regions?.isActive()) ?? { place: 'unknown', isLiteral: true };
+    const text = held?.text ?? line;
     const textStart = start + (held?.start ?? 0);
-    if (held !== null) {
-      events.push(
-        { kind: 'region-open', pos: start, line: held.opener, isLine: true },
-        { kind: 'region-close', pos: textStart + text.length },
-      );
+    // In a verbatim/comment block or a paragraph an entry is literal text.
+    const entry = isLiteral || place === 'text' ? null : ATTR_ENTRY_LINE_RE.exec(text);
+    if (entry === null) {
+      if (!isDirectiveless && line.includes('include::')) {
+        for (const { match } of includesOnLine(line, start, held, isLiteral)) {
+          yield { kind: 'include', pos: match.index ?? 0, match, place, ...(isLiteral ? { verbatim: true } : {}) };
+        }
+      }
+    } else {
+      let value: string | null = null;
+      if (entry[2] !== undefined) {
+        // A set entry: join `\`-continued lines into a single value. An `include::` on a continuation line is
+        // value TEXT, not a directive. The raw value (soft-set `@` marker still attached) is carried through;
+        // precedence is applied in applyAttributeEvent.
+        value = entry[2];
+        while (VALUE_CONTINUATION_RE.test(value) && index + 1 < lines.length) {
+          index += 1;
+          value = value.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + lines[index].trim();
+          scope?.read(lines[index]);
+          cursor += lines[index].length + 1;
+        }
+        value = value.trimEnd();
+      }
+      yield { kind: 'attribute', pos: textStart, name: (entry[1] ?? entry[3] ?? entry[4]).toLowerCase(), value };
     }
-    if (lines[index].includes('include::')) includePlaces.set(textStart, places[index]);
-    if (inVerbatim || places[index] === 'text') continue; // inside a verbatim/comment block or a paragraph — literal text
-    const match = ATTR_ENTRY_LINE_RE.exec(text);
-    if (match === null) continue;
-    const unsetName = match[3] ?? match[4];
-    if (unsetName !== undefined) {
-      events.push({ kind: 'attribute', pos: textStart, name: unsetName.toLowerCase(), value: null });
-      continue;
+    // Inline `{set:}` assignments, but for those in a value or a verbatim block.
+    for (; nextSet < inlineSets.length && inlineSets[nextSet].index < cursor; nextSet += 1) {
+      const { index: pos, 1: name, 2: value = null } = inlineSets[nextSet];
+      if (!isLiteral && entry?.[2] === undefined) yield { kind: 'inline-set', pos, name: name.toLowerCase(), value };
     }
-    // A set entry: join `\`-continued lines into a single value. The ENTIRE entry span — the first
-    // line's value AND any continuation lines — is value TEXT, so it is marked `consumed`: a
-    // `{set:}`/`include::` appearing inside an attribute value is not a document-order directive and
-    // must not be double-counted by the body scans below.
-    let raw = match[2];
-    while (VALUE_CONTINUATION_RE.test(raw) && index + 1 < lines.length) {
-      raw = raw.replace(VALUE_CONTINUATION_RE, '').trimEnd() + ' ' + lines[index + 1].trim();
-      index += 1;
-      cursor += lines[index].length + 1;
+    if (held !== null) yield { kind: 'region-close', pos: textStart + text.length };
+  }
+}
+
+/**
+ * Follows the events of a file up to one position after another, for a reader that asks what holds at each.
+ *
+ * @param events - The events of {@link documentOrderEvents}, which this alone takes.
+ * @param apply - Takes each event in before the next is read.
+ * @returns A step that takes in every event before a position, which must not be less than the last one's.
+ */
+export function eventsBefore(events: Generator<WalkEvent, undefined>, apply: (event: WalkEvent) => void): (position: number) => void {
+  let next = events.next();
+  return (position) => {
+    while (next.value !== undefined && next.value.pos < position) {
+      apply(next.value);
+      next = events.next();
     }
-    consumed.push({ from: textStart, to: cursor });
-    // The raw value (soft-set `@` marker still attached) is carried through; precedence is applied
-    // in applyAttributeEvent (a `value@` is an overridable default; a plain entry is a normal set).
-    events.push({ kind: 'attribute', pos: textStart, name: match[1].toLowerCase(), value: raw.trimEnd() });
-  }
-
-  const inConsumedValue = (pos: number): boolean => consumed.some((range) => pos >= range.from && pos < range.to);
-  const skip = (pos: number): boolean => inConsumedValue(pos) || isInRanges(pos, verbatim);
-
-  // Inline `{set:}` assignments anywhere in the body, excluding those inside a wrapped value
-  // or a verbatim block.
-  for (const match of content.matchAll(INLINE_SET_RE)) {
-    if (skip(match.index ?? 0)) continue;
-    const value = match[2] === undefined ? null : match[2];
-    events.push({ kind: 'inline-set', pos: match.index ?? 0, name: match[1].toLowerCase(), value });
-  }
-
-  for (const { match, verbatim: isShown } of includeDirectives(content, verbatim, directiveless)) {
-    const pos = match.index ?? 0;
-    if (inConsumedValue(pos)) continue;
-    events.push({ kind: 'include', pos, match, place: includePlaces.get(pos) ?? 'unknown', ...(isShown ? { verbatim: true } : {}) });
-  }
-  return events.toSorted((a, b) => a.pos - b.pos);
+  };
 }
 
 /**
@@ -407,11 +443,20 @@ export function ownAttributeFold(attributes: Map<string, string>, start: Readonl
 /**
  * Apply a file's OWN attribute events (set/unset/inline-set, in document order) on top of a seeded
  * scope (its inherited context), honoring soft-set/unset precedence. Returns the resulting name →
- * value map. `start` decides conditions only, as {@link ownAttributeFold} tells.
+ * value map. `start` decides conditions only, as {@link ownAttributeFold} tells. `render`, a walk that decides
+ * the regions as the render does, says which fences count; without it all do.
  */
-export function applyOwnAttributes(content: string, seed: ReadonlyMap<string, string>, start?: ReadonlyMap<string, string> | null): Map<string, string> {
+export function applyOwnAttributes(
+  content: string,
+  seed: ReadonlyMap<string, string>,
+  start?: ReadonlyMap<string, string> | null,
+  render?: RegionWalk,
+): Map<string, string> {
   const attributes = new Map(seed);
   const apply = ownAttributeFold(attributes, start);
-  for (const event of documentOrderEvents(content)) apply(event);
+  for (const event of documentOrderEvents(content, { regions: render })) {
+    render?.apply(event);
+    apply(event);
+  }
   return attributes;
 }

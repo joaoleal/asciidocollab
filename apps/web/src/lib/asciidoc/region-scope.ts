@@ -1,4 +1,4 @@
-import { applyLineAttributes, directivelessRanges, flatGatingScope, lineAsRead, linePlaces, verbatimRanges } from '@asciidocollab/asciidoc-core';
+import { applyLineAttributes, flatGatingScope, lineAsRead, LineScope, type LinePlace } from '@asciidocollab/asciidoc-core';
 import { ConditionalRegionStack } from './conditional-regions';
 import { RENDER_INTRINSIC_ATTRIBUTES } from './render-intrinsics';
 
@@ -39,48 +39,51 @@ export interface RegionLines {
    * or the line itself. Null for a directive, and for what a region or a conditional skips.
    */
   readonly read: ReadonlyArray<string | null>;
+  /** True for a line in a listing, literal, passthrough or comment block, its fences included, and for a comment line. */
+  readonly literal: readonly boolean[];
+  /** Where each line stands to the text above it: an attribute entry at `text` is text. */
+  readonly places: readonly LinePlace[];
 }
 
 /**
  * Which lines of a file the render skips with their conditional region, decided in document order as
  * Asciidoctor decides them: each region against the attributes in effect where it opens, so an
  * attribute the file sets below a region does not decide it, and one a skipped region sets applies
- * nowhere. Directives count on every line, as the preprocessor reads them before any block, except
- * inside a comment block, which it skips; an attribute entry inside a verbatim block, a `//` comment
- * or a paragraph is text.
+ * nowhere, nor does a block fence. Directives count on every line, as the preprocessor reads them before any
+ * block, except inside a comment block, which it skips; an attribute entry inside a verbatim block, a `//`
+ * comment or a paragraph is text.
  *
  * @param text - The file's full text.
  * @param start - The attributes in effect at the top of the file: what it inherits, over
  *   {@link withRenderGating}'s renderer attributes and render options.
- * @returns The skipped and the directive lines, and what the render reads of each line.
+ * @param place - Where the first line stands; by default the file may go on with the text of another.
+ * @returns The skipped and the directive lines, what the render reads of each line, and where each stands.
  */
-export function regionLines(text: string, start: ReadonlyMap<string, string>): RegionLines {
+export function regionLines(text: string, start: ReadonlyMap<string, string>, place: LinePlace = 'unknown'): RegionLines {
   const lines = text.split('\n');
   const inactive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
   const directive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
   const read: Array<string | null> = Array.from({ length: lines.length + 1 }, () => null);
-  const verbatim = verbatimRanges(text);
-  const places = linePlaces(lines);
-  const directiveless = directivelessRanges(text, verbatim);
+  const literal: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
+  const places: LinePlace[] = Array.from({ length: lines.length + 1 }, () => 'unknown');
+  const scope = new LineScope(place);
   const attributes = new Map(start);
   const conditionScope = flatGatingScope(attributes);
   const stack = new ConditionalRegionStack();
-  let cursor = 0;
-  let span = 0;
-  let comment = 0;
   for (const [index, line] of lines.entries()) {
-    while (span < verbatim.length && verbatim[span].to <= cursor) span += 1;
-    while (comment < directiveless.length && directiveless[comment].to <= cursor) comment += 1;
+    const number = index + 1;
     // The preprocessor reads directives on every line, a verbatim block's included, but skips a comment
     // block whole; an entry in either is text.
-    const inComment = comment < directiveless.length && directiveless[comment].from <= cursor;
-    directive[index + 1] = !inComment && stack.applyLine(line, conditionScope) !== null;
-    const literal = (span < verbatim.length && verbatim[span].from <= cursor) || line.trimStart().startsWith('//');
-    if (!directive[index + 1] && stack.isActive()) read[index + 1] = inComment ? line : lineAsRead(line, conditionScope);
-    const content = read[index + 1];
-    if (!literal && content !== null) applyLineAttributes(content, attributes, places[index] === 'text');
-    inactive[index + 1] = !stack.isActive();
-    cursor += line.length + 1;
+    const readsDirectives = scope.readsDirectives();
+    directive[number] = readsDirectives && stack.applyLine(line, conditionScope) !== null;
+    if (directive[number]) scope.follow(stack.isActive());
+    if (!directive[number] && stack.isActive()) read[number] = readsDirectives ? lineAsRead(line, conditionScope) : line;
+    const content = read[number];
+    const standing = scope.read(line, content !== null);
+    literal[number] = standing.isLiteral;
+    places[number] = standing.place;
+    if (!standing.isLiteral && content !== null) applyLineAttributes(content, attributes, standing.place === 'text');
+    inactive[number] = !stack.isActive();
   }
-  return { inactive, directive, read };
+  return { inactive, directive, read, literal, places };
 }

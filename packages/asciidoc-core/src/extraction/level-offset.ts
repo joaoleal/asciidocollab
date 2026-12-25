@@ -246,7 +246,7 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
     // include graph, so gating, `\`-continuation joining, and verbatim skipping cannot diverge.
     const conditionals = new ConditionalRegionStack();
     const conditionScope = flatGatingScope(context.attributes);
-    for (const event of documentOrderEvents(content, false, start)) {
+    for (const event of documentOrderEvents(content, { regions: conditionals, firstPlace: start })) {
       if (event.kind === 'region-open') {
         conditionals.open(event.line, conditionScope);
         continue;

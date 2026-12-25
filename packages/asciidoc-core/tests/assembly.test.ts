@@ -1127,6 +1127,26 @@ describe('assembleIncludes reads no directive in a comment block', () => {
     expect(assemble(`:name: a\n\n////\n${line}\n////\n\ninclude::{name}.adoc[]`).content).toContain('AAA');
   });
 
+  it('keeps an open block styled as a comment as written', () => {
+    const comment = '[comment.note]\n.Why\n[#id]\n\n--\n:name: b\n:leveloffset: 2\nifdef::nope[]\ninclude::missing.adoc[]\n--';
+    const { content, unresolved } = assemble(`:name: a\n\n${comment}\n\ninclude::{name}.adoc[leveloffset=+1]`);
+    expect(content).toBe(`:name: a\n\n${comment}\n\n:leveloffset: 1\nAAA\n\n:leveloffset: 0`);
+    expect(unresolved).toEqual([]);
+  });
+
+  it.each([
+    ['another style replaces that of a comment', '[comment]\n[abstract]'],
+    ['a paragraph takes it', '[comment]\nNote\n'],
+    ['a paragraph right under a styled one takes it', '[source]\nputs 1\n[comment]\nNote\n'],
+    ['it is text of a list item', '* item\n[comment]'],
+    ['it is the author line', '= Guide\n[comment]'],
+    ['it is a line of a sample', '[source]\nputs 1\n[comment]\n'],
+    ['it is text of an item of a styled list', '[options="compact"]\n* item\n[comment]\n'],
+    ['another block holds it', '====\n[comment]'],
+  ])('an entry and an include in an open block count where %s', (_name, above) => {
+    expect(assemble(`${above}\n--\n:name: a\n\ninclude::{name}.adoc[]\n--`).content).toContain('AAA');
+  });
+
   it('an offset in a comment moves nothing', () => {
     const { content } = assemble('////\n:leveloffset: 2\n////\n\ninclude::a.adoc[leveloffset=+1]');
     expect(content).toBe('////\n:leveloffset: 2\n////\n\n:leveloffset: 1\nAAA\n\n:leveloffset: 0');

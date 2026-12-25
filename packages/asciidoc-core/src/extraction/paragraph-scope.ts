@@ -2,10 +2,8 @@
  * Which lines go on with a paragraph. Asciidoctor reads attribute entries only between blocks, so a line
  * like `:name: value` right under text is text too.
  */
-import { conditionalLineKind, INCLUDE_LINE_RE, singleLineConditional } from '../conditional-regions';
 import { BLOCK_ATTRIBUTES_RE, VALUE_CONTINUATION_RE, isTermLine } from './grammar';
 import { setextTitleLevel } from './headings';
-import { TAG_MARKER_RE } from './include-selectors';
 
 /** The opening fence of a block whose lines are no text of the document; group 1 is its closing one, but for Markdown code. */
 const VERBATIM_FENCE_RE = /^(?:(-{4,}|\.{4,}|\+{4,}|\/{4,})|```[^`]*)$/;
@@ -81,6 +79,13 @@ export class ParagraphScope {
     this.isWrapped = false;
   }
 
+  /** Takes in the end of a listing, literal, passthrough or comment block that no fence of its own closed. */
+  endBlock(): void {
+    if (this.closing === null) return;
+    this.closing = null;
+    this.place = 'start';
+  }
+
   /**
    * Takes in a line the render reads or skips. Where the lines below stand is known only when it is the
    * same either way, as it is around an attribute entry.
@@ -140,31 +145,4 @@ export class ParagraphScope {
 /** Whether an entry may count right under a line of text: the term of a description list, or an empty table cell. */
 function mayEndInBlockStart(line: string): boolean {
   return isTermLine(line) || line.endsWith('|');
-}
-
-/**
- * Where each line of a file stands, whatever its includes bring and whichever of its conditional regions
- * the render shows.
- *
- * @param lines - The lines of the file.
- * @param start - Where the first line stands. A file on its own may go on with the header of a document
- *   that includes it, so by default its first block is not certain to be a paragraph.
- * @returns For each line, its place, which the content of a single-line conditional shares; an attribute
- *   entry at `text` is text.
- */
-export function linePlaces(lines: readonly string[], start: LinePlace = 'unknown'): LinePlace[] {
-  const scope = new ParagraphScope(start);
-  return lines.map((line, index) => {
-    const place = scope.nextPlace();
-    const kind = conditionalLineKind(line);
-    const held = singleLineConditional(line);
-    // An include may take a tagged part without the text above it.
-    const isUnknown = kind === 'endif' || INCLUDE_LINE_RE.test(held?.text ?? line) || TAG_MARKER_RE.test(line);
-    if (isUnknown) scope.readUnknown();
-    else if (held !== null) scope.readOptional(held.text);
-    // The lines of a region count only where the render reads it, so its opening line changes nothing.
-    // Asciidoctor strips the byte order mark a file may start with.
-    else if (kind === null) scope.read(index === 0 ? line.replace(/^\uFEFF/, '') : line);
-    return place;
-  });
 }

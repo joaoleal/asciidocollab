@@ -1,5 +1,6 @@
 import { BLOCK_ATTRIBUTES_RE, isListItemLine } from '../extraction/grammar';
 import { setextTitleLevel } from '../extraction/headings';
+import { STYLE_RE } from '../extraction/list-scope';
 import { ParagraphScope, type LinePlace } from '../extraction/paragraph-scope';
 
 /** Every line that opens a delimited block; group 1 closes a Markdown code block, whatever its language. */
@@ -63,6 +64,10 @@ export class TopLevelBlocks {
   private underTerm = false;
   /** Block attributes stand above that may make the next paragraph verbatim. */
   private styled = false;
+  /** The style above makes the next open block a comment. */
+  private isCommentNext = false;
+  /** The paragraph the last line belongs to is a list item's. */
+  private inItem = false;
   /** A `+` stands above, which may join the next block to a list item. */
   private joined = false;
   /** Under a document title, up to a blank line, where a fence may be the author line. */
@@ -113,7 +118,8 @@ export class TopLevelBlocks {
   commentEnd(lines: readonly string[], index: number): number {
     const line = lines[index].trimEnd();
     const isKnown = !this.lost && this.closing === null && !this.joined && !this.wraps && this.paragraph !== 'opaque';
-    if (!isKnown || !COMMENT_FENCE_RE.test(line)) return -1;
+    const isComment = COMMENT_FENCE_RE.test(line) || (this.isCommentNext && line === '--');
+    if (!isKnown || !isComment) return -1;
     for (let at = index + 1; at < lines.length; at += 1) if (lines[at].trimEnd() === line) return at;
     return -1;
   }
@@ -174,6 +180,7 @@ export class TopLevelBlocks {
   /** Ends the paragraph where the next line opens a block of its own. */
   private startBlock(): void {
     this.paragraph = 'none';
+    this.inItem = false;
     this.atBlockStart = true;
     this.mayBeTitle = false;
   }
@@ -193,6 +200,7 @@ export class TopLevelBlocks {
     this.joined = false;
     // Block attributes above a comment are those of the block below it.
     this.styled = this.styled && isComment;
+    this.isCommentNext = this.isCommentNext && isComment;
   }
 
   /** Moves past a line that is neither blank, nor a fence, nor the underline of a title. */
@@ -209,8 +217,12 @@ export class TopLevelBlocks {
       this.atBlockStart = this.atBlockStart && this.paragraph === 'none';
       if (this.paragraph === 'ordinary') this.paragraph = 'none';
       this.styled = this.styled || !ORDINARY_ATTRIBUTES_RE.test(line);
+      // Right under a document title, the line is its author, and in a list item or a sample, text.
+      const isText = this.inHeader || this.inItem || this.paragraph === 'opaque';
+      this.isCommentNext = !isText && (STYLE_RE.exec(line)?.[1] ?? (this.isCommentNext ? 'comment' : '')) === 'comment';
     } else if (this.paragraph !== 'none') {
       this.underTerm = BARE_TERM_RE.test(line);
+      this.isCommentNext = false;
     } else if (!METADATA_LINE_RE.test(line)) {
       this.startParagraph(line);
       this.underTerm = BARE_TERM_RE.test(line);
@@ -231,7 +243,9 @@ export class TopLevelBlocks {
       this.paragraph = 'ordinary';
       this.mayBeTitle = isOwnBlock && !isItem && !this.inHeader;
     }
+    this.inItem = isItem;
     this.styled = false;
+    this.isCommentNext = false;
     this.joined = false;
   }
 }

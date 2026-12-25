@@ -8,11 +8,13 @@
  */
 import type { ResolvedAttributeScope } from '../types';
 import { ATTR_REF_RE, ATTR_DEF_VALUE_RE } from './grammar';
-import { verbatimRanges, isInRanges } from './text-ranges';
-import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, ownAttributeFold, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type WalkEvent } from './document-order';
+import { verbatimRanges, isCommentStyle, isInRanges } from './text-ranges';
+import { documentOrderEvents, eventsBefore, applyAttributeEvent, applyOwnAttributes, ownAttributeFold, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type RegionDecisions, type RegionWalk, type WalkEvent } from './document-order';
 import { includedLines } from './level-offset';
+import { IncludedPart } from './included-part';
+import { blocksDependOnRegions, LineScope } from './line-scope';
 import type { LinePlace } from './paragraph-scope';
-import { ConditionalRegionStack } from '../conditional-regions';
+import { conditionalLineKind, ConditionalRegionStack } from '../conditional-regions';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { buildIncludeGraphWithInheritance } from './include-graph';
 import { gatingScope } from '../render-intrinsics';
@@ -34,14 +36,14 @@ interface ProjectScopeArguments {
 
 /**
  * The attributes a file inherits at its FIRST include point from the root — the seed its own
- * definitions apply on top of. Empty for a standalone document or the root file itself (neither
+ * definitions apply on top of — and the names its includers unset above that point. Empty for a standalone document or the root file itself (neither
  * inherits anything). Confined to active conditional branches via the include-graph gating seed.
  */
-function inheritedAttributeSeed(arguments_: ProjectScopeArguments): ReadonlyMap<string, string> {
+function inheritedAttributeSeed(arguments_: ProjectScopeArguments): { seed: ReadonlyMap<string, string>; unsets: ReadonlySet<string> } {
   const { rootFileId, fileId, readContent, resolveInclude, seedAttributes } = arguments_;
-  if (rootFileId === null || fileId === rootFileId) return new Map();
-  const { inheritedAttributes } = buildIncludeGraphWithInheritance(rootFileId, readContent, resolveInclude, seedAttributes);
-  return inheritedAttributes.get(fileId) ?? new Map();
+  if (rootFileId === null || fileId === rootFileId) return { seed: new Map(), unsets: new Set() };
+  const { inheritedAttributes, inheritedUnsets } = buildIncludeGraphWithInheritance(rootFileId, readContent, resolveInclude, seedAttributes);
+  return { seed: inheritedAttributes.get(fileId) ?? new Map(), unsets: inheritedUnsets.get(fileId) ?? new Set() };
 }
 
 /**
@@ -88,10 +90,12 @@ export function extractAttributeDefinitions(content: string): Array<{ name: stri
  * @param start - The attributes in effect at the top of the file. They decide which single-line
  *   conditionals count and are not part of the result. Defaults to none. With null,
  *   none counts: a render that starts the file with the result reads them itself.
+ * @param document - What the render starts the file from and includes, to decide which block fences in a
+ *   conditional region it reads. Without it every one counts.
  * @returns The file's own attribute map (lowercase name → value); empty when none.
  */
-export function extractOwnAttributes(content: string, start?: ReadonlyMap<string, string> | null): ReadonlyMap<string, string> {
-  return stripReservedAttributes(applyOwnAttributes(content, new Map(), start));
+export function extractOwnAttributes(content: string, start?: ReadonlyMap<string, string> | null, document?: DocumentStartAttributes): ReadonlyMap<string, string> {
+  return stripReservedAttributes(applyOwnAttributes(content, new Map(), start, renderedRegions(content, document)));
 }
 
 /**
@@ -101,14 +105,17 @@ export function extractOwnAttributes(content: string, start?: ReadonlyMap<string
  * here that the render reads.
  *
  * @param content - The file's full text.
+ * @param document - What the render starts the file from and includes, as {@link extractOwnAttributes} takes it.
  * @returns For each name (lowercase), the positions just past everything that sets or unsets it, in order.
  *   Empty for a file without such a conditional.
  */
-export function conditionalAttributePositions(content: string): ReadonlyMap<string, readonly number[]> {
+export function conditionalAttributePositions(content: string, document?: DocumentStartAttributes): ReadonlyMap<string, readonly number[]> {
   const positions = new Map<string, number[]>();
   let isInLine = false;
   let isConditional = false;
-  for (const event of documentOrderEvents(content)) {
+  const render = renderedRegions(content, document);
+  for (const event of documentOrderEvents(content, { regions: render })) {
+    render?.apply(event);
     if (event.kind === 'region-open') isInLine = event.isLine === true;
     if (event.kind === 'region-close') isInLine = false;
     if (event.kind !== 'attribute' && event.kind !== 'inline-set') continue;
@@ -157,9 +164,8 @@ export function resolveAttributeReferences(
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
 
   const verbatim = verbatimRanges(content);
-  const valueSpans = attributeEntryValueRanges(content, verbatim);
-  const events = documentOrderEvents(content);
-  const apply = ownAttributeFold(attributes, start);
+  const valueSpans = attributeEntryValueRanges(content);
+  const applyBefore = eventsBefore(documentOrderEvents(content), ownAttributeFold(attributes, start));
 
   // Reference tokens, excluding those in verbatim/comment blocks or inside an attribute entry's own
   // value span (a `{ref}` there is substituted into the stored value by applyAttributeEvent).
@@ -173,12 +179,8 @@ export function resolveAttributeReferences(
   // Walk references in document order, folding in every definition event at or before each reference
   // so it resolves against exactly the attribute state established above it.
   const resolved: ResolvedAttributeReference[] = [];
-  let nextEvent = 0;
   for (const reference of references) {
-    while (nextEvent < events.length && events[nextEvent].pos <= reference.pos) {
-      apply(events[nextEvent]);
-      nextEvent += 1;
-    }
+    applyBefore(reference.pos + 1);
     // `leveloffset` is retained in the map for gating but its raw string is not a resolvable value —
     // do not resolve `{leveloffset}` to it (the real offset is owned by level-offset.ts).
     if (reference.name === RESERVED_LEVELOFFSET) continue;
@@ -216,11 +218,12 @@ export function resolveAttributeReferences(
  * @returns The {@link ResolvedAttributeScope} (values as a ReadonlyMap).
  */
 export function resolveAttributeScope(arguments_: ProjectScopeArguments): ResolvedAttributeScope {
-  const { rootFileId, fileId, readContent } = arguments_;
+  const { rootFileId, fileId, readContent, resolveInclude, seedAttributes } = arguments_;
   const content = readContent(fileId);
   const origin = rootFileId === null ? 'standalone' : (fileId === rootFileId ? 'root' : 'inherited');
-  const seed = inheritedAttributeSeed(arguments_);
-  const values = stripReservedAttributes(content === null ? new Map(seed) : applyOwnAttributes(content, seed, null));
+  const { seed, unsets } = inheritedAttributeSeed(arguments_);
+  const start = { inherited: seed, inheritedUnsets: unsets, includes: { fileId, readContent, resolveInclude, seedAttributes } };
+  const values = stripReservedAttributes(content === null ? new Map(seed) : applyOwnAttributes(content, seed, null, renderedRegions(content, start)));
   return { fileId, values, origin };
 }
 
@@ -270,7 +273,7 @@ export const MAX_INCLUDED_EVENTS = 100_000;
  * while it is in use.
  */
 export class IncludedPartsCache {
-  private readonly parts = new Map<string, IncludedPartEvents>();
+  private readonly parts = new Map<string, IncludedPart>();
 
   /**
    * The files whose reading the budget could not cover. Reading costs the whole file whatever part an
@@ -306,10 +309,10 @@ export class IncludedPartsCache {
    * @param attributeList - The include directive's attribute list, which may select lines or tags.
    * @param start - Where the first line the include brings stands.
    * @param read - Returns the file's content, or null if unavailable.
-   * @returns The part's events and size, null for a file that cannot be read, or `refused` when the
+   * @returns The part, null for a file that cannot be read, or `refused` when the
    *   budget cannot cover reading the part.
    */
-  partOf(fileId: string, attributeList: string, start: LinePlace, read: (fileId: string) => string | null): IncludedPartEvents | null | 'refused' {
+  partOf(fileId: string, attributeList: string, start: LinePlace, read: (fileId: string) => string | null): IncludedPart | null | 'refused' {
     const key = `${fileId}\n${attributeList}\n${start}`;
     const known = this.parts.get(key);
     if (known !== undefined) return known;
@@ -321,18 +324,10 @@ export class IncludedPartsCache {
       return 'refused';
     }
     const text = selectIncludedLines(content, attributeList);
-    const part = { events: documentOrderEvents(text, false, start), characters: text.length };
+    const part = new IncludedPart(text, start);
     this.parts.set(key, part);
     return part;
   }
-}
-
-/** The part of a file an include takes, as a walk replays it. */
-export interface IncludedPartEvents {
-  /** Its document-order events. */
-  readonly events: readonly WalkEvent[];
-  /** How many characters it has, which the render's limit on included characters counts. */
-  readonly characters: number;
 }
 
 /** How many lines `content` has, counting a last line without a line break. */
@@ -343,7 +338,7 @@ function lineCount(content: string): number {
 }
 
 /** The walk of one file: its step, and the end of the file. */
-interface FileFold {
+interface FileFold extends RegionDecisions {
   /**
    * Folds one document-order event of the file into the walk's attributes.
    *
@@ -355,13 +350,7 @@ interface FileFold {
 }
 
 /** A walk's step, and whether it has applied every include so far. */
-interface AttributeFold {
-  /**
-   * Folds one document-order event into the walk's attributes.
-   *
-   * @param event - The next event of the file being walked, in document order.
-   */
-  readonly apply: (event: WalkEvent) => void;
+interface AttributeFold extends Pick<RegionWalk, 'apply'> {
   /** False once an include was left out because the walk's work budget could not cover it, or the render may have left out one the walk followed. */
   readonly complete: () => boolean;
 }
@@ -480,22 +469,28 @@ function attributeFolder(
       if (shown && includes.renderMayDropIncludes === true) unaffordable = true;
       // Nor one that would take its included characters past their limit: it drops that include too.
       if (part !== 'refused' && shown && renderedCharacters + part.characters > MAX_INCLUDED_CHARACTERS) return;
-      if (part === 'refused' || replayed + part.events.length > MAX_INCLUDED_EVENTS || !parsedParts.spend(part.events.length)) {
+      const affords = (units: number): boolean => {
+        const isAfforded = replayed + units <= MAX_INCLUDED_EVENTS && parsedParts.spend(units);
+        if (isAfforded) replayed += units;
+        else cutOff();
+        return isAfforded;
+      };
+      if (part === 'refused') {
         cutOff();
         return;
       }
+      if (!affords(part.cost())) return;
       if (shown) {
         renderedExpansions += 1;
         renderedCharacters += part.characters;
       } else {
         skippedExpansions += 1;
       }
-      replayed += part.events.length;
       const included = folderFor(chain, includedId, shown);
-      for (const inner of part.events) included.apply(inner);
+      for (const inner of part.replay(included, () => affords(part.lines))) included.apply(inner);
       included.finish();
     };
-    return { apply, finish };
+    return { apply, finish, isActive: () => regions.isActive() };
   };
   return { apply: folderFor([], includes.fileId, true).apply, complete: () => !unaffordable && !unaffordableInSkipped };
 }
@@ -533,6 +528,19 @@ function scopesAt(
   return positionsAt(content, positions, seed, includes, unsets).map(({ scope }) => scope);
 }
 
+/** {@link attributeFolder}, also deciding the file's own regions, so a position knows whether it is shown. */
+function regionWalk(attributes: Map<string, string>, includes: IncludedFileReader | undefined, unsets: Set<string>): RegionWalk & AttributeFold {
+  const fold = attributeFolder(attributes, includes, unsets);
+  const regions = new ConditionalRegionStack();
+  const conditionScope = gatingScope(includes?.seedAttributes ?? new Map(), attributes, unsets);
+  const apply = (event: WalkEvent): void => {
+    if (event.kind === 'region-open') regions.open(event.line, conditionScope);
+    else if (event.kind === 'region-close') regions.close();
+    fold.apply(event);
+  };
+  return { apply, isActive: () => regions.isActive(), complete: fold.complete };
+}
+
 /** {@link scopesAt}, also telling whether the render shows each position. */
 function positionsAt(
   content: string,
@@ -543,23 +551,13 @@ function positionsAt(
 ): RenderedPosition[] {
   const attributes = new Map<string, string>();
   for (const [name, value] of seed) attributes.set(name.toLowerCase(), value);
-  const events = documentOrderEvents(content);
-  const fold = attributeFolder(attributes, includes, unsets);
-  // The file's own regions, decided as the walk decides them, so a position knows whether it is shown.
-  const regions = new ConditionalRegionStack();
-  const conditionScope = gatingScope(includes?.seedAttributes ?? new Map(), attributes, unsets);
+  const walk = regionWalk(attributes, includes, unsets);
   const order = positions.map((position, index) => ({ position, index })).toSorted((a, b) => a.position - b.position);
   const results: RenderedPosition[] = Array.from({ length: positions.length }, () => ({ scope: new Map(), rendered: true, complete: true }));
-  let nextEvent = 0;
+  const applyBefore = eventsBefore(documentOrderEvents(content, { regions: includes === undefined ? undefined : walk }), walk.apply);
   for (const { position, index } of order) {
-    while (nextEvent < events.length && events[nextEvent].pos < position) {
-      const event = events[nextEvent];
-      if (event.kind === 'region-open') regions.open(event.line, conditionScope);
-      else if (event.kind === 'region-close') regions.close();
-      fold.apply(event);
-      nextEvent += 1;
-    }
-    results[index] = { scope: stripReservedAttributes(attributes), rendered: regions.isActive(), complete: fold.complete() };
+    applyBefore(position);
+    results[index] = { scope: stripReservedAttributes(attributes), rendered: walk.isActive(), complete: walk.complete() };
   }
   return results;
 }
@@ -637,6 +635,54 @@ export function resolveRenderedPositionsAt(
 ): RenderedPosition[] {
   const { seed, unsets } = documentStart(start);
   return positionsAt(content, positions, seed, start.includes, unsets);
+}
+
+/**
+ * A walk that decides the conditional regions of a file as the render does, through what its includes set.
+ * There is none where nothing says what the render includes, or where the blocks of the file are the same
+ * whichever regions it reads.
+ */
+function renderedRegions(content: string, start: DocumentStartAttributes | undefined): RegionWalk | undefined {
+  if (start?.includes === undefined || !blocksDependOnRegions(content)) return undefined;
+  const { seed, unsets } = documentStart(start);
+  return regionWalk(seed, start.includes, unsets);
+}
+
+/**
+ * A file's text for a reader that takes every conditional region for read, such as the one that finds its
+ * symbols: where the blocks of the file depend on the regions, the lines of a listing or comment in a region
+ * the render skips are spaces, so a fence there hides nothing below its region. All else stays in place: the
+ * text of skipped regions, and what a listing there includes.
+ *
+ * @param content - The file's full text.
+ * @param start - What the file starts from, and the reader of what it includes.
+ * @returns A text of the same length and lines.
+ */
+export function withoutSkippedBlocks(content: string, start: DocumentStartAttributes): string {
+  const render = renderedRegions(content, start);
+  if (render === undefined) return content;
+  // Whether the render reads on after each directive, by where it starts.
+  const decisions = new Map<number, boolean>();
+  for (const event of documentOrderEvents(content, { regions: render })) {
+    render.apply(event);
+    if (event.kind === 'region-open' || event.kind === 'region-close') decisions.set(event.pos, render.isActive());
+  }
+  const scope = new LineScope();
+  let isRead = true;
+  let position = 0;
+  return content.split('\n').map((line) => {
+    const decided = decisions.get(position);
+    position += line.length + 1;
+    if (decided !== undefined && conditionalLineKind(line) !== null) {
+      isRead = decided;
+      scope.follow(isRead);
+      scope.read(line);
+      return line;
+    }
+    const isInclude = line.startsWith('include::') && !scope.isInComment();
+    const { isLiteral } = scope.read(line, decided ?? isRead);
+    return !isRead && !isInclude && (isLiteral || isCommentStyle(line)) ? ' '.repeat(line.length) : line;
+  }).join('\n');
 }
 
 /** The attributes and unset names a file starts from. */

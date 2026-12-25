@@ -11,6 +11,7 @@ import {
   readsAsUri,
   conditionalAttributePositions,
   IncludedPartsCache,
+  withoutSkippedBlocks,
   type DocumentStartAttributes,
   type IncludeGraphResult,
 } from '@asciidocollab/asciidoc-core';
@@ -273,11 +274,11 @@ export function buildProjectSymbolIndex(
   // one line. A render keeps the values it starts with and reads such a line itself, so a map for one to
   // start from (`renderer`) leaves out a name only such lines set.
   const ownAttributes = (fileId: string, content: string, renderer?: ReadonlyMap<string, string>): ReadonlyMap<string, string> => {
-    const plain = extractOwnAttributes(content, null);
-    const names = [...conditionalAttributePositions(content)].filter(([name]) => renderer === undefined || plain.has(name));
+    const start = documentStart(fileId, renderer ?? RENDER_INTRINSIC_ATTRIBUTES);
+    const plain = extractOwnAttributes(content, null, start);
+    const names = [...conditionalAttributePositions(content, start)].filter(([name]) => renderer === undefined || plain.has(name));
     if (names.length === 0) return plain;
     const own = new Map(plain);
-    const start = documentStart(fileId, renderer ?? RENDER_INTRINSIC_ATTRIBUTES);
     const scopes = resolveRenderedPositionsAt(content, names.flatMap(([, positions]) => positions), start);
     for (const [name, positions] of names) {
       const last = scopes.splice(0, positions.length).findLast(({ rendered }) => rendered);
@@ -299,8 +300,9 @@ export function buildProjectSymbolIndex(
     // Pass the attributes this file inherits from including documents, so extractSymbols resolves
     // id-generation attributes (`idprefix`/`idseparator`) a parent set above the include — and the
     // file's own entries applied line-aware on top — matching what the preview renders.
-    symbols.push(...extractSymbols(fileId, content, inheritedAttributes.get(fileId)));
-    references.push(...extractReferences(fileId, content));
+    const text = withoutSkippedBlocks(content, documentStart(fileId, RENDER_INTRINSIC_ATTRIBUTES));
+    symbols.push(...extractSymbols(fileId, text, inheritedAttributes.get(fileId)));
+    references.push(...extractReferences(fileId, text));
     // A file's OWN net attributes (in document order): `:name:` entries AND inline `{set:}`
     // assignments alike, so a `{set:}`-defined name is project-wide known. Later files in
     // tree-node order win for the project-wide view (a coarse last-wins, as before).

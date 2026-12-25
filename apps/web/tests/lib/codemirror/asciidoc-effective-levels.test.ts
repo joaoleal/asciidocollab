@@ -575,3 +575,35 @@ test.each([
 ])('a level a conditional on one line sets counts when the render reads it, in %j', (content, level) => {
   expect(computeHeadingLevels(content, 0, undefined, new Map()).map(({ effectiveLevel }) => effectiveLevel)).toEqual([level]);
 });
+
+test.each([
+  ['ifdef::x[]\n[source]\n----\nendif::[]\nifndef::x[]\n[source,ruby]\n----\nendif::[]\n== code\n----\n\n== H\n', [[12, 1]]],
+  ['ifdef::x[]\n////\nendif::[]\n\n== A\n\nifdef::x[]\n////\nendif::[]\n\n== B\n', [[5, 1], [11, 1]]],
+  ['ifdef::x[]\n////\nendif::[]\n\n:leveloffset: 1\n\n== A\n', [[7, 2]]],
+  ['ifdef::x[]\n====\nendif::[]\nifndef::x[]\n****\nendif::[]\nText\n****\n\n== H\n', [[10, 1]]],
+  ['ifdef::x[----]\nifndef::x[....]\n== code\n....\n\n== H\n', [[6, 1]]],
+  ['----\nifdef::x[]\n----\nendif::[]\n== code\n----\n\n== H\n', [[8, 1]]],
+  ['text\nifdef::x[]\n\nendif::[]\n== text\n\n== H\n', [[7, 1]]],
+  ['ifdef::x[]\n== In\n\ntext\nendif::[]\n== H\n', [[2, 1], [6, 1]]],
+  ['////\nifndef::x[////]\nnote\n////\n\n== H\n', [[6, 1]]],
+  ['[comment]\n--\n:leveloffset: 1\n--\n\n== H\n', [[6, 1]]],
+])('what a region the render skips holds moves no title below it, in %j', (content, expected) => {
+  expect(computeHeadingLevels(content, 0, undefined, new Map()).map(({ line, effectiveLevel }) => [line, effectiveLevel])).toEqual(expected);
+});
+
+test('an include below a listing opened once per output moves the titles below it', () => {
+  const content = 'ifdef::x[]\n----\nendif::[]\nifndef::x[]\n....\nendif::[]\ncode\n....\n\ninclude::child.adoc[]\n\n== H\n';
+  const context = { fileId: 'main', getContent: () => ':leveloffset: +1\n', resolveInclude: () => 'child', seedAttributes: new Map<string, string>() };
+  expect(computeHeadingLevels(content, 0, context).map(({ effectiveLevel }) => effectiveLevel)).toEqual([2]);
+});
+
+test.each([
+  '====\n----\n====\n',
+  '====\n////\n====\n',
+  '====\n----\n====\n\nTitle One\n---------\n',
+  '====\n----\n====\n\nTitle One\n---------\n\n////\nifdef::x[]\n////\n',
+  'term::\n\nTitle One\n---------\ncode\n---------\n',
+])('a level set below %j counts, as every block above it has ended', (above) => {
+  const levels = computeHeadingLevels(`${above}\n:leveloffset: 1\n\n== After\n`, 0, undefined, new Map());
+  expect(levels.at(-1)?.effectiveLevel).toBe(2);
+});

@@ -6,12 +6,19 @@
  */
 import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 import { setextTitleLevel } from './headings';
+import { keepsBlockAttributes, PARAGRAPH_STYLES, STYLE_RE } from './list-scope';
 
 /** The fence of a block that holds other blocks, or of a table. */
 const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]===)[ \t]*$/;
 
 /** A section title written with its own marker, which no underline turns into another. */
 const MARKED_TITLE_RE = /^(?:={1,6}|#{1,6})[ \t]+\S/;
+
+/** The title of a document, which a header may follow. */
+const DOCUMENT_TITLE_RE = /^[=#][ \t]+\S/;
+
+/** The title of a section, under which another block starts. */
+const SECTION_TITLE_RE = /^(?:={2,6}|#{2,6})[ \t]+\S/;
 
 /** A half-open character span `[from, to)` within a document. */
 export interface TextSpan {
@@ -32,77 +39,185 @@ export function isInRanges(pos: number, ranges: readonly TextSpan[]): boolean {
   return ranges.some((range) => pos >= range.from && pos < range.to);
 }
 
+/** The style that makes an open block a comment. */
+const COMMENT_STYLE = 'comment';
+
+/** Whether a line is an attribute line that styles the block below it as a comment. */
+export function isCommentStyle(line: string): boolean {
+  return BLOCK_ATTRIBUTES_RE.test(line) && STYLE_RE.exec(line)?.[1] === COMMENT_STYLE;
+}
+
+/** The fence of an open block. */
+const OPEN_BLOCK_FENCE = '--';
+
+/**
+ * Follows a document line by line and tells the lines in a listing, literal, passthrough or comment block.
+ */
+export class VerbatimScope {
+  /** The line that closes the block the next line stands in, or `null` outside every one. */
+  private closing: string | null = null;
+  /** The line before, when it stood where a block may start (so it may be a two-line title's text). */
+  private blockStartLine: string | null = null;
+  private atBlockStart = true;
+  /** The fences of the open compound blocks and tables. No section stands in one, so no two-line title. */
+  private enclosing: readonly string[] = [];
+  /** A list goes on past blank lines, so its next item is no title either. */
+  private inList = false;
+  /** The style an attribute line above gives the next block. */
+  private style: string | undefined;
+  /** Under a document title, up to a blank line, where an attribute line may be the author. */
+  private inHeader = false;
+  /** In a paragraph its style shows as it is, up to a blank line: an attribute line there is text. */
+  private isShown = false;
+
+  /**
+   * A follower of its own that starts where this one is.
+   *
+   * @returns A follower whose reading leaves this one where it is.
+   */
+  copy(): VerbatimScope {
+    return Object.assign(new VerbatimScope(), this);
+  }
+
+  /**
+   * Whether the next line stands in a block.
+   *
+   * @returns `true` between the fences of a listing, literal, passthrough or comment block.
+   */
+  isOpen(): boolean {
+    return this.closing !== null;
+  }
+
+  /**
+   * Whether the next line stands in a comment block, where the preprocessor reads no directive.
+   *
+   * @returns `true` between the fences of one.
+   */
+  isInComment(): boolean {
+    return this.closing === OPEN_BLOCK_FENCE || this.closing?.startsWith('/') === true;
+  }
+
+  /**
+   * The blocks open at the next line, to compare two followers by.
+   *
+   * @returns A text that is the same where the fences below open and close the same blocks.
+   */
+  openBlocks(): string {
+    return [this.closing, this.style === COMMENT_STYLE, ...this.enclosing].join(' ');
+  }
+
+  /**
+   * Everything the lines below are read by, to compare two followers by.
+   *
+   * @returns A text that is the same where every line below stands the same.
+   */
+  standing(): string {
+    return JSON.stringify([this.openBlocks(), this.blockStartLine, this.atBlockStart, this.inList, this.style, this.inHeader, this.isShown]);
+  }
+
+  /**
+   * Takes in the closing fence of a block around the open one, which ends that one too.
+   *
+   * @param around - The fence.
+   */
+  endBlock(around: string): void {
+    this.closing = null;
+    this.enclosing = this.enclosing.slice(0, Math.max(0, this.enclosing.lastIndexOf(around)));
+  }
+
+  /**
+   * Takes the next line in.
+   *
+   * @param line - The line, without its newline.
+   * @returns Whether it is in a block, the fences included, or is a comment line.
+   */
+  read(line: string): boolean {
+    if (this.closing !== null) {
+      // A verbatim block ends only on a fence equal to the one that opened it.
+      if (line.trimEnd() === this.closing) this.closing = null;
+      return true;
+    }
+    const titleLine = this.blockStartLine;
+    const blank = line.trim() === '';
+    const isItem = isListItemLine(line);
+    const mayBeTitle = this.enclosing.length === 0 && !(this.inList && isItem) && !MARKED_TITLE_RE.test(line);
+    this.blockStartLine = this.atBlockStart && !blank && mayBeTitle ? line : null;
+    if (!blank && (isItem || this.atBlockStart)) this.inList = isItem;
+    this.inHeader = !blank && (this.inHeader || DOCUMENT_TITLE_RE.test(line));
+    this.atBlockStart = blank ||
+      (this.atBlockStart && (BOUNDARY_CONSTRUCT_RE.test(line.trim()) || SECTION_TITLE_RE.test(line))) || (!this.inList && BLOCK_ATTRIBUTES_RE.test(line));
+    const { style } = this;
+    // Right under a list item, an attribute line is text of the item.
+    if (BLOCK_ATTRIBUTES_RE.test(line)) this.style = this.atBlockStart && !this.inHeader && !this.isShown ? STYLE_RE.exec(line)?.[1] ?? style : undefined;
+    else if (!blank && !keepsBlockAttributes(line)) this.style = undefined;
+    const isStyledText = style !== undefined && PARAGRAPH_STYLES.has(style) && !keepsBlockAttributes(line);
+    this.isShown = !blank && (this.isShown || isStyledText);
+    // Match the RAW line (not trimmed): fences and `//` comments are only recognized at column 0.
+    // The underline of a two-line section title is no fence.
+    const titleLevel = titleLine === null ? null : setextTitleLevel(titleLine, line);
+    if (titleLevel !== null) {
+      this.inHeader = titleLevel === 0;
+      this.blockStartLine = null;
+      this.atBlockStart = true;
+      return false;
+    }
+    // Markdown fenced code opens on ``` with a language or none, and closes on a bare ```.
+    const fence = VERBATIM_FENCE_RE.exec(line)?.[1] ?? (FENCED_CODE_RE.test(line) ? '```' : null);
+    const compound = COMPOUND_FENCE_RE.exec(line)?.[1];
+    // In another block, whose lines Asciidoctor reads first, the directives in a comment count, so there an open
+    // block is followed as any other.
+    const isCommentBlock = compound === OPEN_BLOCK_FENCE && style === COMMENT_STYLE && this.enclosing.length === 0;
+    if (fence !== null || isCommentBlock) {
+      this.closing = fence ?? OPEN_BLOCK_FENCE;
+      this.isShown = false;
+      // The line below the block starts another, and the fence is no title for it to underline.
+      this.blockStartLine = null;
+      this.atBlockStart = true;
+      return true;
+    }
+    if (compound !== undefined) {
+      this.isShown = false;
+      const opened = this.enclosing.lastIndexOf(compound);
+      this.enclosing = opened === -1 ? [...this.enclosing, compound] : this.enclosing.slice(0, opened);
+      this.atBlockStart = true;
+      return false;
+    }
+    // `//` line comment at column 0 (a 4+ `////` fence was already handled as a block delimiter).
+    return line.startsWith('//');
+  }
+}
+
 /**
  * Character ranges of the document that are verbatim or comment regions — delimited listing/
  * literal/passthrough/comment blocks (their fences included) plus `//` line comments. Tokens
  * inside these are literal text, not real references/anchors, so extraction skips matches that
  * start within them (avoids false `unknown-xref` / `undefined-attribute` diagnostics on code
- * samples). An unterminated block extends to end of document, mirroring Asciidoctor.
+ * samples). An unterminated block extends to end of document, mirroring Asciidoctor. Every conditional
+ * region counts, as nothing here says which the render reads.
  */
 export function verbatimRanges(content: string): TextSpan[] {
   const ranges: TextSpan[] = [];
+  const scope = new VerbatimScope();
   let cursor = 0;
-  let open: { delimiter: string; from: number } | null = null;
-  // The line before, when it stood where a block may start (so it may be a two-line title's text).
-  let blockStartLine: string | null = null;
-  let atBlockStart = true;
-  // The fences of the open compound blocks and tables. No section stands in one, so no two-line title.
-  const enclosing: string[] = [];
-  let inList = false; // a list goes on past blank lines, so its next item is no title either
+  let open: number | null = null;
   for (const line of content.split('\n')) {
     const start = cursor;
-    const lineEnd = cursor + line.length;
     cursor += line.length + 1; // account for the consumed newline
-    const titleLine = blockStartLine;
-    const blank = line.trim() === '';
-    const isItem = isListItemLine(line);
-    const mayBeTitle = enclosing.length === 0 && !(inList && isItem) && !MARKED_TITLE_RE.test(line);
-    blockStartLine = open === null && atBlockStart && !blank && mayBeTitle ? line : null;
-    if (open === null && !blank && (isItem || atBlockStart)) inList = isItem;
-    atBlockStart = blank || (open === null &&
-      ((atBlockStart && BOUNDARY_CONSTRUCT_RE.test(line.trim())) || (!inList && BLOCK_ATTRIBUTES_RE.test(line))));
-    // Match the RAW line (not trimmed): fences and `//` comments are only recognized at column 0.
-    // The underline of a two-line section title is no fence.
-    if (titleLine !== null && setextTitleLevel(titleLine, line) !== null) {
-      blockStartLine = null;
-      atBlockStart = true;
-      continue;
+    const isLiteral = scope.read(line);
+    if (scope.isOpen()) {
+      open ??= start;
+    } else if (isLiteral) {
+      ranges.push({ from: open ?? start, to: start + line.length });
+      open = null;
     }
-    // Markdown fenced code opens on ``` with a language or none, and closes on a bare ```.
-    const fenced = FENCED_CODE_RE.test(line);
-    const fence: readonly string[] | null = VERBATIM_FENCE_RE.exec(line) ?? (fenced && (open === null || line.trimEnd() === '```') ? ['```', '```'] : null);
-    if (open !== null) {
-      // A verbatim block ends only on a fence whose delimiter token equals the one that opened it.
-      if (fence && fence[1] === open.delimiter) {
-        ranges.push({ from: open.from, to: lineEnd });
-        open = null;
-        atBlockStart = true;
-      }
-      continue;
-    }
-    if (fence) {
-      open = { delimiter: fence[1], from: start };
-      atBlockStart = false;
-      continue;
-    }
-    const compound = COMPOUND_FENCE_RE.exec(line)?.[1];
-    if (compound !== undefined) {
-      const opened = enclosing.lastIndexOf(compound);
-      if (opened === -1) enclosing.push(compound);
-      else enclosing.length = opened;
-      atBlockStart = true;
-      continue;
-    }
-    // `//` line comment at column 0 (a 4+ `////` fence was already handled as a block delimiter).
-    if (line.startsWith('//')) ranges.push({ from: start, to: lineEnd });
   }
-  if (open !== null) ranges.push({ from: open.from, to: content.length });
+  if (open !== null) ranges.push({ from: open, to: content.length });
   return ranges;
 }
 
 /**
  * The ranges of `content` where Asciidoctor's preprocessor reads no conditional directive: its comment
- * blocks (`////`), which the reader skips whole. It still reads one inside a listing, literal or
+ * blocks (`////`, or an open block styled `[comment]`), which the reader skips whole. It still reads one inside a listing, literal or
  * passthrough block, before any block is parsed, though an attribute entry there is text.
  *
  * @param content - The file's full text.
@@ -116,8 +231,8 @@ export function directivelessRanges(content: string, verbatim: readonly TextSpan
   });
 }
 
-/** The fence of a comment block: four or more slashes alone on the line. */
-const COMMENT_FENCE_RE = /^\/{4,}[ \t]*$/;
+/** The first line of a comment block among the verbatim ranges: four or more slashes, or the fence of an open block. */
+const COMMENT_FENCE_RE = /^(?:\/{4,}|--)[ \t]*$/;
 
 /**
  * The inline macros whose content Asciidoctor may leave unsubstituted: the formulas and `pass:`, each

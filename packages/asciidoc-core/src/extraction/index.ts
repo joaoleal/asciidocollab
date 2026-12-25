@@ -16,7 +16,8 @@
 export { realSectionTitles, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
 export { LEVELOFFSET_ENTRY_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 export { ListScope, keepsBlockAttributes } from './list-scope';
-export { linePlaces, type LinePlace } from './paragraph-scope';
+export { LineScope, type LineStanding } from './line-scope';
+export type { LinePlace } from './paragraph-scope';
 // The anchor pattern and its id accessor, so the editor's cursor detection recognises exactly the
 // anchors extraction does (a second copy had drifted: it knew no `[[[id,label]]]` or `[[id,reftext]]`).
 export { ANCHOR_RE, anchorId } from './grammar';
@@ -24,7 +25,7 @@ export { ANCHOR_RE, anchorId } from './grammar';
 // same question for the editor's prose extraction as for reference/attribute extraction, and the
 // grammar cannot answer it: a delimited block's body is modelled as flat raw lines, so a listing
 // NESTED in an example/sidebar/quote block produces no node of its own.
-export { verbatimRanges, literalInlineRanges, directivelessRanges } from './text-ranges';
+export { verbatimRanges, literalInlineRanges } from './text-ranges';
 export {
   parseIncludeLevelOffset,
   hasIncludeLevelOffsetOption,
@@ -45,6 +46,7 @@ export {
   resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
   resolveRenderedPositionsAt,
+  withoutSkippedBlocks,
   type RenderedPosition,
   IncludedPartsCache,
   MAX_INCLUDED_EVENTS,

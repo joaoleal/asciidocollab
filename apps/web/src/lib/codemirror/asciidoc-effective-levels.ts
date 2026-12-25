@@ -29,14 +29,11 @@ import {
   isListItemLine,
   DISCRETE_TITLE_RE,
   keepsBlockAttributes,
+  LineScope,
   ListScope,
-  linePlaces,
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { ConditionalRegionStack } from '../asciidoc/conditional-regions';
-
-/** The fence of a comment block, inside which the preprocessor reads no directive. */
-const COMMENT_FENCE_RE = /^\/{4,}$/;
 
 /** A line that may open a conditional region: whether the walk must track regions at all. */
 const CONDITIONAL_REGION_RE = /^[ \t]*if(?:n?def|eval)::/m;
@@ -219,7 +216,7 @@ export function computeHeadingLevels(
   let openVerbatim: string | null = null;
   let openStructural: string | null = null;
   let pendingDiscrete = false;
-  const list = new ListScope(); // no section title stands in a list item
+  let list = new ListScope(); // no section title stands in a list item
   let underline = false; // the line above is a title this one underlines
   let inParagraph = false; // inside an open paragraph that absorbs following lines until a blank
   // The include PATH cycle guard (seeded with the open file) and the global fan-out budget are SHARED
@@ -246,58 +243,84 @@ export function computeHeadingLevels(
   const trackGating = (includeContext !== undefined && documentText.includes('include::'))
     || (decidesRegions && CONDITIONAL_REGION_RE.test(documentText));
   const attributes: Map<string, string> | null = trackGating ? new Map(seed) : null;
-  // Where each line stands: an attribute entry in the middle of a paragraph is text.
-  const places = trackGating || documentText.includes('leveloffset') ? linePlaces(lines) : [];
+  // Where each line stands: an attribute entry in a comment block or in the middle of a paragraph is text.
+  const lineScope = trackGating || documentText.includes('leveloffset') ? new LineScope() : null;
   // Gates include expansion, evaluated against the real `attributes` so gating matches the preview.
   const tracingConditionals = trackGating ? new ConditionalRegionStack() : null;
   // What its conditions read: `attributes`, with the doctype flags following the doctype in effect.
   const conditionScope = attributes ? flatGatingScope(attributes) : null;
+  // Puts back what stands above the region the render skips, while the walk is in one.
+  let leaveSkippedRegion: (() => void) | null = null;
 
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trim();
     if (underline) {
       underline = false;
+      lineScope?.read(line);
       cursor += line.length + 1;
       continue;
     }
 
+    // Preprocessor: track conditional regions against the real attribute state, before any block, so also in
+    // a listing, though not in a comment block. An `ifdef::x[]` opener is evaluated against attributes
+    // established ABOVE it.
+    if (attributes && tracingConditionals && lineScope?.readsDirectives()) {
+      const wasActive = tracingConditionals.isActive();
+      const isDirective = tracingConditionals.applyLine(line, conditionScope ?? attributes) !== null;
+      const isActive = tracingConditionals.isActive();
+      if (isDirective) lineScope.follow(isActive);
+      if (wasActive && !isActive) {
+        // The titles of a skipped region are leveled as if the render read them, but the lines below it go on
+        // from what stands above it: a fence in the region is none there.
+        const above = { openVerbatim, openStructural, pendingDiscrete, list: list.copy(), inParagraph };
+        leaveSkippedRegion = () => ({ openVerbatim, openStructural, pendingDiscrete, list, inParagraph } = above);
+      } else if (!wasActive && isActive) {
+        leaveSkippedRegion?.();
+        leaveSkippedRegion = null;
+      }
+      if (isDirective && (wasActive !== isActive || openVerbatim !== null)) {
+        lineScope.read(line);
+        cursor += line.length + 1;
+        continue;
+      }
+    }
+    // The content of a conditional on one line counts in its place, when its condition holds.
+    const content = attributes && lineScope?.isInComment() !== true ? lineAsRead(line, conditionScope ?? attributes) : line;
+    const isActive = tracingConditionals?.isActive() !== false;
+    const standing = lineScope?.read(line, attributes !== null && isActive && content !== null);
+    const place = standing?.place ?? 'unknown';
+    // A comment line, or one in an open block styled as a comment; the other verbatim blocks are followed below.
+    const isComment = trimmed.startsWith('//') || (openStructural === '--' && standing?.isLiteral === true);
+    const read = content ?? line;
+
     // Verbatim block takes precedence: while a verbatim fence is open, EVERY line is literal text (no
-    // heading, attribute, conditional, or include processing) until the matching close fence — even
+    // heading, attribute, or include processing) until the matching close fence — even
     // `--`/`====` structural delimiters inside it are just sample text. Mirrors the shared engine, whose
     // `verbatimRanges` excludes these ranges wholesale.
     if (openVerbatim !== null) {
-      // The preprocessor reads a conditional directive here too, before any block: it opens or closes a
-      // region, though nothing in the block sets an attribute. It skips a comment block whole.
-      if (attributes && !COMMENT_FENCE_RE.test(openVerbatim)) tracingConditionals?.applyLine(line, conditionScope ?? attributes);
-      const fence = line.trimEnd();
+      const fence = read.trimEnd();
       // The fence of the block around it ends the verbatim one too, as Asciidoctor reads that block's lines first.
       if (fence === openVerbatim || fence === openStructural) openVerbatim = null;
-      if (fence === openStructural) openStructural = null;
+      if (fence === openStructural) {
+        openStructural = null;
+        lineScope?.endBlock(fence);
+      }
       cursor += line.length + 1;
       continue;
     }
 
     // Close the enclosing structural block on its matching delimiter.
-    if (openStructural !== null && line.trimEnd() === openStructural) {
+    if (openStructural !== null && read.trimEnd() === openStructural) {
       openStructural = null;
       cursor += line.length + 1;
       continue;
     }
     const inStructuralBody = openStructural !== null;
 
-    // Preprocessor: track conditional regions against the real attribute state, then fold this line's
-    // own attribute effects in document order so a later include/conditional sees them. Placed AFTER
-    // the verbatim guard (which reads only the directives there) and skipping `//` comment lines, so an
-    // entry inside a verbatim block is literal text — as in the shared `documentOrderEvents` walk. It
-    // DOES run inside a structural block (example/open/sidebar/
-    // quote/table), which the preview also processes. Order matters: an `ifdef::x[]` opener is evaluated
-    // against attributes established ABOVE it, before this line's own definition (a line is never both).
-    // The content of a conditional on one line counts in its place, when its condition holds.
-    let content: string | null = line;
-    if (attributes && !trimmed.startsWith('//')) {
-      tracingConditionals?.applyLine(line, conditionScope ?? attributes);
-      content = lineAsRead(line, conditionScope ?? attributes);
-      if (content !== null && tracingConditionals?.isActive() !== false) applyLineAttributes(content, attributes, places[index] === 'text');
+    // Fold this line's own attribute effects in document order so a later include/conditional sees them. It
+    // DOES run inside a structural block (example/open/sidebar/quote/table), which the preview also processes.
+    if (attributes && content !== null && isActive && !isComment) {
+      applyLineAttributes(content, attributes, place === 'text');
     }
 
     if (trimmed === '') {
@@ -316,7 +339,7 @@ export function computeHeadingLevels(
     // block, tracked one level deep (the walk does not model structural nesting); a structural delimiter
     // already inside a structural body falls through as block content.
     // Either ends the paragraph above it.
-    const fence = FENCED_CODE_RE.test(line) ? '```' : line.trimEnd();
+    const fence = FENCED_CODE_RE.test(read) ? '```' : read.trimEnd();
     if (fence === '```' || DELIMITER_RE.test(fence)) {
       if (fence === '```' || VERBATIM_FENCE_RE.test(fence)) {
         openVerbatim = fence;
@@ -356,16 +379,16 @@ export function computeHeadingLevels(
     // detects a `:leveloffset:` line here; the value application flows through `applyLevelOffsetEntry`.
     // Runs inside a structural block too (a `:leveloffset:` set there persists after the block).
     if (content !== null && parseLevelOffset(content) !== null) {
-      if (places[index] !== 'text' && tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(content, offset, inheritedOffset);
+      if (place !== 'text' && !isComment && isActive) offset = applyLevelOffsetEntry(content, offset, inheritedOffset);
       cursor += line.length + 1;
       continue;
     }
 
-    if (includeContext && attributes) {
+    if (includeContext && attributes && !isComment) {
       const includeMatch = includeAsRead(line, content);
       if (includeMatch) {
         const attributeList = includeMatch[2] ?? '';
-        if (tracingConditionals?.isActive() !== false) {
+        if (isActive) {
           const childId = includeContext.resolveInclude(includeContext.fileId, includeMatch[1].trim());
           if (childId) {
             // Walk the child subtree exactly as the shared engine does: fold its attribute definitions
@@ -374,7 +397,7 @@ export function computeHeadingLevels(
             // the current offset). The OPTION form scopes only the OFFSET (restored after the include),
             // so its returned offset is discarded; the attribute form persists, so it is adopted. Either
             // way the child's attributes persist (the option scopes the offset, not other attributes).
-            const included = includedLines(places[index], attributeList);
+            const included = includedLines(place, attributeList);
             const childFinalOffset = tracePersistedLevelOffset({
               fileId: childId,
               baseOffset: offset + included.offset,

@@ -133,6 +133,52 @@ describe('buildProjectSymbolIndex', () => {
     expect(index.effectiveAttributes('m', PDF_RENDER_INTRINSIC_ATTRIBUTES).get('name')).toBe(pdf);
   });
 
+  test('an attribute below a listing opened once per output is known in every render', () => {
+    const content = 'ifdef::backend-html5[]\n[source,ruby]\n----\nendif::[]\nifdef::backend-pdf[]\n[source]\n----\nendif::[]\nputs 1\n----\n\n:name: a\nifndef::other[:other: b]\n';
+    const index = buildProjectSymbolIndex('m', () => content, () => null);
+    expect(Object.fromEntries(index.attributes)).toEqual({ name: 'a', other: 'b' });
+    expect(index.effectiveAttributes('m', PDF_RENDER_INTRINSIC_ATTRIBUTES).get('name')).toBe('a');
+  });
+
+  test('what stands below a listing opened once per output is known to the files that refer to it', () => {
+    const files = new Map([
+      ['main.adoc', 'ifdef::backend-pdf[]\n[[pdf]]\n[source]\n----\n<<skipped>>\nendif::[]\nifndef::backend-pdf[]\n[source,ruby]\n----\nendif::[]\n<<shown>>\n----\n\n[[real]]\n== Real\n\n<<_part>>\n\ninclude::c.adoc[]\n'],
+      ['c.adoc', '== Part\n\nSee <<real>> and <<pdf>>.\n'],
+    ]);
+    const index = buildProjectSymbolIndex('main.adoc', (id) => files.get(id) ?? null, (_from, target) => target);
+    const targets = index.references.filter(({ kind }) => kind === 'xref').map(({ target }) => target);
+    expect(targets).toEqual(['_part', 'real', 'pdf']);
+    expect(targets.filter((target) => index.resolveXref(target) === 'unresolved')).toEqual([]);
+    const real = index.symbols.find(({ kind, name }) => kind === 'anchor' && name === 'real');
+    expect(files.get('main.adoc')?.slice(real?.range.from, real?.range.to)).toContain('[[real]]');
+  });
+
+  test('a listing of a skipped region still refers to what it includes, and a comment there to nothing', () => {
+    const switched = 'ifdef::x[]\n----\nendif::[]\nifndef::x[]\n[source]\n----\nendif::[]\nputs 1\n----\n';
+    const content = `ifdef::pdf[]\n----\ninclude::{code}/a.rb[]\n<<text>>\n----\n\n////\ninclude::b.rb[]\n////\nendif::[]\n\n${switched}`;
+    const index = buildProjectSymbolIndex('m', (id) => (id === 'm' ? content : null), () => null);
+    expect(index.references.map(({ kind, target }) => [kind, target])).toEqual([['include', '{code}/a.rb'], ['attributeRef', 'code']]);
+  });
+
+  test('an open block whose comment style the render skips defines its anchors', () => {
+    const content = 'ifdef::draft[]\n[comment]\nendif::[]\n--\n[[in]]Text\n--\n';
+    const index = buildProjectSymbolIndex('m', () => content, () => null);
+    expect(index.symbols.map(({ name }) => name)).toEqual(['in']);
+  });
+
+  test('a comment that an attribute of an included file switches on defines nothing', () => {
+    const fence = 'ifdef::draft[]\n////\nendif::[]\n';
+    const files = new Map([
+      ['main.adoc', `include::attributes.adoc[]\n\n${fence}\n[[hidden]]\n== Hidden\n\n${fence}\n[[after]]\n== After\n`],
+      ['attributes.adoc', ':draft:\n'],
+    ]);
+    const anchors = () => buildProjectSymbolIndex('main.adoc', (id) => files.get(id) ?? null, (_from, target) => target)
+      .symbols.filter(({ kind }) => kind === 'anchor').map(({ name }) => name);
+    expect(anchors()).toEqual(['after']);
+    files.set('attributes.adoc', ':final:\n');
+    expect(anchors()).toEqual(['hidden', 'after']);
+  });
+
   test('a name a file unsets below a conditional on one line is not known by the value it had', () => {
     const index = buildProjectSymbolIndex('m', () => 'ifndef::draft[:draft: yes]\nifndef::beta[:beta: yes]\n\nText\n\n:draft!:\nifdef::beta[:beta!:]\n', () => null);
     expect(index.attributes.size).toBe(0);

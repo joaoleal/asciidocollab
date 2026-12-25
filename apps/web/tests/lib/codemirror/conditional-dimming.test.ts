@@ -149,3 +149,8 @@ describe('computeDimmedRanges decides each region where it opens', () => {
     expect(computeDimmedRanges(text, new Map())).toEqual([{ from: before, to: before + 'before'.length }]);
   });
 });
+
+test('a comment block that is switched off dims only the fences', () => {
+  const text = 'ifdef::draft[]\n////\nendif::[]\nshown\nifdef::draft[]\n////\nendif::[]\nshown\n';
+  expect(computeDimmedRanges(text).map(({ from, to }) => text.slice(from, to))).toEqual(['////', '////']);
+});

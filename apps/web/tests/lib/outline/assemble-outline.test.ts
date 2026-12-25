@@ -9,6 +9,16 @@ function makeFileIdForPath(map: Record<string, string>) {
   return (path: string): string => map[path] ?? path;
 }
 
+/** The titles the outline of a project of one file lists. */
+const titlesOf = (content: string, scopePreference: 'full' | 'current') => assembleOutline({
+  rootPath: 'main.adoc',
+  openFilePath: 'main.adoc',
+  openFileId: 'id-main',
+  readFile: makeReader({ 'main.adoc': content }),
+  fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main' }),
+  scopePreference,
+}).entries.map((entry) => entry.title);
+
 describe('assembleOutline — scope=current (feature 032)', () => {
   test('returns current-file entries and scope=current when scopePreference is "current"', () => {
     const files = {
@@ -469,5 +479,40 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
       resolvedScope: new Map([['draft', '']]),
     });
     expect(result.entries.map((entry) => [entry.title, entry.level])).toEqual([['Doc', 0], ['A', 2]]);
+  });
+
+  test.each(['full', 'current'] as const)('a listing opened once per output hides no title below it, in the %s outline', (scope) => {
+    const listing = 'ifdef::backend-pdf[]\n[source]\n----\nendif::[]\nifndef::backend-pdf[]\n[source,ruby]\n----\nendif::[]\n:v: code\n----\n';
+    expect(titlesOf(`= Doc\n\n:v: 1\n\n${listing}\n== A {v}\n\n:v: 2\n\n== B {v}\n`, scope)).toEqual(['Doc', 'A 1', 'B 2']);
+  });
+
+  test.each([
+    ['a Markdown code block', '```adoc\n:v: 2\n```'],
+    ['an open block styled as a comment', '[comment]\n--\n:v: 2\n--'],
+    ['a paragraph styled as a comment', '[comment]\nNote\n:v: 2'],
+    ['a listing', '----\n:v: 2\n----'],
+  ])('an attribute entry in %s changes no title below it', (_which, block) => {
+    expect(titlesOf(`= Doc\n\n:v: 1\n\n${block}\n\n== A {v}\n`, 'full')).toEqual(['Doc', 'A 1']);
+  });
+
+  test('the outline knows the attributes set below a two-line title right under a section title', () => {
+    expect(titlesOf('== A\nTitle\n-----\n:name: x\n\n== In {name}\n', 'full')).toEqual(['A', 'Title', 'In x']);
+  });
+
+  test('the outline reads no directive in an open block styled as a comment', () => {
+    expect(titlesOf('[comment]\n--\nifdef::nope[]\n--\n\nendif::[]\n\n== After\n', 'full')).toEqual(['After']);
+  });
+
+  test('a file that goes on with the header of the one above it sets what the header does', () => {
+    const files = { 'main.adoc': '= Guide\ninclude::h.adoc[]\n', 'h.adoc': 'Jane Doe <jane@x.org>\n:flag: 1\n\nifdef::flag[]\n== With {flag}\nendif::[]\n' };
+    const result = assembleOutline({
+      rootPath: 'main.adoc',
+      openFilePath: 'h.adoc',
+      openFileId: 'id-h',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main', 'h.adoc': 'id-h' }),
+      scopePreference: 'current',
+    });
+    expect(result.entries.map((entry) => entry.title)).toEqual(['With 1']);
   });
 });

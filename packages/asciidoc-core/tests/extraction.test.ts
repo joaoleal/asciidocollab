@@ -1,5 +1,6 @@
 import {
   attributeEntryLineRanges,
+  IncludedPartsCache,
   extractReferences,
   extractSymbols,
   extractAttributeDefinitions,
@@ -2032,4 +2033,195 @@ describe('an attribute set in a conditional on one line', () => {
     expect(sections(defaults)).toEqual(['sec-one']);
     expect(sections(`:idprefix: x-\n${defaults}`)).toEqual(['x-one']);
   });
+});
+
+/** A listing whose opening lines a file writes once per output, and lines below it. */
+const switchedListing = (below: string): string =>
+  `ifdef::backend-pdf[]\n[source]\n----\nendif::[]\nifndef::backend-pdf[]\n[source,ruby]\n----\nendif::[]\nputs 1\n----\n\n${below}`;
+
+/** What a file sets itself, in a render that sets `seed` and may read the other `files`. */
+const ownAttributesOf = (content: string, seed: Record<string, string> = {}, files: Record<string, string> = {}): Record<string, string> => {
+  const includes = { fileId: 'main.adoc', readContent: read(files), resolveInclude: resolveInclude(files), seedAttributes: new Map(Object.entries(seed)) };
+  return Object.fromEntries(extractOwnAttributes(content, null, { includes }));
+};
+
+describe('a block fence in a region the render skips', () => {
+  test.each([
+    ['a listing opened once per output', switchedListing('include::child.adoc[]\n')],
+    ['a comment block switched off', 'ifdef::x[]\n////\nendif::[]\nshown\nifdef::x[]\n////\nendif::[]\n\ninclude::child.adoc[]\n'],
+    ['a comment block opened and never closed', 'ifdef::x[]\n////\nendif::[]\n\ninclude::child.adoc[]\n'],
+    ['a fence on one line per output', 'ifdef::x[----]\nifndef::x[....]\ncode\n....\n\ninclude::child.adoc[]\n'],
+  ])('hides no include below %s', (_which, main) => {
+    const { tree } = graph(main);
+    expect(tree.nodes).toEqual(['main.adoc', 'child.adoc']);
+    expect(tree.verbatimNodes).toEqual([]);
+  });
+
+  test('leaves an include in the block that is read a line of it', () => {
+    expect(graph(`${switchedListing('').trimEnd().replace('puts 1', 'include::child.adoc[]')}\n`).tree.verbatimNodes).toEqual(['child.adoc']);
+    expect(graph('----\nifdef::x[]\n----\nendif::[]\ninclude::child.adoc[]\n----\n').tree.verbatimNodes).toEqual(['child.adoc']);
+  });
+
+  test('leaves the attributes below it in force, for the files included there too', () => {
+    const { inheritedAttributes } = graph(switchedListing(':a: 1\n\ninclude::child.adoc[]\n'));
+    expect(inheritedAttributes.get('child.adoc')).toEqual(new Map([['a', '1']]));
+    expect(ownAttributesOf(switchedListing(':a: 1\n'))).toEqual({ a: '1' });
+    expect(ownAttributesOf(switchedListing(':a: 1\n').replace('puts 1', ':code: 1'))).toEqual({ a: '1' });
+  });
+
+  test('is none for a file whose fence would be the underline of a title', () => {
+    for (const above of ['', '// note\n[#id]\n']) {
+      expect(ownAttributesOf(`ifdef::x[]\nDraft\nendif::[]\n${above}Overview\n--------\n\n:a: 1\n`)).toEqual({ a: '1' });
+    }
+  });
+
+  test('is decided by what an included file sets', () => {
+    const fence = 'ifdef::release[]\n////\nendif::[]\n';
+    const content = `include::settings.adoc[]\n\n${fence}:note: draft\n${fence}`;
+    expect(ownAttributesOf(content, {}, { 'settings.adoc': ':release:\n' })).toEqual({});
+    expect(ownAttributesOf(content, {}, { 'settings.adoc': ':other:\n' })).toEqual({ note: 'draft' });
+  });
+
+  test('counts for a reader that knows nothing of the render', () => {
+    expect(extractOwnAttributes('ifdef::x[]\n----\nendif::[]\n:a: 1\nifdef::x[]\n----\nendif::[]\n:b: 1\n')).toEqual(new Map([['b', '1']]));
+  });
+
+  test('moves no heading of a file included below it', () => {
+    const files = { 'main.adoc': switchedListing(':leveloffset: +1\n\ninclude::child.adoc[]\n'), 'child.adoc': '== A\n' };
+    expect(effectiveLevelOffset({ rootFileId: 'main.adoc', fileId: 'child.adoc', readContent: read(files), resolveInclude: resolveInclude(files) })).toBe(1);
+  });
+
+  test('leaves a paragraph below it a paragraph, whose lines set nothing', () => {
+    const main = 'ifdef::x[]\n----\nendif::[]\n\nText\n:a: 1\n\ninclude::child.adoc[]\n';
+    expect(graph(main).inheritedAttributes.get('child.adoc')).toEqual(new Map());
+  });
+
+  test('is a fence for each render as that render decides, in a file included more than once', () => {
+    const files: Record<string, string> = {
+      'part.adoc': 'ifdef::x[]\n----\nendif::[]\n:a: {k}\nifdef::x[]\n----\nendif::[]\n:b: {k}\n',
+      'main.adoc': ':k: 1\ninclude::part.adoc[]\nimage::one.png[]\n\n:x:\n:k: 2\ninclude::part.adoc[]\n\nimage::two.png[]\n',
+    };
+    const main = files['main.adoc'];
+    const scopes = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::one'), main.indexOf('image::two')], {
+      includes: { fileId: 'main.adoc', readContent: read(files), resolveInclude: resolveInclude(files) },
+    });
+    expect(scopes.map((scope) => [scope.get('a'), scope.get('b')])).toEqual([['1', '1'], ['1', '2']]);
+  });
+
+  test.each([
+    ['a draft above a two-line title', 'ifdef::x[]\nDraft\nendif::[]\n== Section\nTitle\n-----\n\n:z: 9\n', '9'],
+    ['a list item above a comment', 'ifdef::x[]\n* item\nendif::[]\n[comment]\n--\n:z: 9\n--\n', undefined],
+    ['a document title above a comment', '\nifdef::x[]\n= Guide\nendif::[]\n[comment]\n--\n:z: 9\n--\n', undefined],
+    ['a paragraph that ends', 'ifdef::x[]\nDraft\nendif::[]\nText\n\nTitle\n-----\n\n:z: 9\n', '9'],
+  ])('knows what is set below a skipped region with %s', (_what, part, expected) => {
+    const own = resolveAttributeScope({
+      rootFileId: null, fileId: 'part.adoc', readContent: read({ 'part.adoc': part }), resolveInclude: (_from, target) => target,
+    });
+    expect(own.values.get('z')).toBe(expected);
+    const main = 'include::part.adoc[]\n\nimage::one.png[]\n';
+    const [scope] = resolveRenderedAttributeScopesAt(main, [main.indexOf('image::')], {
+      includes: { fileId: 'main.adoc', readContent: read({ 'part.adoc': part }), resolveInclude: (_from, target) => target },
+    });
+    expect(scope.get('z')).toBe(expected);
+  });
+
+  test('is parsed again only for a decision no include met before, which the shared work budget pays for', () => {
+    const part = `ifdef::x[]\n----\nendif::[]\n${'Text\n'.repeat(96)}:a: 1\n`;
+    const position = (repeats: number, budget: number) => {
+      const main = `${'include::part.adoc[]\n'.repeat(repeats)}\n:x:\n\ninclude::part.adoc[]\n\nimage::one.png[]\n`;
+      return resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+        includes: { fileId: 'main.adoc', readContent: read({ 'part.adoc': part }), resolveInclude: (_from, target) => target, parsedParts: new IncludedPartsCache(budget) },
+      })[0];
+    };
+    // A hundred lines to read it, about as many for the other decision, and a few events for every include.
+    expect(position(1, 230)).toMatchObject({ complete: true, scope: new Map([['x', ''], ['a', '1']]) });
+    expect(position(30, 330)).toMatchObject({ complete: true });
+    expect(position(1, 150)).toMatchObject({ complete: false });
+  });
+
+  test('gives each include what its own decisions make of the file, in any order', () => {
+    const part = 'ifdef::x[]\n----\nendif::[]\n:a: {k}\nifdef::x[]\n----\nendif::[]\nifdef::y[]\n////\nendif::[]\n:b: {k}\nifdef::y[]\n////\nendif::[]\n:c: {k}\n';
+    const flags = [[], ['x'], ['y'], ['x', 'y'], ['x'], [], ['y']];
+    const main = flags.map((names, index) =>
+      `:x!:\n:y!:\n${names.map((name) => `:${name}:\n`).join('')}:k: ${index}\n\ninclude::part.adoc[]\n\nimage::a.png[]\n`).join('\n');
+    const positions = [...main.matchAll(/image::/g)].map(({ index }) => index);
+    const scopes = resolveRenderedAttributeScopesAt(main, positions, {
+      includes: { fileId: 'main.adoc', readContent: read({ 'part.adoc': part }), resolveInclude: (_from, target) => target },
+    });
+    expect(scopes.map((scope) => [scope.get('a'), scope.get('b'), scope.get('c')].join(' '))).toEqual(['0 0 0', '0 1 1', '2 1 2', '2 1 3', '2 4 4', '5 5 5', '6 5 6']);
+  });
+
+  test('leaves the attributes of a long book known to its end', () => {
+    const chapter = `${switchedListing('')}${'Text.\n'.repeat(1000)}\n:last: {n}\n`;
+    const main = `${Array.from({ length: 110 }, (_, index) => `:n: ${index}\n\ninclude::ch.adoc[]\n`).join('\n')}\nimage::a.png[]\n`;
+    const [{ scope, complete }] = resolveRenderedPositionsAt(main, [main.indexOf('image::')], {
+      includes: { fileId: 'main.adoc', readContent: read({ 'ch.adoc': chapter }), resolveInclude: (_from, target) => target },
+    });
+    expect([scope.get('last'), complete]).toEqual(['109', true]);
+  });
+
+  test('is a line of the region to a position inside it', () => {
+    const content = 'ifdef::x[]\n:a: 1\n----\n:b: 1\n----\nimage::a.png[]\nendif::[]\n';
+    const includes = { fileId: 'f', readContent: () => null, resolveInclude: () => null };
+    const [{ scope, rendered }] = resolveRenderedPositionsAt(content, [content.indexOf('image::')], { includes });
+    expect([[...scope], rendered]).toEqual([[['a', '1']], false]);
+  });
+});
+
+test.each([
+  ['', '[comment]\n--\n:a: 1\ninclude::child.adoc[]\n--\n'],
+  ['with a title and a role', '[comment.note]\n.Why\n\n--\n:a: 1\ninclude::child.adoc[]\n--\n'],
+])('an open block styled as a comment sets and includes nothing %s', (_which, main) => {
+  expect(graph(main).tree.nodes).toEqual(['main.adoc']);
+  expect(extractOwnAttributes(main).size).toBe(0);
+});
+
+test.each([
+  ['another style replaces the one of a comment', '[comment]\n[abstract]\n--\n:a: 1\n--\n'],
+  ['the comment is a paragraph above it', '[comment]\nNote\n\n--\n:a: 1\n--\n'],
+  ['the block stands in another one', '====\n[comment]\n--\n:a: 1\n--\n====\n'],
+  ['the block is an example', '[comment]\n====\n:a: 1\n====\n'],
+])('an entry in a block counts where %s', (_which, content) => {
+  expect(extractOwnAttributes(content)).toEqual(new Map([['a', '1']]));
+});
+
+test.each([
+  ['a Markdown code block, whose first line underlines no title', '```js\ncode\n```\n----\n:a: 2\n----\n:a: 1\n'],
+  ['an open block that ends under a comment style', '--\ntext\n\n[comment]\n--\n\n:a: 1\n'],
+])('the lines below %s are read', (_which, content) => {
+  expect(extractOwnAttributes(content)).toEqual(new Map([['a', '1']]));
+  expect(graph(`${content}\ninclude::child.adoc[]\n`).tree.verbatimNodes).toEqual([]);
+});
+
+test('a listing that shows the fence of an example goes on to its own, for a reader that counts every region', () => {
+  const example = 'ifdef::x[]\n[NOTE]\n====\nendif::[]\nifndef::x[]\n[TIP]\n====\nendif::[]\nSome text.\n====\n';
+  expect(extractSymbols('f', `${example}\n----\n====\nputs 1\n====\n----\n\n[[real]]\nText\n`).map(({ name }) => name)).toEqual(['real']);
+});
+
+test.each([
+  ['the author line', '= Guide\n[comment]'],
+  ['text of a list item', '* item\n[comment]'],
+  ['a line of a sample', '[source,asciidoc]\nText\n[comment]'],
+  ['the style of a paragraph above', '[source]\nputs 1\n[comment]\nNote\n'],
+])('an open block below a comment style that is %s is one the document reads', (_which, above) => {
+  const { tree } = graph(`${above}\n--\ninclude::child.adoc[]\n--\n`);
+  expect([tree.nodes, tree.verbatimNodes]).toEqual([['main.adoc', 'child.adoc'], []]);
+});
+
+
+test('a scope decides the fences of a file with what the render sets', () => {
+  const content = 'ifdef::backend-html5[]\n[source,ruby]\n----\nendif::[]\nifdef::backend-pdf[]\n[source]\n----\nendif::[]\nputs 1\n----\n\n:a: 1\n';
+  const seedAttributes = new Map([['backend-html5', '']]);
+  const { values } = resolveAttributeScope({ rootFileId: null, fileId: 'f', readContent: () => content, resolveInclude: () => null, seedAttributes });
+  expect(values).toEqual(new Map([['a', '1']]));
+  expect(ownAttributesOf(content, { 'backend-html5': '' })).toEqual({ a: '1' });
+});
+
+test('a scope decides the fences of a file without what the files that include it unset', () => {
+  const fence = 'ifndef::draft[]\n----\nendif::[]\n';
+  const files = { 'main.adoc': ':draft!:\n\ninclude::child.adoc[]\n', 'child.adoc': `${fence}:a: 1\n${fence}` };
+  const { values } = resolveAttributeScope({
+    rootFileId: 'main.adoc', fileId: 'child.adoc', readContent: read(files), resolveInclude: resolveInclude(files), seedAttributes: new Map([['draft', '']]),
+  });
+  expect(values).toEqual(new Map());
 });

@@ -11,7 +11,7 @@ import { XREF_RE, IMAGE_RE, ATTR_REF_RE, ANCHOR_RE, anchorId, ATTR_DEF_RE, INLIN
 import { verbatimRanges, directivelessRanges, literalInlineSpans, isInRanges, rangeOf } from './text-ranges';
 import { realSectionTitles, headingToId, DEFAULT_ID_PREFIX, DEFAULT_ID_SEPARATOR } from './headings';
 import { RENDER_INTRINSIC_ATTRIBUTES } from '../render-intrinsics';
-import { documentOrderEvents, includeDirectives, ownAttributeFold, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
+import { documentOrderEvents, eventsBefore, includeDirectives, ownAttributeFold, attributeEntryValueRanges, attributeEntryLineRanges } from './document-order';
 
 /**
  * Extract all references (xref/include/image/attributeRef) from a file's content. Inside a listing,
@@ -100,17 +100,12 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
   // parent's `:sectids!:` above the include does not propagate here — the file's own entries do.
   if (!idAttributes.has('sectids')) idAttributes.set('sectids', '');
   // Every reader of an id decides a single-line conditional as the HTML render does, so they agree on the id.
-  const applyIdEvent = ownAttributeFold(idAttributes, RENDER_INTRINSIC_ATTRIBUTES);
-  const idEvents = documentOrderEvents(content);
-  let nextIdEvent = 0;
+  const applyIdEventsBefore = eventsBefore(documentOrderEvents(content), ownAttributeFold(idAttributes, RENDER_INTRINSIC_ATTRIBUTES));
   for (const [start, title] of realSectionTitles(content)) {
     const range = { from: start, to: start + title.length };
     // Fold in every attribute event defined ABOVE this heading line so its id reflects only the
     // id-generation state established above it (later-defined entries do not affect earlier headings).
-    while (nextIdEvent < idEvents.length && idEvents[nextIdEvent].pos < start) {
-      applyIdEvent(idEvents[nextIdEvent]);
-      nextIdEvent += 1;
-    }
+    applyIdEventsBefore(start);
     const explicitId = explicitSectionId(content, start);
     // An explicit `[[id]]`/`[#id]` id names the section regardless of `sectids`. Otherwise an auto id
     // is generated only when `sectids` is on — `:sectids!:` suppresses it, so there is no id to
@@ -142,7 +137,7 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
   // defines nothing, so it is skipped (group 2 undefined). A `{set:}` that is itself the VALUE TEXT of
   // a `:name: value` entry is not a real assignment (Asciidoctor only runs it if `{name}` is rendered),
   // so attribute-entry value spans are skipped too — otherwise a phantom symbol leaks.
-  const attributeValueSpans = attributeEntryValueRanges(content, verbatim);
+  const attributeValueSpans = attributeEntryValueRanges(content);
   for (const match of content.matchAll(INLINE_SET_RE)) {
     if (skip(match) || isInRanges(match.index ?? 0, attributeValueSpans)) continue;
     if (match[2] !== undefined) symbols.push({ kind: 'attribute', name: match[1], fileId, range: rangeOf(match) });

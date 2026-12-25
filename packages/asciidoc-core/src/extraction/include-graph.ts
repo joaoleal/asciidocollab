@@ -173,7 +173,7 @@ export function buildIncludeGraphWithInheritance(
     // inheritance agrees with what the preview renders. File-local: an unbalanced if/endif in one
     // file cannot gate another.
     const regions = new ConditionalRegionStack();
-    for (const event of documentOrderEvents(content, isVerbatim, start)) {
+    for (const event of documentOrderEvents(content, { regions, isVerbatim, firstPlace: start })) {
       if (event.kind === 'region-open') {
         regions.open(event.line, conditionScope);
         continue;

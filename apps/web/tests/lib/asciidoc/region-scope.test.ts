@@ -73,4 +73,23 @@ describe('regionLines', () => {
     const text = ':doctype: book\nifdef::doctype-article[]\nskipped\nendif::[]\n';
     expect(regionLines(text, withRenderGating(new Map())).inactive[3]).toBe(true);
   });
+
+  test('reads no fence in a region it skips, so the lines below stand where the render has them', () => {
+    const listing = 'ifdef::x[]\n----\nendif::[]\nifndef::x[]\n....\nendif::[]\n:code:\n....\n:flag:\nifndef::flag[]\nskipped\nendif::[]\nifndef::code[]\nshown\nendif::[]\n';
+    const { inactive } = regionLines(listing, new Map());
+    expect([inactive[11], inactive[14]]).toEqual([true, false]);
+  });
+
+  test('skips no line below a comment block that is switched off', () => {
+    const switched = 'ifdef::x[]\n////\nendif::[]\nshown\nifdef::x[]\n////\nendif::[]\nshown\n';
+    const off = regionLines(switched, new Map());
+    expect([off.inactive[2], off.inactive[4], off.inactive[6], off.inactive[8]]).toEqual([true, false, true, false]);
+    expect(off.directive[3]).toBe(true);
+    expect(regionLines(`:x:\n${switched}`, new Map()).directive[4]).toBe(false);
+  });
+
+  test('tells the lines in a listing, a Markdown code block or a comment from the others', () => {
+    const text = '```adoc\ncode\n```\ntext\n// note\n[comment]\n--\nnote\n--\ntext\n';
+    expect(regionLines(text, new Map()).literal.slice(1, 11)).toEqual([true, true, true, false, true, false, true, true, true, false]);
+  });
 });
