@@ -8,8 +8,8 @@
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
 # cannot choose the client address the api or mcp sees, while both see the one Caddy worked out, web's server
-# rendering included; and that the edge neither routes the internal agent interface nor logs a token. It sends
-# no other user requests; the e2e job covers behaviour, against the dev build rather than these images.
+# rendering included; that the edge neither routes the internal agent interface nor logs a token; and that a
+# backup of the stack restores it. It sends no other user requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
 set -euo pipefail
@@ -65,7 +65,7 @@ trap cleanup EXIT
 step "Starting the production stack …"
 mkdir -p "$WORK/docker/pdf-extensions"
 mkdir -p "$WORK/docker/git-ca"
-cp docker/docker-compose.prod.yml docker/Caddyfile docker/generate-secrets.sh "$WORK/docker/"
+cp docker/docker-compose.prod.yml docker/Caddyfile docker/{generate-secrets,backup,restore}.sh "$WORK/docker/"
 bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
 # The containers read the keys as uid 1000, which need not be the user running this. Throwaway keys.
 chmod 644 "$WORK"/docker/pki/*.key
@@ -212,4 +212,42 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 [ "$mcp_statuses" = "429 429" ] \
   || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
-ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."
+# The backup and restore scripts run against this stack: what was there at the backup comes back, and what
+# came after it is gone, also a table a newer version would have added.
+step "Checking that a backup restores the stack …"
+sql() { compose exec -T postgres psql -U asciidocollab -d asciidocollab -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+files() { compose exec -T git-worker sh -c "$1"; }
+export COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-compose.prod.yml:$OVERRIDE"
+sql "INSERT INTO \"SystemSetting\" (key, value, \"updatedAt\") VALUES ('backup-check', 'kept', now())"
+files 'mkdir -p /data/storage/backup-check /data/git/conflicts/backup-check
+  echo kept > /data/storage/backup-check/.file; echo kept > /data/git/conflicts/backup-check/file'
+bash "$WORK/docker/backup.sh" "$WORK/backups"
+backup="$(echo "$WORK"/backups/*)"
+[ "$(LC_ALL=C ls "$backup" | tr '\n' ' ')" = "SHA256SUMS database.dump env git-conflicts.tar.gz project-files.tar.gz " ] \
+  || die "The backup holds: $(ls "$backup")"
+[ -z "$(find "$backup" -perm /077)" ] || die "Other users of the host can read the backup."
+compose exec -T postgres pg_restore -l < "$backup/database.dump" | grep -q "Compression: zstd" \
+  || die "The database backup is not compressed."
+[ "$(compose ps -q --status running api collab git-worker | wc -l)" = 3 ] || die "The backup left a service stopped."
+
+sql "UPDATE \"SystemSetting\" SET value = 'later' WHERE key = 'backup-check'; CREATE TABLE backup_check_later (id int)"
+files 'echo later > /data/storage/backup-check/.file; echo later > /data/storage/.later; rm -r /data/git/conflicts/backup-check'
+
+# Refused before anything changes: a damaged backup, and one whose Git tokens this installation cannot read.
+cp -r "$backup" "$WORK/damaged" && echo x >> "$WORK/damaged/project-files.tar.gz"
+if bash "$WORK/docker/restore.sh" --yes "$WORK/damaged" 2>/dev/null; then die "A damaged backup was restored."; fi
+cp -r "$backup" "$WORK/other-key"
+sed -i 's/^ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=.*/ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=other/' "$WORK/other-key/env"
+(cd "$WORK/other-key" && sha256sum -- [!S]* > SHA256SUMS)
+if bash "$WORK/docker/restore.sh" --yes "$WORK/other-key" 2>/dev/null; then die "A backup with another key was restored."; fi
+if echo no | bash "$WORK/docker/restore.sh" "$backup" >/dev/null 2>&1; then die "A restore went on without consent."; fi
+[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "A refused restore changed the database."
+
+bash "$WORK/docker/restore.sh" --yes "$backup"
+compose up -d --no-build --wait --wait-timeout 240 || die "The restored stack did not become healthy."
+[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = kept ] || die "The database was not restored."
+[ -z "$(sql "SELECT to_regclass('backup_check_later')")" ] || die "A table made after the backup survived the restore."
+restored="$(files 'cat /data/storage/backup-check/.file /data/git/conflicts/backup-check/file; ls -A /data/storage | grep -c later; stat -c %u /data/storage/backup-check/.file' | tr '\n' ' ')"
+[ "$restored" = "kept kept 0 1000 " ] || die "The files were not restored: $restored"
+
+ok "All production images built (${TARGETS[*]}) and the stack they form is healthy and restores from a backup."

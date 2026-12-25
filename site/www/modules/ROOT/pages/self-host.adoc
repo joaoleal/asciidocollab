@@ -65,9 +65,9 @@ image::start-dashboard.webp["The dashboard with a project and the Guided Tour, a
 
 == Keep it running
 
-Back up the database, the project files, any unfinished conflict resolutions and `docker/.env` together. Without the key in that file, the Git tokens in a backup can't be read.
+`./docker/backup.sh` copies the database, the project files, any unfinished conflict resolutions and `docker/.env` into one folder. Nobody can edit while it runs, so run it at night. Keep a copy on another machine, and keep it as safe as `docker/.env`: it holds the same passwords and keys.
 
-Before you upgrade, take a backup. The {repo-url}/blob/main/docker/README.md#4-operations[deployment guide] has the commands for both.
+`./docker/restore.sh` puts a backup back. Take a backup before every upgrade. The {repo-url}/blob/main/docker/README.md#4-operations[deployment guide] has the details of both.
 
 == Read more
 
