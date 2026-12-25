@@ -45,6 +45,7 @@ RESTORED=""         # all data is back; only starting the services is left
 
 main() {
   parse_arguments "$@"
+  forget_setup_finished_by_hand
   check_backup
   keep_parts_in_backup
   if is_new_server; then

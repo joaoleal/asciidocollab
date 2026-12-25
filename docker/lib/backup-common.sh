@@ -71,6 +71,15 @@ lock_installation() {
   flock --nonblock "$lock" || die "another backup or restore of this installation is running. Wait until it is done."
 }
 
+# The setup starts the api only when all data is back. So an api that has run means that somebody finished
+# the setup by hand, and going on with it would replace what was written since.
+forget_setup_finished_by_hand() {
+  [ -f "$UNFINISHED_SETUP" ] || return 0
+  local state
+  state="$(compose ps -a --format '{{.State}}' api 2>/dev/null || true)"
+  if [ -n "$state" ] && [ "$state" != created ]; then rm -f "$UNFINISHED_SETUP"; fi
+}
+
 require_postgres_running() {
   [ -n "$(compose ps -q postgres)" ] \
     || die "postgres is not running. Start it with: docker compose -f docker/docker-compose.prod.yml up -d postgres"

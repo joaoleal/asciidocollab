@@ -298,6 +298,10 @@ check_new_server() {
   expect_markers "old old old old" "restoring on a new server"
   [ -e "$STACK/engine-built" ] || die "the PDF engine was not built on the new server"
   [ -z "$(find "$STACK/.env" -perm /077)" ] || die "other users of the new server can read docker/.env"
+
+  echo "as after a setup finished by hand" > "$STACK/.setup-unfinished"
+  expect_refusal "has an installation" restore --yes --new-server "$FULL"
+  [ ! -e "$STACK/.setup-unfinished" ] || die "a running installation still counts as an unfinished setup"
 }
 
 main

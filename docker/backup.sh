@@ -39,6 +39,7 @@ STOPPED_CONTAINERS=()
 main() {
   exec < /dev/null   # Docker would read the terminal, and the shell suspends a background job that does
   parse_arguments "$@"
+  forget_setup_finished_by_hand
   check_installation
   lock_installation
   create_unfinished_folder
