@@ -180,7 +180,8 @@ export interface ReferenceWarning {
  * relative to the referencing file; an image target is relative to the project root plus the
  * `:imagesdir:` in effect at the macro, as Asciidoctor resolves it: the project's render option, then
  * what the main file and the includers set above the include, then the file's own lines above the
- * macro. A reference that cannot be safely rewritten is reported as a warning rather than silently
+ * macro. In a file that itself changed its path, an include or xref still means what it meant where the
+ * file was. A reference that cannot be safely rewritten is reported as a warning rather than silently
  * broken.
  *
  * @param deps - Injected repositories and file store.
@@ -199,6 +200,7 @@ export async function rewriteReferencesForPathChanges(
   const documents = nodes.filter((node) => node.type.value === 'file' && isAsciiDocumentFileName(node.name));
   let rewrittenFiles = 0;
   const warnings: ReferenceWarning[] = [];
+  const previousPaths = new Map([...pathChanges].map(([before, after]) => [after, before]));
   const filePaths = new Set(nodes.filter((node) => node.type.value === 'file').map((node) => stripLeadingSlash(node.path.value)));
 
   // Read each file's CURRENT content for the scan: live Yjs content for a file open in a collab
@@ -235,6 +237,7 @@ export async function rewriteReferencesForPathChanges(
 
   for (const { node, ...file } of scanned) {
     const fromPath = stripLeadingSlash(node.path.value);
+    const previousPath = previousPaths.get(fromPath) ?? fromPath;
 
     // The references to change in a text of this file, and those that can not be.
     const scan = (content: string, includedParts: IncludedPartsCache): FoundPlaces & { left: ReferenceWarning[] } => {
@@ -286,16 +289,21 @@ export async function rewriteReferencesForPathChanges(
           const target = resolveImageTarget(spelled, candidate);
           return target.ok && pathChanges.has(target.path);
         }) ?? scopes[0];
-        const resolveTarget = (target: string) => {
+        const resolveTarget = (target: string, from = fromPath) => {
           if (reference.kind === 'image') return resolveImageTarget(target, scope);
           // An include Asciidoctor reads as a URL (`ch:one.adoc`) names no file; a cross reference is a path.
           if (reference.kind === 'include' && readsAsUri(target)) return URI_TARGET;
-          return resolveSandboxedPath(fromPath, target);
+          return resolveSandboxedPath(from, target);
         };
-        const resolved = resolveTarget(spelled);
+        const now = resolveTarget(spelled);
+        // In a file that moved, the target was written for the folder it was in; one that named nothing
+        // there is read where the file is now.
+        const meant = resolveTarget(spelled, previousPath);
+        const resolved = meant.ok && (pathChanges.has(meant.path) || filePaths.has(meant.path)) ? meant : now;
         if (!resolved.ok) continue; // out-of-sandbox / unresolvable: not ours to touch
         const newRelative = pathChanges.get(resolved.path);
         if (newRelative === undefined) continue; // does not point at a changed file
+        if (now.ok && now.path === newRelative) continue; // moved along with the file that names it
 
         const slice = content.slice(reference.range.from, reference.range.to);
         const unescaped = reference.kind === 'image'
@@ -374,7 +382,7 @@ export async function rewriteReferencesForPathChanges(
  * @param newPrefix - The folder's destination path with a trailing slash (e.g. `/b/`).
  * @returns Map of old → new project-relative (no leading slash) file paths.
  */
-export async function collectFolderFilePathChanges(
+async function collectFolderFilePathChanges(
   fileNodeRepo: FileNodeRepository,
   folderId: FileNodeId,
   oldPrefix: string,

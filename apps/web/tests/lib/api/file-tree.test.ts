@@ -287,6 +287,15 @@ describe('renameFileNode', () => {
 });
 
 describe('moveFileNode', () => {
+  it('asks for the folder and a new name in one request', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 204 });
+    await moveFileNode('p1', 'n1', 'new-parent', 'renamed.adoc');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    const { url, options } = lastCall();
+    expect(url).toContain('/projects/p1/files/n1');
+    expect(options).toMatchObject({ method: 'PATCH', body: JSON.stringify({ parentId: 'new-parent', name: 'renamed.adoc' }) });
+  });
+
   test('PATCHes the node with the new parent and resolves to no warnings', async () => {
     noContent();
     const result = await moveFileNode('p1', 'n1', 'new-parent');

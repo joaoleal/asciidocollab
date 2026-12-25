@@ -48,12 +48,36 @@ export class PrismaFileNodeRepository implements FileNodeRepository {
    * @param fileNode - The file node entity to persist.
    */
   async save(fileNode: FileNode): Promise<void> {
+    await this.upsert(fileNode);
+  }
+
+  /**
+   * Saves a node under its new path, with the paths of everything below it, in one transaction.
+   *
+   * @param fileNode - The node with its new path, name and parent.
+   * @param previousPath - The path it is stored under now.
+   * @throws {Error} On a storage failure or when one of the new paths is taken; nothing is then saved.
+   */
+  async relocate(fileNode: FileNode, previousPath: FilePath): Promise<void> {
+    // For a file too, though nothing is below it: a statement on its own can still be saved after its
+    // connection dropped, when the database was already asked where the node is.
+    const below = `${previousPath.value}/`;
+    await this.prisma.$transaction([
+      this.upsert(fileNode),
+      this.prisma.$executeRaw`
+        UPDATE "FileNode"
+        SET
+          "path" = ${fileNode.path.value}::text || substr("path", char_length(${previousPath.value}::text) + 1),
+          "updatedAt" = (SELECT folder."updatedAt" FROM "FileNode" AS folder WHERE folder."id" = ${fileNode.id.value}::uuid)
+        WHERE "projectId" = ${fileNode.projectId.value}::uuid AND starts_with("path", ${below}::text)
+      `,
+    ]);
+  }
+
+  /** The write that creates or updates a node, not yet sent. */
+  private upsert(fileNode: FileNode) {
     const data = toPersistenceFileNode(fileNode);
-    await this.prisma.fileNode.upsert({
-      where: { id: fileNode.id.value },
-      create: data,
-      update: data,
-    });
+    return this.prisma.fileNode.upsert({ where: { id: fileNode.id.value }, create: data, update: data });
   }
 
   /**

@@ -55,54 +55,7 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
       }
 
       return writeProjectFiles(request, reply, projectId, async () => {
-        if (name !== undefined && parentId !== undefined) {
-          const renameUseCase = new RenameFileUseCase(
-            request.server.repos.projectMember,
-            request.server.repos.fileNode,
-            request.server.repos.auditLog,
-            request.server.stores.fileStore,
-            requestLogger(request),
-            request.server.repos.project,
-            request.server.repos.document,
-            request.server.stores.collaborativeContentEditor,
-            request.server.stores.collaborativeContentEditor,
-            request.server.repos.projectRenderConfig,
-            renderAttributesOf,
-          );
-          const renameResult = await renameUseCase.execute(actorId, fileNodeId, name, projectId, requestContextFrom(request));
-          if (!renameResult.success) return sendFileTreeError(reply, renameResult.error);
-
-          const moveUseCase = new MoveFileUseCase(
-            request.server.repos.projectMember,
-            request.server.repos.fileNode,
-            request.server.stores.fileStore,
-            request.server.repos.auditLog,
-            requestLogger(request),
-            request.server.repos.document,
-            request.server.stores.collaborativeContentEditor,
-            request.server.stores.collaborativeContentEditor,
-            request.server.repos.project,
-            request.server.repos.projectRenderConfig,
-            renderAttributesOf,
-          );
-          const newParentId = FileNodeId.create(parentId);
-          const moveResult = await moveUseCase.execute(actorId, projectId, fileNodeId, newParentId, requestContextFrom(request));
-          if (!moveResult.success) return sendFileTreeError(reply, moveResult.error);
-
-          const updatedNode = await request.server.repos.fileNode.findById(fileNodeId);
-          if (updatedNode) {
-            const event: FileTreeEventDto = {
-              type: 'moved',
-              fileNodeId: fileNodeId.value,
-              nodeType: toNodeType(updatedNode.type.value),
-              name,
-              path: moveResult.value.newPath.value,
-              parentId,
-            };
-            request.server.fileTreeEventBus.emit(projectId.value, event);
-          }
-          return sendReferenceWarnings(reply, [...renameResult.value.referenceWarnings, ...moveResult.value.referenceWarnings]);
-        } else if (name !== undefined) {
+        if (name !== undefined && parentId === undefined) {
           const useCase = new RenameFileUseCase(
             request.server.repos.projectMember,
             request.server.repos.fileNode,
@@ -138,12 +91,13 @@ export async function fileTreePatchRoutes(app: FastifyInstance): Promise<void> {
             request.server.repos.projectRenderConfig,
             renderAttributesOf,
           );
+          // With a name as well it is one move to a new path: the node gets both or neither.
           const newParentId = FileNodeId.create(parentId);
-          const result = await useCase.execute(actorId, projectId, fileNodeId, newParentId, requestContextFrom(request));
+          const result = await useCase.execute(actorId, projectId, fileNodeId, newParentId, requestContextFrom(request), name);
           if (!result.success) return sendFileTreeError(reply, result.error);
           const movedNode = await request.server.repos.fileNode.findById(fileNodeId);
           if (movedNode) {
-            const event: FileTreeEventDto = { type: 'moved', fileNodeId: fileNodeId.value, nodeType: toNodeType(movedNode.type.value), name: movedNode.name, path: result.value.newPath.value, parentId: parentId };
+            const event: FileTreeEventDto = { type: 'moved', fileNodeId: fileNodeId.value, nodeType: toNodeType(movedNode.type.value), name: name ?? movedNode.name, path: result.value.newPath.value, parentId: parentId };
             request.server.fileTreeEventBus.emit(projectId.value, event);
           }
           return sendReferenceWarnings(reply, result.value.referenceWarnings);

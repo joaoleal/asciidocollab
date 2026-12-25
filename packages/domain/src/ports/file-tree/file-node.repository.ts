@@ -1,5 +1,6 @@
 import { FileNode } from '../../entities/file-node';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
+import { FilePath } from '../../value-objects/files/file-path';
 import { ProjectId } from '../../value-objects/ids/project-id';
 
 /**
@@ -38,6 +39,17 @@ export interface FileNodeRepository {
    * @returns A promise that resolves when the operation completes.
    */
   save(fileNode: FileNode): Promise<void>;
+
+  /**
+   * Saves a node that has another path than before, and gives everything below it the matching path. All of
+   * that is saved or none of it, and nothing else about the nodes below changes but their time of change.
+   *
+   * @param fileNode - The node with its new path, name and parent.
+   * @param previousPath - The path it is stored under now.
+   * @returns A promise that resolves when all paths are saved.
+   * @throws {Error} On a storage failure or when one of the new paths is taken; nothing is then saved.
+   */
+  relocate(fileNode: FileNode, previousPath: FilePath): Promise<void>;
 
   /**
    * Moves a file node to a new parent.

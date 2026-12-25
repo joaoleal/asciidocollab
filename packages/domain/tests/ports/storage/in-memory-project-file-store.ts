@@ -59,10 +59,11 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
     if (this.storage.has(toKey)) {
       return { success: false, error: new FileConflictError(`File already exists at ${toPath.value}`) };
     }
-    const content = this.storage.get(fromKey);
-    if (content !== undefined) {
-      this.storage.set(toKey, content);
-      this.storage.delete(fromKey);
+    // A folder is what is stored under its path, and moves with all of it.
+    for (const [key, content] of this.storage) {
+      if (key !== fromKey && !key.startsWith(`${fromKey}/`)) continue;
+      this.storage.set(toKey + key.slice(fromKey.length), content);
+      this.storage.delete(key);
     }
     return { success: true, value: undefined };
   }

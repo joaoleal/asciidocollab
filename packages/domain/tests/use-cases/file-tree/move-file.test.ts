@@ -87,6 +87,121 @@ describe('MoveFileUseCase', () => {
     expect(await fileStore.read(projectId, filePath)).toEqual(fileContent);
   });
 
+  /** Where the file is, in the tree and in the store. */
+  async function whereTheFileIs() {
+    const node = await fileNodeRepo.findById(fileNodeId);
+    const stored: string[] = [];
+    for (const place of ['/test.adoc', '/renamed.adoc', '/sub/test.adoc', '/sub/renamed.adoc', '/sub/deep.adoc', '/other/deep.adoc']) {
+      if ((await fileStore.read(projectId, FilePath.create(place))) !== null) stored.push(place);
+    }
+    return { node: [node?.name, node?.path.value, node?.parentId?.value], stored };
+  }
+
+  it('keeps the old name and folder when the new name is taken in the target folder', async () => {
+    const takenPath = FilePath.create('/sub/renamed.adoc');
+    await fileNodeRepo.save(new FileNode(FileNodeId.create('bb0e8400-e29b-41d4-a716-446655440008'), projectId, subFolderId, 'renamed.adoc', FileNodeType.create('file'), takenPath));
+    await fileStore.write(projectId, takenPath, Buffer.from('taken'));
+    const before = await whereTheFileIs();
+
+    const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc');
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBeInstanceOf(FileConflictError);
+    expect(await whereTheFileIs()).toEqual(before);
+    expect(await auditLogRepo.findAll()).toEqual([]);
+  });
+
+  it('puts the file back when its new place can not be saved', async () => {
+    const before = await whereTheFileIs();
+    fileNodeRepo.relocate = async () => {
+      throw new Error('database down');
+    };
+    await expect(useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc')).rejects.toThrow('database down');
+    expect(await whereTheFileIs()).toEqual(before);
+    expect(await auditLogRepo.findAll()).toEqual([]);
+  });
+
+  it('moves nothing when the files of the folder can not be listed', async () => {
+    const before = await whereTheFileIs();
+    await fileStore.write(projectId, FilePath.create('/sub/deep.adoc'), Buffer.from('deep'));
+    fileNodeRepo.findByParentId = async () => {
+      throw new Error('database down');
+    };
+    await expect(useCase.execute(actorId, projectId, subFolderId, rootFolderId, undefined, 'other')).rejects.toThrow('database down');
+    expect(await whereTheFileIs()).toEqual({ ...before, stored: [...before.stored, '/sub/deep.adoc'] });
+  });
+
+  it('finishes the move when the database saved it but its answer was lost', async () => {
+    const relocate = fileNodeRepo.relocate.bind(fileNodeRepo);
+    fileNodeRepo.relocate = async (node, previousPath) => {
+      await relocate(node, previousPath);
+      throw new Error('connection lost');
+    };
+    const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc');
+    expect(result.success).toBe(true);
+    expect(await whereTheFileIs()).toEqual({ node: ['renamed.adoc', '/sub/renamed.adoc', subFolderId.value], stored: ['/sub/renamed.adoc'] });
+  });
+
+  describe('while the database is away', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it.each<[string, string | undefined, () => Promise<never>]>([
+      ['a move', undefined, () => Promise.reject(new Error('still down'))],
+      ['a move whose questions hang', undefined, () => new Promise(() => {})],
+      ['a move under a new name', 'renamed.adoc', () => Promise.reject(new Error('still down'))],
+    ])('puts the file back within three seconds and logs which one it was: %s', async (_what, newName, answer) => {
+      const logger = { warn: jest.fn() };
+      fileNodeRepo.relocate = async () => {
+        fileNodeRepo.findById = answer;
+        throw new Error('connection lost');
+      };
+      const logged = new MoveFileUseCase(projectMemberRepo, fileNodeRepo, fileStore, auditLogRepo, logger);
+      const moving = logged.execute(actorId, projectId, fileNodeId, subFolderId, undefined, newName).catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(3000);
+      expect(await fileStore.read(projectId, filePath)).toEqual(fileContent);
+      expect(await moving).toEqual(new Error('connection lost'));
+      expect(logger.warn.mock.calls).toEqual([[
+        expect.stringMatching(/did not say whether/),
+        { projectId: projectId.value, fileNodeId: fileNodeId.value, from: '/test.adoc', to: `/sub/${newName ?? 'test.adoc'}` },
+      ]]);
+    });
+
+    it.each([[true, '/sub/test.adoc'], [false, '/test.adoc']])('asks again until it is back (saved: %s)', async (saved, place) => {
+      const relocate = fileNodeRepo.relocate.bind(fileNodeRepo);
+      const findById = fileNodeRepo.findById.bind(fileNodeRepo);
+      let refusals = 3;
+      fileNodeRepo.relocate = async (node, previousPath) => {
+        if (saved) await relocate(node, previousPath);
+        fileNodeRepo.findById = async (id) => {
+          refusals -= 1;
+          if (refusals >= 0) throw new Error('still down');
+          return findById(id);
+        };
+        throw new Error('connection lost');
+      };
+      const moving = useCase.execute(actorId, projectId, fileNodeId, subFolderId).then(({ success }) => success, () => false);
+      await jest.advanceTimersByTimeAsync(3000);
+      expect(await moving).toBe(saved);
+      expect(await whereTheFileIs()).toMatchObject({ node: ['test.adoc', place, expect.any(String)], stored: [place] });
+    });
+  });
+
+  it('says so when the file could not be put back either', async () => {
+    const logger = { warn: jest.fn() };
+    const move = fileStore.move.bind(fileStore);
+    fileStore.move = async (project, from, to) => {
+      if (to.value === '/test.adoc') throw new Error('disk down');
+      return move(project, from, to);
+    };
+    fileNodeRepo.relocate = async () => {
+      throw new Error('database down');
+    };
+    const logged = new MoveFileUseCase(projectMemberRepo, fileNodeRepo, fileStore, auditLogRepo, logger);
+    await expect(logged.execute(actorId, projectId, fileNodeId, subFolderId)).rejects.toThrow('database down');
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
   it('clears the main file when its new name is no AsciiDoc document’s', async () => {
     const project = await projectRepo.findById(projectId);
     if (project === null) throw new Error('no project');
@@ -291,6 +406,26 @@ describe('MoveFileUseCase — reference rewrite + main-file consistency', () => 
     expect(book).toContain('include::shared/intro.adoc[]');
     expect(book).toContain('xref:shared/intro.adoc#start[Intro]');
     expect(book).not.toContain('chapters/intro.adoc');
+  });
+
+  it('follows a file that is moved and renamed at once in the files around it and in itself', async () => {
+    await fileStore.write(project, FilePath.create('/chapters/intro.adoc'), Buffer.from('[[start]]\n= Intro\n\nSee xref:intro.adoc#start[above].\n'));
+    const result = await buildUseCase().execute(actor, project, introId, sharedDirectoryId, undefined, 'opening.adoc');
+    expect(result).toMatchObject({ success: true, value: { referenceWarnings: [] } });
+    expect((await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8')).toBe(BOOK.replaceAll('chapters/intro.adoc', 'shared/opening.adoc'));
+    expect((await fileStore.read(project, FilePath.create('/shared/opening.adoc')))!.toString('utf8')).toContain('xref:opening.adoc#start[above]');
+  });
+
+  it('follows a folder that is moved and renamed at once, also where its own files name it', async () => {
+    const twoId = FileNodeId.create('bb0e8400-e29b-41d4-a716-446655440017');
+    await fileNodeRepo.save(new FileNode(twoId, project, chaptersDirectoryId, 'two.adoc', FileNodeType.create('file'), FilePath.create('/chapters/two.adoc')));
+    await fileStore.write(project, FilePath.create('/chapters/two.adoc'), Buffer.from('xref:../chapters/intro.adoc#start[one] xref:intro.adoc#start[two]\n'));
+    const result = await buildUseCase().execute(actor, project, chaptersDirectoryId, sharedDirectoryId, undefined, 'parts');
+    expect(result).toMatchObject({ success: true, value: { referenceWarnings: [] } });
+    const two = await fileNodeRepo.findById(twoId);
+    expect(two?.path.value).toBe('/shared/parts/two.adoc');
+    expect((await fileStore.read(project, FilePath.create('/book.adoc')))!.toString('utf8')).toBe(BOOK.replaceAll('chapters/', 'shared/parts/'));
+    expect((await fileStore.read(project, FilePath.create('/shared/parts/two.adoc')))!.toString('utf8')).toBe('xref:intro.adoc#start[one] xref:intro.adoc#start[two]\n');
   });
 
   it('reports a reference it had to leave, so the caller can say why', async () => {

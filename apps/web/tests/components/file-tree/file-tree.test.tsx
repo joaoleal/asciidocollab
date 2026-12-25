@@ -371,6 +371,27 @@ describe('FileTree', () => {
     await waitFor(() => expect(screen.getByTestId('node-doc.adoc')).toBeInTheDocument());
   });
 
+  it('a moved event that also names the node anew shows the new name', async () => {
+    mockFetch({
+      ...rootNode,
+      children: [
+        { id: 'folder-a', name: 'folder-a', type: 'folder' as const, path: '/folder-a', parentId: 'root-1', children: [] },
+        { id: 'file-1', name: 'doc.adoc', type: 'file' as const, path: '/doc.adoc', parentId: 'root-1', children: [] },
+      ],
+    });
+    render(<FileTree projectId={projectId} canEdit={false} onSelectFile={jest.fn()} selectedNodeId={null} />);
+    await waitFor(() => screen.getByTestId('node-doc.adoc'));
+
+    act(() => {
+      (globalThis as unknown as Record<string, (event_: FileTreeEventDto) => void>).__lastOnEvent({
+        type: 'moved', fileNodeId: 'file-1', nodeType: 'file', name: 'doc (1).adoc', path: '/folder-a/doc (1).adoc', parentId: 'folder-a',
+      });
+    });
+
+    await waitFor(() => expect(screen.getByTestId('node-doc (1).adoc')).toBeInTheDocument());
+    expect(screen.queryByTestId('node-doc.adoc')).not.toBeInTheDocument();
+  });
+
   // C5: network error during initial fetch must not leave the tree stuck on "Loading..."
   it('shows an error state when the initial fetch fails with a network error', async () => {
     globalThis.fetch = jest.fn().mockRejectedValue(new Error('Network down'));
@@ -980,7 +1001,7 @@ describe('FileTree move with name conflict (Move & Rename)', () => {
     (globalThis as unknown as Record<string, unknown>).__lastOnEvent = undefined;
   });
 
-  it('Move & Rename renames the source then moves it, then re-fetches', async () => {
+  it('Move & Rename moves the source under its new name in one request, then re-fetches', async () => {
     const { moveFileNode, renameFileNode } = jest.requireMock('@/lib/api/file-tree');
     const { container } = render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);
     await waitFor(() => expect(container.querySelector('[data-node-id="f1"]')).not.toBeNull());
@@ -993,12 +1014,14 @@ describe('FileTree move with name conflict (Move & Rename)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /move & rename/i }));
 
-    await waitFor(() => expect(renameFileNode).toHaveBeenCalledWith(projectId, 'f1', 'report (1).adoc'));
-    await waitFor(() => expect(moveFileNode).toHaveBeenCalledWith(projectId, 'f1', 'root-1'));
+    await waitFor(() => expect(moveFileNode).toHaveBeenCalledWith(projectId, 'f1', 'root-1', 'report (1).adoc'));
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
+    expect(moveFileNode).toHaveBeenCalledTimes(1);
+    expect(renameFileNode).not.toHaveBeenCalled();
   });
 
   it('Move & Rename of an extensionless name appends " (1)" with no extension', async () => {
-    const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
+    const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
     const noExtensionTree = {
       id: 'root-1', name: 'root', type: 'folder' as const, path: '/', parentId: null,
       children: [
@@ -1019,12 +1042,12 @@ describe('FileTree move with name conflict (Move & Rename)', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: /move & rename/i }));
-    await waitFor(() => expect(renameFileNode).toHaveBeenCalledWith(projectId, 'f1', 'README (1)'));
+    await waitFor(() => expect(moveFileNode).toHaveBeenCalledWith(projectId, 'f1', 'root-1', 'README (1)'));
   });
 
   it('a failed Move & Rename surfaces an error banner (handleMoveAndRename catch path)', async () => {
-    const { renameFileNode } = jest.requireMock('@/lib/api/file-tree');
-    renameFileNode.mockRejectedValueOnce(new Error('nope'));
+    const { moveFileNode } = jest.requireMock('@/lib/api/file-tree');
+    moveFileNode.mockRejectedValueOnce(new Error('nope'));
     const { container } = render(<FileTree projectId={projectId} canEdit onSelectFile={jest.fn()} selectedNodeId={null} />);
     await waitFor(() => expect(container.querySelector('[data-node-id="f1"]')).not.toBeNull());
 

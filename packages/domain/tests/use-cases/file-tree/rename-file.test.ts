@@ -345,15 +345,10 @@ describe('RenameFileUseCase with fileStore — filesystem rollback on DB failure
     await projectMemberRepo2.addMember(new ProjectMember(projectId2, actorId2, Role.create('editor')));
   });
 
-  it('rolls back filesystem rename when fileNodeRepo.save throws after fileStore.move succeeds', async () => {
-    // Make the FIRST save call (for the renamed file node) throw
-    let callCount = 0;
-    const originalSave = fileNodeRepo2.save.bind(fileNodeRepo2);
-    fileNodeRepo2.save = jest.fn(async (node: FileNode) => {
-      callCount++;
-      if (callCount === 1) throw new Error('DB failure');
-      return originalSave(node);
-    }) as typeof fileNodeRepo2.save;
+  it('rolls back filesystem rename when saving the new path throws after fileStore.move succeeds', async () => {
+    fileNodeRepo2.relocate = async () => {
+      throw new Error('DB failure');
+    };
 
     const useCase2 = new RenameFileUseCase(projectMemberRepo2, fileNodeRepo2, auditLogRepo2, fileStore2);
 

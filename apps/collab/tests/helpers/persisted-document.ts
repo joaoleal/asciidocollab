@@ -72,6 +72,7 @@ export async function persistedDocumentFixture(
     findByParentId: async () => [],
     findByProjectId: async () => answer(isProjectDeleted ? [] : [rootFolder, ...(isDeleted ? [] : [fileNode]), ...otherNodes]),
     save: async () => undefined,
+    relocate: async () => undefined,
     move: async () => undefined,
     delete: async () => undefined,
     deleteMany: async () => undefined,

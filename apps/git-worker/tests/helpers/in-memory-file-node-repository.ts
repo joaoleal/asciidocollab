@@ -1,4 +1,4 @@
-import { FileNode } from '@asciidocollab/domain';
+import { FileNode, FilePath } from '@asciidocollab/domain';
 import type { FileNodeId, FileNodeRepository, ProjectId } from '@asciidocollab/domain';
 
 /**
@@ -22,6 +22,16 @@ export class InMemoryFileNodeRepository implements FileNodeRepository {
   }
 
   async save(fileNode: FileNode): Promise<void> {
+    this.storage.set(fileNode.id.value, fileNode);
+  }
+
+  async relocate(fileNode: FileNode, previousPath: FilePath): Promise<void> {
+    const below = fileNode.type.value === 'folder' ? `${previousPath.value}/` : null;
+    for (const node of this.storage.values()) {
+      if (below === null || node.projectId.value !== fileNode.projectId.value || !node.path.value.startsWith(below)) continue;
+      const path = FilePath.create(fileNode.path.value + node.path.value.slice(previousPath.value.length));
+      this.storage.set(node.id.value, new FileNode(node.id, node.projectId, node.parentId, node.name, node.type, path, node.timestamps));
+    }
     this.storage.set(fileNode.id.value, fileNode);
   }
 

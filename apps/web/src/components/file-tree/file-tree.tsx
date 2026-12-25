@@ -7,7 +7,7 @@ import { TreeFlashProvider, useTreeMotion } from './tree-flash';
 import { DragDropZone } from './drag-drop-zone';
 import { FindPanel } from './find-panel';
 import { MoveConfirmationDialog } from './move-confirmation-dialog';
-import { describeUnrewrittenReferences, moveFileNode, renameFileNode } from '@/lib/api/file-tree';
+import { describeUnrewrittenReferences, moveFileNode } from '@/lib/api/file-tree';
 import { isRefusedDuringGit, REFUSED_DURING_GIT_MESSAGE } from '@/lib/git/refused-during-git';
 import { Button, IconButton } from '@/components/ui/button';
 import { useFileTreeEvents } from '@/hooks/use-file-tree-events';
@@ -126,7 +126,7 @@ function applyEvent(tree: FileTreeNodeType | null, event: FileTreeEventDto): Fil
       ...node,
       children: node.children
         .filter((c) => {
-          if (c.id === event.fileNodeId) { movedNode = { ...c, parentId: event.parentId, path: event.path }; return false; }
+          if (c.id === event.fileNodeId) { movedNode = { ...c, parentId: event.parentId, name: event.name, path: event.path }; return false; }
           return true;
         })
         .map(removeNode),
@@ -487,10 +487,7 @@ export function FileTree({ projectId, canEdit, onSelectFile, selectedNodeId, pre
     if (!sourceNode) return;
     const newName = `${sourceNode.name.replace(/(\.[^.]+)$/, '')} (1)${sourceNode.name.match(/(\.[^.]+)$/)?.[0] ?? ''}`;
     try {
-      const warnings = [
-        ...(await renameFileNode(projectId, moveDialog.sourceId, newName)),
-        ...(await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId)),
-      ];
+      const warnings = await moveFileNode(projectId, moveDialog.sourceId, moveDialog.targetId, newName);
       await fetchTree();
       if (warnings.length > 0) setOperationError(describeUnrewrittenReferences('Moved and renamed', warnings));
     } catch (error) {

@@ -1,6 +1,5 @@
-import { FileNode } from '../../entities/file-node';
-import { Timestamps } from '../../value-objects/common/timestamps';
-import { cascadePathUpdate, pathForNewName } from './file-tree-helpers';
+import { pathForNewName } from './file-tree-helpers';
+import { relocateNode } from './relocate-node';
 import { UserId } from '../../value-objects/ids/user-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
@@ -24,7 +23,6 @@ import { Result } from '../../types/result';
 import { ProjectRepository } from '../../ports/project/project.repository';
 import {
   rewriteReferencesForPathChanges,
-  capturePathChanges,
   clearMainFileIfMatches,
   type RenderAttributesOf,
   type ReferenceWarning,
@@ -108,47 +106,12 @@ export class RenameFileUseCase {
     if (!named.success) return named;
     const newPath = named.value;
 
-    // Capture the old → new path map BEFORE the cascade rewrites descendant paths
-    // For a file it is a single entry; for a folder, every descendant file.
-    // The rewrite needs the file store to read/write content, so it is skipped when absent.
-    const pathChanges = this.fileStore
-      ? await capturePathChanges(this.fileNodeRepo, fileNode, newPath)
-      : new Map<string, string>();
-
-    if (this.fileStore) {
-      const moveResult = await this.fileStore.move(projectId, fileNode.path, newPath);
-      if (!moveResult.success) {
-        return { success: false, error: moveResult.error };
-      }
-    }
-
-    try {
-      const updatedFileNode = new FileNode(
-        fileNode.id,
-        fileNode.projectId,
-        fileNode.parentId,
-        newName,
-        fileNode.type,
-        newPath,
-        new Timestamps(fileNode.createdAt, new Date()),
-      );
-
-      await this.fileNodeRepo.save(updatedFileNode);
-
-      if (fileNode.type.value === 'folder') {
-        await cascadePathUpdate(this.fileNodeRepo, fileNodeId, fileNode.path.value + '/', newPath.value + '/');
-      }
-    } catch (error) {
-      if (this.fileStore) {
-        try {
-          await this.fileStore.move(projectId, newPath, fileNode.path);
-        } catch {
-          // Rollback failed — filesystem and DB are now inconsistent.
-          // The original error is re-thrown below.
-        }
-      }
-      throw error;
-    }
+    const relocated = await relocateNode(
+      { fileNodeRepo: this.fileNodeRepo, ...(this.fileStore && { fileStore: this.fileStore }), ...(this.logger && { logger: this.logger }) },
+      fileNode,
+      { parentId: fileNode.parentId, name: newName, path: newPath },
+    );
+    if (!relocated.success) return relocated;
 
     let referenceWarnings: ReferenceWarning[] = [];
     if (this.fileStore) {
@@ -168,7 +131,7 @@ export class RenameFileUseCase {
             ...(this.renderAttributes && { renderAttributes: this.renderAttributes }),
           },
           projectId,
-          pathChanges,
+          relocated.value,
         ));
       } catch (error) {
         this.logger?.warn('Cross-file reference rewrite failed after rename', { error, fileNodeId: fileNodeId.value });

@@ -74,7 +74,9 @@ function bookOnlyWorld() {
     findById: async (id) => nodes.get(id.value) ?? null,
     findByParentId: async (parent) => [...nodes.values()].filter((each) => each.parentId?.value === parent.value),
     findByProjectId: async () => [...nodes.values()],
-    save: async (saved) => {
+    save: notReached,
+    // Only a file is moved here, and nothing is below one.
+    relocate: async (saved) => {
       nodes.set(saved.id.value, saved);
     },
     move: notReached,

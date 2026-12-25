@@ -1,6 +1,7 @@
 import { FileNode } from '../../../src/entities/file-node';
 import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
+import { FilePath } from '../../../src/value-objects/files/file-path';
 import { Timestamps } from '../../../src/value-objects/common/timestamps';
 import { FileNodeRepository } from '../../../src/ports/file-tree/file-node.repository';
 
@@ -49,6 +50,24 @@ export class InMemoryFileNodeRepository implements FileNodeRepository {
       }
     }
     this.storage.set(fileNode.id.value, fileNode);
+  }
+
+  /** Stores a node at its new path and gives everything below it the matching one, or changes nothing. */
+  async relocate(fileNode: FileNode, previousPath: FilePath): Promise<void> {
+    const below = fileNode.type.value === 'folder' ? `${previousPath.value}/` : null;
+    const moved = [...this.storage.values()]
+      .filter((node) => below !== null && node.projectId.value === fileNode.projectId.value && node.path.value.startsWith(below))
+      .map((node) => new FileNode(
+        node.id,
+        node.projectId,
+        node.parentId,
+        node.name,
+        node.type,
+        FilePath.create(fileNode.path.value + node.path.value.slice(previousPath.value.length)),
+        new Timestamps(node.createdAt, fileNode.updatedAt),
+      ));
+    await this.save(fileNode);
+    for (const node of moved) this.storage.set(node.id.value, node);
   }
 
   /** Moves the file node to a new parent by rebuilding it with an updated parent ID and timestamp. */

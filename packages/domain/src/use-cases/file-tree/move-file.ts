@@ -21,18 +21,19 @@ import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-foun
 import { CannotDeleteRootFolderError } from '../../errors/file-tree/cannot-delete-root-folder';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
-import { FileNode } from '../../entities/file-node';
-import { Timestamps } from '../../value-objects/common/timestamps';
-import { cascadePathUpdate, buildParentPath, pathForNewName } from './file-tree-helpers';
+import { buildParentPath, pathForNewName } from './file-tree-helpers';
+import { relocateNode } from './relocate-node';
 import {
   rewriteReferencesForPathChanges,
-  capturePathChanges,
   clearMainFileIfMatches,
   type RenderAttributesOf,
   type ReferenceWarning,
 } from './reference-rewrite';
 
-/** Moves a file or folder to a different parent folder within the same project. */
+/**
+ * Moves a file or folder to a different parent folder within the same project, under its own name or a new
+ * one: it gets both or neither.
+ */
 export class MoveFileUseCase {
   /** Initializes the use case with the repositories and file store required to move a node. */
   constructor(
@@ -66,7 +67,7 @@ export class MoveFileUseCase {
    * @param context - The request origin.
    * @param newName - Its name there; left out, it keeps its own.
    * @returns Where it is now and what references could not be rewritten, or why it did not move.
-   * @throws {Error} Only on a storage failure.
+   * @throws {Error} Only on a storage failure; it is then where it was, unless the log says that its files are not.
    */
   async execute(
     actorId: UserId,
@@ -115,30 +116,12 @@ export class MoveFileUseCase {
     if (!named.success) return named;
     const newPath = named.value;
 
-    const moveResult = await this.fileStore.move(projectId, fileNode.path, newPath);
-    if (!moveResult.success) {
-      return { success: false, error: moveResult.error };
-    }
-
-    const updated = new FileNode(
-      fileNode.id,
-      fileNode.projectId,
-      newParentId,
-      name,
-      fileNode.type,
-      newPath,
-      new Timestamps(fileNode.createdAt, new Date()),
+    const relocated = await relocateNode(
+      { fileNodeRepo: this.fileNodeRepo, fileStore: this.fileStore, ...(this.logger && { logger: this.logger }) },
+      fileNode,
+      { parentId: newParentId, name, path: newPath },
     );
-    // Capture the old → new path map BEFORE the cascade rewrites descendant paths,
-    // so references to the moved node (and, for a folder, all its descendants) can
-    // be rewritten below.
-    const pathChanges = await capturePathChanges(this.fileNodeRepo, fileNode, newPath);
-
-    await this.fileNodeRepo.save(updated);
-
-    if (fileNode.type.value === 'folder') {
-      await cascadePathUpdate(this.fileNodeRepo, fileNodeId, fileNode.path.value + '/', newPath.value + '/');
-    }
+    if (!relocated.success) return relocated;
 
     // Best-effort: the move has already persisted to disk + DB, so a
     // reference-rewrite I/O failure must not fail the move — log and continue,
@@ -158,7 +141,7 @@ export class MoveFileUseCase {
           ...(this.renderAttributes && { renderAttributes: this.renderAttributes }),
         },
         projectId,
-        pathChanges,
+        relocated.value,
       ));
     } catch (error) {
       this.logger?.warn('Cross-file reference rewrite failed after move', { error, fileNodeId: fileNodeId.value });

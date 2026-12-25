@@ -81,6 +81,7 @@ function buildRenameServer(options: {
       findByParentId: jest.fn().mockResolvedValue([]),
       findByProjectId: jest.fn().mockResolvedValue(options.referencingBook === undefined ? [] : [book]),
       save: jest.fn().mockResolvedValue(undefined),
+      relocate: jest.fn().mockResolvedValue(undefined),
     },
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
     auditLog: {
@@ -158,6 +159,7 @@ function buildMoveServer(options: {
       findByParentId: jest.fn().mockResolvedValue([]),
       findByProjectId: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
+      relocate: jest.fn().mockResolvedValue(undefined),
     },
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
     auditLog: {
@@ -178,82 +180,6 @@ function buildMoveServer(options: {
       move: jest.fn().mockResolvedValue(
         options.fileStoreMove === undefined ? { success: true } : options.fileStoreMove,
       ),
-    },
-  });
-
-  decorateApp(app, 'fileTreeEventBus', {
-    emit: jest.fn(),
-    subscribe: jest.fn(),
-    subscribeAll: jest.fn(),
-  });
-
-  app.register(fileTreePatchRoutes);
-  return app;
-}
-
-/**
- * Build a server for the rename+move combined branch.
- * RenameFileUseCase: findById(fileNodeId)
- * MoveFileUseCase:   findById(fileNodeId), findById(parentId)
- * Post-operation:    findById(fileNodeId)
- */
-function buildRenameMoveServer(options: {
-  memberResult?: unknown;
-  renameFileStoreMove?: { success: boolean; error?: Error };
-  moveFileStoreMove?: { success: boolean; error?: Error };
-  postOpNode?: unknown;
-  activeGitOperation?: { kind: string } | null;
-} = {}) {
-  const app = Fastify();
-
-  const postOpNode = options.postOpNode === undefined ? mockFileNode : options.postOpNode;
-  // Resolve findById by ARGUMENT, not call order (see buildMoveServer for why). The parent lookup
-  // is keyed on PARENT_ID; the source lookups (rename + move) return the file node; only the final
-  // post-op event lookup uses the override. This removes the order-dependence that made the
-  // 'emits a moved event' assertion flaky under the full parallel suite.
-  let renameMoveFileLookups = 0;
-  const renameMoveFindById = jest.fn((id: { value: string }) => {
-    if (id.value === PARENT_ID) return Promise.resolve(mockParentFolder);
-    renameMoveFileLookups += 1;
-    // 1st & 2nd fileNodeId lookups = rename/move source; the 3rd = the post-op event lookup.
-    return Promise.resolve(renameMoveFileLookups >= 3 ? postOpNode : mockFileNode);
-  });
-
-  decorateApp(app, 'repos', {
-    projectMember: {
-      findByCompositeKey: jest.fn().mockResolvedValue(
-        options.memberResult === undefined ? { role: { value: 'editor' } } : options.memberResult,
-      ),
-    },
-    fileNode: {
-      findById: renameMoveFindById,
-      findByParentId: jest.fn().mockResolvedValue([]),
-      findByProjectId: jest.fn().mockResolvedValue([]),
-      save: jest.fn().mockResolvedValue(undefined),
-    },
-    project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
-    auditLog: {
-      save: jest.fn().mockResolvedValue(undefined),
-    },
-    contentWrites: { during: announcingNothing },
-    gitOperation: {
-      findActiveOperation: jest.fn().mockResolvedValue(
-        options.activeGitOperation === undefined ? null : options.activeGitOperation,
-      ),
-    },
-  });
-
-  // move() is called separately for rename and for move; use a sequence
-  const renameMoveResult = options.renameFileStoreMove ?? { success: true };
-  const actualMoveResult = options.moveFileStoreMove ?? { success: true };
-
-  decorateApp(app, 'stores', {
-    fileStore: {
-      read: jest.fn().mockResolvedValue(null),
-      write: jest.fn().mockResolvedValue(undefined),
-      move: jest.fn()
-        .mockResolvedValueOnce(renameMoveResult)
-        .mockResolvedValueOnce(actualMoveResult),
     },
   });
 
@@ -585,8 +511,8 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
   });
 
   describe('rename+move combined (both name and parentId set)', () => {
-    test('returns 204 when both operations succeed', async () => {
-      const app = buildRenameMoveServer();
+    test('returns 204 on success', async () => {
+      const app = buildMoveServer();
       const response = await app.inject({
         method: 'PATCH',
         url: PATCH_URL,
@@ -597,7 +523,7 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
     });
 
     test('emits a moved event with the new name', async () => {
-      const app = buildRenameMoveServer();
+      const app = buildMoveServer();
       await app.inject({
         method: 'PATCH',
         url: PATCH_URL,
@@ -611,8 +537,8 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       );
     });
 
-    test('returns 403 when rename fails with PermissionDeniedError (no member)', async () => {
-      const app = buildRenameMoveServer({ memberResult: null });
+    test('returns 403 for someone who is no member', async () => {
+      const app = buildMoveServer({ memberResult: null });
       const response = await app.inject({
         method: 'PATCH',
         url: PATCH_URL,
@@ -624,9 +550,9 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(body.error.code).toBe('FORBIDDEN');
     });
 
-    test('returns 409 when rename store move fails with conflict', async () => {
-      const app = buildRenameMoveServer({
-        renameFileStoreMove: { success: false, error: new FileConflictError('newname.adoc') },
+    test('returns 409 without an event when the name is taken in the target folder', async () => {
+      const app = buildMoveServer({
+        fileStoreMove: { success: false, error: new FileConflictError('newname.adoc') },
       });
       const response = await app.inject({
         method: 'PATCH',
@@ -635,27 +561,40 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
         payload: { name: 'newname.adoc', parentId: PARENT_ID },
       });
       expect(response.statusCode).toBe(409);
-      const body = JSON.parse(response.body);
-      expect(body.error.code).toBe('CONFLICT');
+      expect(JSON.parse(response.body).error.code).toBe('CONFLICT');
+      expect(app.stores.fileStore.move).toHaveBeenCalledTimes(1);
+      expect(app.repos.fileNode.relocate).not.toHaveBeenCalled();
+      expect(app.fileTreeEventBus.emit).not.toHaveBeenCalled();
     });
 
-    test('returns 409 when rename succeeds but move store fails with conflict', async () => {
-      const app = buildRenameMoveServer({
-        moveFileStoreMove: { success: false, error: new FileConflictError('newname.adoc') },
-      });
+    test('returns 404 when the target folder is missing, moving and renaming nothing', async () => {
+      const app = buildMoveServer({ parentFolder: null });
       const response = await app.inject({
         method: 'PATCH',
         url: PATCH_URL,
         headers: { 'content-type': 'application/json' },
         payload: { name: 'newname.adoc', parentId: PARENT_ID },
       });
-      expect(response.statusCode).toBe(409);
-      const body = JSON.parse(response.body);
-      expect(body.error.code).toBe('CONFLICT');
+      expect(response.statusCode).toBe(404);
+      expect(app.stores.fileStore.move).not.toHaveBeenCalled();
+      expect(app.repos.fileNode.relocate).not.toHaveBeenCalled();
+    });
+
+    test('returns 400 with the reason for a name no file may have, moving nothing', async () => {
+      const app = buildMoveServer();
+      const response = await app.inject({
+        method: 'PATCH',
+        url: PATCH_URL,
+        headers: { 'content-type': 'application/json' },
+        payload: { name: 'CON.adoc', parentId: PARENT_ID },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(JSON.parse(response.body).error.code).toBe('UNSUPPORTED_NAME');
+      expect(app.stores.fileStore.move).not.toHaveBeenCalled();
     });
 
     test('rejects a combined rename+move that renames to .git', async () => {
-      const app = buildRenameMoveServer();
+      const app = buildMoveServer();
       const response = await app.inject({
         method: 'PATCH',
         url: PATCH_URL,
@@ -667,7 +606,7 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
     });
 
     test('does not emit event when post-operation findById returns null', async () => {
-      const app = buildRenameMoveServer({ postOpNode: null });
+      const app = buildMoveServer({ postMoveNode: null });
       const response = await app.inject({
         method: 'PATCH',
         url: PATCH_URL,
@@ -680,7 +619,7 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
     });
 
     test('returns 409 git_operation_in_progress while a content-changing operation (BRANCH_SWITCH) is active', async () => {
-      const app = buildRenameMoveServer({ activeGitOperation: { kind: 'BRANCH_SWITCH' } });
+      const app = buildMoveServer({ activeGitOperation: { kind: 'BRANCH_SWITCH' } });
       const response = await app.inject({
         method: 'PATCH',
         url: PATCH_URL,

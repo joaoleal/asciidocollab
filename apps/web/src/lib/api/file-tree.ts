@@ -115,20 +115,21 @@ export async function renameFileNode(projectId: string, fileNodeId: string, name
 }
 
 /**
- * Moves a file node to a new parent.
+ * Moves a file node to a new parent, under its own name or a new one: it gets both or neither.
  *
  * @param projectId - The project holding the node.
  * @param fileNodeId - The node to move.
  * @param parentId - The folder to move it into.
+ * @param name - Its name there; left out, it keeps its own.
  * @returns Why any reference to it was left at the old path; empty when every one was rewritten.
  * @throws {FileTreeApiError} When the server refuses the move.
  */
-export async function moveFileNode(projectId: string, fileNodeId: string, parentId: string): Promise<string[]> {
+export async function moveFileNode(projectId: string, fileNodeId: string, parentId: string, name?: string): Promise<string[]> {
   const response = await fetch(`${API_BASE_URL}/projects/${projectId}/files/${fileNodeId}`, {
     method: 'PATCH',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ parentId }),
+    body: JSON.stringify({ parentId, name }),
   });
 
   if (!response.ok) {

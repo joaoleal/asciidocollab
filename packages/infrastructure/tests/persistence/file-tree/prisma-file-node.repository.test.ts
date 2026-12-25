@@ -5,7 +5,7 @@ import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
 import { startTestContainer, stopTestContainer, TestContainer } from '../../helpers/prisma-test-container';
 import { createTestUser, createTestProject, createTestFileNode } from '../../helpers/test-data';
-import { FileNodeId } from '@asciidocollab/domain';
+import { FileNode, FileNodeId, Timestamps } from '@asciidocollab/domain';
 
 describe('PrismaFileNodeRepository', () => {
   let container: TestContainer;
@@ -86,6 +86,59 @@ describe('PrismaFileNodeRepository', () => {
     const found = await repo.findById(child.id);
     expect(found).not.toBeNull();
     expect(found!.parentId!.value).toBe(folder2.id.value);
+  });
+
+  it('gives everything below a relocated folder its new path, and nothing beside it', async () => {
+    const { project } = await setupProject();
+    const target = createTestFileNode(project.id, { name: 'to', type: FileNodeType.create('folder'), path: createPath('/to') });
+    // `_` and `%` would match other names in a LIKE pattern.
+    const folder = createTestFileNode(project.id, { name: 'a_%', type: FileNodeType.create('folder'), path: createPath('/a_%') });
+    const inner = createTestFileNode(project.id, { parentId: folder.id, name: 'in', type: FileNodeType.create('folder'), path: createPath('/a_%/in') });
+    const file = createTestFileNode(project.id, { parentId: inner.id, name: '\u{1F600}.adoc', path: createPath('/a_%/in/\u{1F600}.adoc') });
+    const beside = createTestFileNode(project.id, { parentId: target.id, name: 'a_%.adoc', path: createPath('/a_%.adoc') });
+    const alike = createTestFileNode(project.id, { parentId: target.id, name: 'c.adoc', path: createPath('/abc/c.adoc') });
+    for (const node of [target, folder, inner, file, beside, alike]) await repo.save(node);
+    const other = await setupProject();
+    const elsewhere = createTestFileNode(other.project.id, { parentId: target.id, name: 'x.adoc', path: createPath('/a_%/x.adoc') });
+    await repo.save(elsewhere);
+
+    const now = new Date();
+    await repo.relocate(new FileNode(folder.id, project.id, target.id, '\u{1F680}b', folder.type, createPath('/to/\u{1F680}b'), new Timestamps(folder.createdAt, now)), folder.path);
+
+    expect(await repo.findById(folder.id)).toMatchObject({ name: '\u{1F680}b', parentId: target.id });
+    const stored = await Promise.all([folder, inner, file, beside, alike, elsewhere].map(({ id }) => repo.findById(id)));
+    expect(stored.map((node) => node?.path.value)).toEqual([
+      '/to/\u{1F680}b', '/to/\u{1F680}b/in', '/to/\u{1F680}b/in/\u{1F600}.adoc', '/a_%.adoc', '/abc/c.adoc', '/a_%/x.adoc',
+    ]);
+    expect(stored[2]?.updatedAt).toEqual(now);
+  });
+
+  it('relocates a file in a transaction too, which a dropped connection can not leave to finish later', async () => {
+    const { project } = await setupProject();
+    const folder = createTestFileNode(project.id, { name: 'a', type: FileNodeType.create('folder'), path: createPath('/a') });
+    const file = createTestFileNode(project.id, { parentId: folder.id, name: 'x.adoc', path: createPath('/a/x.adoc') });
+    for (const node of [folder, file]) await repo.save(node);
+    const transaction = jest.spyOn(client, '$transaction');
+
+    await repo.relocate(new FileNode(file.id, project.id, folder.id, 'y.adoc', file.type, createPath('/a/y.adoc')), file.path);
+
+    expect(transaction).toHaveBeenCalledTimes(1);
+    transaction.mockRestore();
+    const stored = await repo.findById(file.id);
+    expect(stored?.path.value).toBe('/a/y.adoc');
+  });
+
+  it('relocates nothing when one of the new paths is taken', async () => {
+    const { project } = await setupProject();
+    const folder = createTestFileNode(project.id, { name: 'a', type: FileNodeType.create('folder'), path: createPath('/a') });
+    const file = createTestFileNode(project.id, { parentId: folder.id, name: 'x.adoc', path: createPath('/a/x.adoc') });
+    const taken = createTestFileNode(project.id, { parentId: folder.id, name: 'x.adoc', path: createPath('/b/x.adoc') });
+    for (const node of [folder, file, taken]) await repo.save(node);
+
+    await expect(repo.relocate(new FileNode(folder.id, project.id, null, 'b', folder.type, createPath('/b')), folder.path)).rejects.toThrow();
+
+    const stored = await Promise.all([folder, file].map(({ id }) => repo.findById(id)));
+    expect(stored.map((node) => node?.path.value)).toEqual(['/a', '/a/x.adoc']);
   });
 
   it('should delete a file node', async () => {
