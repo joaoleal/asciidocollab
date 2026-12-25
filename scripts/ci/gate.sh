@@ -35,7 +35,7 @@ gate() { echo -e "\n${CYAN}━━━ $* ━━━${RESET}"; }
 for tool in docker pdfinfo pdftotext pdftoppm git; do
   command -v "$tool" &>/dev/null || { echo "The gate needs $tool (pdfinfo, pdftotext and pdftoppm are in poppler-utils)." >&2; exit 1; }
 done
-# Built in a Ruby container, as scripts/dev.sh does, whenever it is missing or its inputs changed:
+# Built by a stage of docker/Dockerfile, as scripts/dev.sh does, whenever it is missing or its inputs changed:
 # a stale engine would test the previous gem closure. Job 8 is the host build CI runs.
 source "$ROOT/scripts/lib/wasm-engine.sh"
 if ! wasm_engine_is_current; then

@@ -10,13 +10,15 @@ Everything Docker-related lives in this folder:
 | `Dockerfile`                  | Multi-stage build; one image per service                              |
 | `Caddyfile`                   | Edge proxy: TLS, security headers, path routing                       |
 | `generate-secrets.sh`         | Generates `docker/.env` and the internal mTLS PKI                     |
-| `build-pdf-engine.sh`         | Builds the PDF engine the web image serves                            |
 | `backup.sh`, `restore.sh`     | Back up an installation, and put one back                             |
 | `git-worker-egress-policy.md` | Network-layer egress allowlist for the git-worker container           |
 
 ## 1. Requirements
 
-- A host with Docker Engine 24+ and the Compose v2 plugin.
+- An x86-64 host with Docker Engine 24+ and the Compose v2 and buildx plugins.
+  On ARM64, Docker has to emulate x86-64 for one part of the build, the PDF engine:
+  Docker Desktop does; on a Linux server, install the emulation first with
+  `docker run --privileged --rm tonistiigi/binfmt --install amd64`. We don't test ARM64.
 - A domain name with an A/AAAA record pointing at the host. A fixed IP or a
   LAN hostname also works: see [Deploying without a domain](#deploying-without-a-domain).
 - Inbound TCP **80** and **443** open. With a public domain, port 80 is required
@@ -39,13 +41,11 @@ cd asciidocollab
 # Add your SMTP details, the only values you must fill in by hand.
 $EDITOR docker/.env
 
-# Builds the PDF engine, in Docker: 15-25 minutes the first time.
-./docker/build-pdf-engine.sh
-
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
-Without the engine the stack still starts, but nobody can export or preview a PDF.
+The first build takes about half an hour, because it compiles the PDF engine. Docker keeps the
+result, and compiles it again only when an upgrade changes the engine or you empty the build cache.
 
 Caddy obtains a certificate on first start; the first request may take a few
 seconds. Watch progress with:
@@ -65,7 +65,6 @@ air-gapped network. Give the generator the address instead of a domain:
 
 ```bash
 ./docker/generate-secrets.sh --domain 192.168.1.10
-./docker/build-pdf-engine.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
@@ -432,7 +431,6 @@ Stop the old installation first: both would use the same address and email accou
 ./docker/backup.sh
 git pull
 ./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
-./docker/build-pdf-engine.sh    # ends at once unless the engine changed
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 

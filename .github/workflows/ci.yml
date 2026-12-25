@@ -1034,11 +1034,13 @@ jobs:
   # convenient to debug it on.
   #
   # SCOPE, so a green tick is not over-read: it proves that the images build and that the production
-  # compose stack starts healthy from them. Behaviour is the e2e job's, against the dev build.
+  # compose stack starts healthy from them, and the first user can export a PDF. Other behaviour is the
+  # e2e job's, against a web server run from the checkout.
   docker:
     name: Docker images (production targets)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # About 25 minutes of this are for the runs that compile the PDF engine; the others need under 10.
+    timeout-minutes: 60
     # After quality so a branch that cannot lint or type-check does not spend ~10 minutes here first.
     needs: quality
 
@@ -1051,6 +1053,47 @@ jobs:
       # warns about as deprecated. We pass no inputs and read no outputs, so v4's removal of the
       # deprecated ones cannot affect this step.
       - uses: docker/setup-buildx-action@v4
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the browser that exports a PDF from the images
+        run: pnpm --filter @asciidocollab/web exec playwright install --with-deps chromium
+
+      # The engine as docker/Dockerfile builds it, which is what a server that builds its own images gets.
+      # The other jobs test the one the `pdf-wasm` job compiles on the runner. The Dockerfile is in the key,
+      # so a change to its engine stage compiles here before it can reach anyone.
+      - name: Restore the PDF engine built by docker/Dockerfile
+        id: image-engine
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
+            packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm.inputs
+          key: image-pdf-engine-${{ runner.os }}-${{ hashFiles('packages/asciidoc-pdf/ruby/Gemfile', 'packages/asciidoc-pdf/ruby/Gemfile.lock', 'packages/asciidoc-pdf/ruby/build-wasm.sh', 'packages/asciidoc-pdf/ruby/shims/**', 'docker/Dockerfile') }}
+
+      - name: Build the PDF engine with docker/Dockerfile
+        if: steps.image-engine.outputs.cache-hit != 'true'
+        run: |
+          ROOT="$PWD"
+          source scripts/lib/wasm-engine.sh
+          wasm_engine_build_in_docker
+
+      - name: Cache the PDF engine built by docker/Dockerfile
+        if: steps.image-engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
+            packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm.inputs
+          key: ${{ steps.image-engine.outputs.cache-primary-key }}
 
       # SINGLE SOURCE OF TRUTH: the same script the local gate runs (scripts/ci/gate.sh → docker.sh),
       # which owns the target list and the build flags. Only the cross-run layer cache is passed in
@@ -1066,6 +1109,15 @@ jobs:
           bash scripts/ci/docker.sh \
             --cache-from type=gha,scope=docker-prod \
             --cache-to type=gha,scope=docker-prod,mode=min
+
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report-production-images
+          path: apps/web/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # ── Security scanning: SAST · secrets · dependency CVEs · workflow hardening ─
   security:

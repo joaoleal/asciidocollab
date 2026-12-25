@@ -60,8 +60,8 @@ These steps will run:
      and put your CA certificates and PDF extensions in docker/git-ca/ and docker/pdf-extensions/")
   2. Create the internal certificates in docker/pki/$([ "$(id -u)" = "$CONTAINER_UID" ] || echo ",
      and give their keys to user $CONTAINER_UID, whom the containers run as")
-  3. Build the Docker images here, because no ready-made ones are published yet. The web image contains the
-     PDF engine, which takes 15-25 minutes to build the first time.
+  3. Build the Docker images here, because no ready-made ones are published yet. This takes about half
+     an hour the first time, most of it for the PDF engine in the web image.
   4. Restore: ${CHOSEN[*]}${missing:+
      The backup was made without: $missing}
   5. Start the installation, which then answers at https://$(setting_in_backup ADC_DOMAIN)
@@ -79,10 +79,8 @@ set_up_new_server() {
   create_containers
 }
 
-# docker/Dockerfile copies the PDF engine from the checkout into the web image, so it is built first.
 build_images() {
   say "building the images"
-  "$DOCKER_DIR/build-pdf-engine.sh"
   compose build
 }
 

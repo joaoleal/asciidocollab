@@ -241,14 +241,11 @@ check_full_restore() {
   [ "$owner" = 1000 ] || die "the restored files belong to user $owner"
 }
 
-# A second folder without docker/.env stands for the new server. The images are built already, and the PDF
-# engine takes too long to build here, so its script only leaves a mark.
+# A second folder without docker/.env stands for the new server. The images are built already.
 create_new_server_folder() {
   local source="$1" folder="$2"
   mkdir -p "$folder/git-ca" "$folder/pdf-extensions"
   cp -r "$source"/{docker-compose.prod.yml,Caddyfile,generate-secrets.sh,backup.sh,restore.sh,lib} "$folder/"
-  printf '#!/usr/bin/env bash\ntouch "%s/engine-built"\n' "$folder" > "$folder/build-pdf-engine.sh"
-  chmod +x "$folder/build-pdf-engine.sh"
 }
 
 # First while the settings are made, then while the project files are restored, and then at the very end. By
@@ -289,14 +286,13 @@ check_new_server() {
   expect_refusal "nothing was changed" restore "$FULL"
   grep -q "NO PRODUCTION INSTALLATION HERE YET" "$OUTPUT" || die "the setup was not announced: $(cat "$OUTPUT")"
   grep -q "https://$(sed -n 's/^ADC_DOMAIN=//p' "$FULL/env")" "$OUTPUT" || die "the setup did not name the address"
-  [ ! -e "$STACK/.env" ] && [ ! -e "$STACK/engine-built" ] || die "a refused setup changed the new server"
+  [ ! -e "$STACK/.env" ] || die "a refused setup changed the new server"
 
   check_setup_that_fails
   expect_refusal "has an installation" restore --yes --new-server "$FULL"
   restore --yes "$FULL"
   wait_until_healthy
   expect_markers "old old old old" "restoring on a new server"
-  [ -e "$STACK/engine-built" ] || die "the PDF engine was not built on the new server"
   [ -z "$(find "$STACK/.env" -perm /077)" ] || die "other users of the new server can read docker/.env"
 
   echo "as after a setup finished by hand" > "$STACK/.setup-unfinished"

@@ -27,7 +27,7 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 ./scripts/ci/render-equivalence.sh  # Job 7: web-format preview vs the canonical toolchain (needs Docker + the built wasm engine)
 ./scripts/ci/wasm.sh                # Job 8: the client-side PDF wasm engine build — OPT-IN locally (RUN_WASM=1)
 ./scripts/ci/artifacts.sh           # Job 9: gem-derived committed artifacts (fonts · icons · rouge palette · theme descriptors)
-./scripts/ci/docker.sh              # Job 10: the production images, and the stack they form starts healthy — OPT-IN locally (RUN_DOCKER=1)
+./scripts/ci/docker.sh              # Job 10: the production images; the stack they form starts healthy and exports a PDF — OPT-IN locally (RUN_DOCKER=1)
 ```
 
 `pnpm gate` refuses to start without Docker and poppler-utils, and builds the PDF wasm engine first, in Docker, when it is

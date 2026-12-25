@@ -44,6 +44,9 @@ const REGISTRATION_SPECS = [
 // own configs declare what they actually need (240 s, `workers: 1`, no stack).
 const STACK_FREE_SUITES = ['**/pdf-parity/**', '**/render-equivalence/**'];
 
+// Run by scripts/ci/docker.sh against the production images (playwright.production-images.config.ts).
+const PRODUCTION_IMAGE_SPECS = ['**/production-images/**'];
+
 // The heavy in-browser PDF specs: each spins up a tens-of-MiB wasm engine, so running them alongside
 // the rest under the shared worker cap thrashes the box and the large same-origin blob fetch aborts.
 // They stay against the live stack, just serialized into their own project below.
@@ -204,6 +207,7 @@ export default defineConfig({
         SETUP_SPEC,
         ...REGISTRATION_SPECS,
         ...STACK_FREE_SUITES,
+        ...PRODUCTION_IMAGE_SPECS,
         ...PDF_ENGINE_SPECS,
         ...PREVIEW_TIMING_SPECS,
         ...PREFERENCE_SPECS,

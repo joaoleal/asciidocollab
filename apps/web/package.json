@@ -32,6 +32,7 @@
     "e2e": "playwright test",
     "pdf-parity": "playwright test --config playwright.pdf-parity.config.ts",
     "render-equivalence": "playwright test --config playwright.render-equivalence.config.ts",
+    "production-images": "playwright test --config playwright.production-images.config.ts",
     "tool:preview-baseline": "E2E_TOOL=preview-baseline playwright test --config playwright.tools.config.ts",
     "tool:emit-references": "E2E_TOOL=emit-references playwright test --config playwright.tools.config.ts",
     "tool:print-capture": "E2E_TOOL=print-capture playwright test --config playwright.tools.config.ts",

@@ -15,6 +15,7 @@
 #   target: web         → apps/web         (Next.js standalone)
 #
 # Stage graph:
+#   pdf-engine-build ── pdf-engine ────────────────────────────┐
 #   base ─┬─ toolchain ── manifests ─┬─ deps ── build-backend ─┬─ build-web
 #         │                          │                         └─ artifacts
 #         │                          ├─ prod-api ────────┐
@@ -26,6 +27,33 @@
 #
 # Build context is the repository root (compose sets `context: ..`).
 # ─────────────────────────────────────────────────────────────────────────────
+
+# ─── pdf-engine: Asciidoctor PDF compiled to WebAssembly ──────────────────────
+# The web image serves it to browsers, which make the PDFs. The first build takes
+# 15-25 minutes. Later builds reuse this stage until an upgrade changes one of the
+# files copied here.
+#
+# scripts/lib/wasm-engine.sh builds this stage for development and CI. A caller that
+# has the engine already passes it with `--build-context pdf-engine=<folder>`, which
+# replaces the stage.
+#
+# build-wasm.sh needs a host Ruby of the minor version it compiles. It deletes that
+# Ruby's headers, which is safe in a build stage only.
+#
+# Always x86-64, because the compiler it downloads (wasi-sdk 22) has no Linux ARM64
+# build. The engine itself runs anywhere. An ARM64 host builds this stage in emulation.
+FROM --platform=linux/amd64 ruby:3.3-bookworm@sha256:20ffbb0a184b19ac2023651efbe8e838240a49339645fe7666fade23d644ae89 AS pdf-engine-build
+WORKDIR /engine
+COPY packages/asciidoc-pdf/ruby/Gemfile packages/asciidoc-pdf/ruby/Gemfile.lock packages/asciidoc-pdf/ruby/build-wasm.sh ./
+COPY packages/asciidoc-pdf/ruby/shims ./shims
+# No cache mount for build/ and rubies/: one keeps what an interrupted build left, and
+# rbwasm takes a partial download for a complete one, so every later build would fail.
+RUN WASM_STRIP_HOST_HEADERS=1 bash build-wasm.sh && rm -rf build rubies
+
+# The gems the engine contains come along because development tools read them.
+FROM scratch AS pdf-engine
+COPY --from=pdf-engine-build /engine/asciidoctor-pdf.wasm /asciidoctor-pdf.wasm
+COPY --from=pdf-engine-build /engine/.wasm-build /.wasm-build
 
 # Alpine is about 106 MB smaller per runtime image than Debian slim. It uses musl,
 # so every native addon needs a musl build. argon2 and re2 run on it, and so does
@@ -129,7 +157,14 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_PREVIEW_DEBOUNCE_MS=$NEXT_PUBLIC_PREVIEW_DEBOUNCE_MS \
     NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production
-RUN pnpm --filter @asciidocollab/web build
+COPY --from=pdf-engine /asciidoctor-pdf.wasm packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm
+# The prebuild only warns when an engine is missing, so that development works without
+# it. An image without one would start and pass its health check, so the build fails.
+RUN set -eu; \
+    pnpm --filter @asciidocollab/web build; \
+    for engine in asciidoctor-pdf/asciidoctor-pdf.wasm harper/harper_wasm_bg.wasm; do \
+      [ -s "apps/web/public/vendor/$engine" ] || { echo "FATAL: the web build has no $engine." >&2; exit 1; }; \
+    done
 
 # ─── Production dependency trees, one per service ─────────────────────────────
 # Each is an install filtered to one service and its workspace dependencies, without

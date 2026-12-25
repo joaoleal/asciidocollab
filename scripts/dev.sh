@@ -38,6 +38,8 @@ read -r NODE_MIN PNPM_MIN < <(node -p '
   || die "pnpm $PNPM_MIN+ is required; found $(pnpm --version). Run: corepack enable pnpm"
 docker compose version &>/dev/null \
   || die "Docker Compose v2 (\`docker compose\`) is required: install the Compose plugin."
+docker buildx version &>/dev/null \
+  || die "Docker's buildx plugin is required, to build the PDF engine: https://docs.docker.com/build/install-buildx/"
 docker info &>/dev/null \
   || die "Docker is installed but its daemon is not reachable: start Docker, or give your user access to it."
 command -v git-lfs &>/dev/null \
@@ -159,8 +161,8 @@ pnpm -r --filter '!@asciidocollab/web' build
 
 # ─── PDF engine ───────────────────────────────────────────────────────────────
 # PDF export runs Asciidoctor-PDF compiled to WebAssembly. The engine is a build output, not a
-# download: built in a Ruby container when missing or when the files it is built from changed. The
-# first build takes 15–25 minutes; later ones reuse a Docker volume of build caches.
+# download: built by a stage of docker/Dockerfile when missing or when the files it is built from
+# changed. The first build takes 15–25 minutes; later ones reuse Docker's build cache.
 source "$ROOT/scripts/lib/wasm-engine.sh"
 if wasm_engine_is_current; then
   info "PDF engine is up to date."

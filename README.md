@@ -45,17 +45,19 @@ and then each project's owners decide for their project.
 
 ## Run it on your server
 
-You need Docker with the Compose plugin, about 4 GB of memory and 15 GB of disk, a domain name (a fixed IP address or a
-LAN hostname also works) and an SMTP account. Sign-up, invitations and password resets are sent by email.
+You need an x86-64 server that has Docker with the Compose and buildx plugins, about 4 GB of memory and 15 GB of disk, a
+domain name (a fixed IP address or a LAN hostname also works) and an SMTP account. Sign-up, invitations and password
+resets are sent by email.
 
 ```bash
 git clone https://github.com/asciidocollab/asciidocollab.git
 cd asciidocollab
 ./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
 $EDITOR docker/.env   # add your SMTP details
-./docker/build-pdf-engine.sh   # 15 to 25 minutes the first time
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
+
+The first build takes about half an hour, most of it for the PDF engine.
 
 Open `https://docs.example.com` and register straight away: the first account becomes the administrator. Your dashboard
 has a Guided Tour project that introduces AsciiDoc and the editor.
@@ -70,7 +72,7 @@ AsciiDoCollab sends no telemetry, and there is no hosted version.
 This builds the app from source and starts it with a local mail server, so you need no domain or SMTP account. It is also
 the development setup.
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose v2, [Node.js 24+](https://nodejs.org),
+You need [Docker](https://docs.docker.com/get-docker/) with Compose v2 and buildx, [Node.js 24+](https://nodejs.org),
 [pnpm 11+](https://pnpm.io/installation), git, and about 10 GB of free disk. Repositories that use Git LFS also need
 [git-lfs](https://git-lfs.com).
 
