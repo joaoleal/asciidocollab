@@ -1,65 +1,61 @@
 # Contributing to AsciiDoCollab
 
-Thank you for your interest in AsciiDoCollab.
+**Pull requests are not accepted yet.** The code and its architecture still change a lot, so a pull request opened now
+would probably conflict with work in progress. This page will say when that changes.
 
-## Current status — pre-MVP
+Until then, bug reports and ideas help most.
 
-**Pull requests are not being accepted at this stage.**
+## Bugs and ideas
 
-The project has not reached MVP. The codebase is being actively developed and the architecture may change significantly
-before the first release. Opening a PR now would likely result in conflicts or rework, so contributions are on hold
-until the MVP milestone is reached.
+[Open an issue](https://github.com/asciidocollab/asciidocollab/issues/new/choose). For a bug, say what you did, what you
+expected and what happened, and add a screenshot if the problem is visible. If it depends on a document, include the
+smallest piece of AsciiDoc that shows it. For an idea, a screenshot or a rough sketch helps too.
 
-Once MVP ships, this file will be updated with contribution guidelines, coding standards, and a PR checklist.
+Report security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
-## Bug reports and feedback
+## Running the code
 
-Issues and bug reports are welcome. Please open a GitHub issue with:
+The [README](README.md#try-it-on-your-computer) lists what you need and how to start everything with one script,
+`./scripts/dev.sh`. It starts these processes:
 
-- A clear description of the problem
-- Steps to reproduce it
-- What you expected vs. what you got
-- Relevant logs or screenshots
+| Process              | Folder            | Port                                                |
+|----------------------|-------------------|-----------------------------------------------------|
+| Web app              | `apps/web`        | 3000                                                |
+| API                  | `apps/api`        | 4000, and 4001 for the other servers                |
+| Collaboration server | `apps/collab`     | 4002, and 4003 for edits the API makes              |
+| MCP server           | `apps/mcp`        | 4005, reached through `http://localhost:3000/mcp`   |
+| Git worker           | `apps/git-worker` | 4010                                                |
+| Local git remote     | `scripts`         | 4020, a stand-in for GitHub                         |
 
-## Security vulnerabilities
+PostgreSQL and Mailpit, which catches the outgoing email, run in Docker. The API's documentation is at
+`http://localhost:4000/documentation`.
 
-Please do **not** open a public GitHub issue for security vulnerabilities. Instead, email the maintainer directly (see
-the commit history for contact information).
+If the collaboration server is not running, documents open read-only.
 
-## Development setup
+## Finding your way around
 
-If you want to explore the code locally:
+- [docs/architecture](docs/architecture/README.md) is a model of the whole system that you can browse as diagrams.
+- [AGENTS.md](AGENTS.md) has the map of the folders and the code conventions. Many folders have an `AGENTS.md` of their
+  own.
+- `specs/` holds one folder per feature, written with [Spec Kit](https://github.com/github/spec-kit) before the code:
+  `spec.md` says what the feature does and why, `plan.md` how it is built, and `tasks.md` the steps. Read the spec first
+  if you want to know why something works the way it does. Older specs are not updated when the code changes later.
 
-```bash
-git clone https://github.com/asciidocollab/asciidocollab.git
-cd asciidocollab
-./scripts/dev.sh
-```
+Dependencies between packages point inward: `packages/domain` holds the business rules and imports no framework,
+`packages/infrastructure` implements its interfaces, and the apps put the two together. `pnpm architecture` checks this.
 
-`./scripts/dev.sh` starts **three** application processes — the API (`:4000` public,
-`:4001` internal), the collaboration WebSocket server (`apps/collab`, `:4002` public plus a
-loopback `:4003` internal edit endpoint the API calls to rewrite references in live documents),
-and the web app (`:3000`) — plus PostgreSQL and Mailpit via Docker. Real-time co-editing needs all three;
-the editor falls back to read-only if the collaboration server is unreachable. The Playwright
-e2e suite (`pnpm e2e:local`) likewise starts `apps/collab` automatically.
+## Checking a change
 
-See the [README](README.md) for full prerequisites and configuration instructions.
-
-### Running tests
-
-```bash
-# Domain unit tests
-pnpm --filter @asciidocollab/domain test
-
-# All packages
-pnpm -r test
-```
-
-### Lint and type-check
+Build first, because each package reads the built types of the ones it depends on:
 
 ```bash
-npx eslint .
-npx tsc -p packages/domain/tsconfig.json --noEmit
-npx tsc -p apps/api/tsconfig.json --noEmit
-npx tsc -p apps/web/tsconfig.json --noEmit
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm --filter @asciidocollab/web test   # one package; run the ones you changed
 ```
+
+The tests of the API, the collaboration server and `packages/infrastructure` start PostgreSQL in Docker.
+
+`pnpm gate` runs the checks a change must pass, including the browser tests. It needs more tools than the app does, and
+it takes a while.

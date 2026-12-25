@@ -1,0 +1,261 @@
+[[building-blocks]]
+== Building blocks
+
+A document is made of blocks: a paragraph, a list, a table, a picture.
+This chapter shows the ones you will use most, with their source.
+
+[[block-anatomy]]
+=== How a block is written
+
+Many blocks have the same three parts:
+
+[source,asciidoc]
+----
+.Water level at the bridge       <1>
+[cols="1,1"]                     <2>
+|===                             <3>
+|Monday |1.42 metres
+|===
+----
+<1> A title. It starts with a full stop and no space.
+<2> Options, in square brackets.
+<3> The block itself, between two lines that match.
+
+The title and the options can be left out.
+
+[[lists]]
+=== Lists
+
+Repeat the mark to put a list inside a list.
+
+[source,asciidoc]
+----
+. Prepare
+.. Check the batteries.
+.. Fill in the date.
+. Measure
+* at the bridge
+* at the old mill
+----
+
+The result has two numbered steps, and the second one holds a plain list:
+
+. Prepare
+.. Check the batteries.
+.. Fill in the date.
+. Measure
+* at the bridge
+* at the old mill
+
+==== Lists of terms
+
+A term and its meaning are separated by two colons.
+
+[source,asciidoc]
+----
+Gauge:: The post that shows the water level.
+Datum:: The height all measurements start from.
+----
+
+==== Checklists
+
+Square brackets at the start of an item make a box.
+An `x` ticks it.
+
+* [x] Read the gauge
+* [x] Write down the time
+* [ ] Send the figures
+
+==== More than one paragraph in an item
+
+A plus sign on its own line joins the next block to the item above it.
+
+[source,asciidoc]
+----
+. Open the gate.
++
+The key is in the blue box.
+
+. Walk to the bridge.
+----
+
+[[tables]]
+=== Tables
+
+Each cell starts with a vertical bar.
+The table starts and ends with a bar and three equals signs.
+
+[source,asciidoc]
+----
+.Water level, first week
+[cols="2,1,3",options="header"]
+|===
+|Day |Level |Remarks
+
+|Monday
+|1.42 m
+|Clear morning.
+
+|Tuesday
+|1.56 m
+|Rain during the night.
+|===
+----
+
+This gives:
+
+.Water level, first week
+[cols="2,1,3",options="header"]
+|===
+|Day |Level |Remarks
+
+|Monday
+|1.42 m
+|Clear morning.
+
+|Tuesday
+|1.56 m
+|Rain during the night.
+|===
+
+The numbers in `cols` set how wide each column is, compared with the others.
+Here the last column is three times as wide as the middle one.
+
+.The parts of a table
+image::table-parts.svg[A table with its title, header row, columns and one cell labelled,width=80%]
+
+TIP: Put each cell on its own line when the text is long, and a whole row on one line when it is short.
+
+[[code]]
+=== Code
+
+Four hyphens above and below keep every space and line break.
+Name the language, and the code is coloured.
+
+[source,python]
+----
+def reading_time(words, images=0):
+    """Return the minutes a text takes to read."""
+    minutes = words / 200          # <1>
+    return minutes + images * 0.2  # <2>
+----
+<1> At {reading-speed} words per minute.
+<2> Each image adds {image-seconds} seconds.
+
+The numbers in the notes match the markers in the code.
+A reader who copies the code does not get the markers.
+
+[[images]]
+=== Images
+
+An image on its own line has two colons.
+The text in brackets describes it for people who cannot see it.
+
+[source,asciidoc]
+----
+.The bridge in November
+image::bridge.jpg[A stone bridge with a gauge post,width=60%]
+----
+
+An image inside a sentence has one colon.
+Use it for icons and small symbols.
+
+Keep pictures in one folder and name that folder in the header:
+
+[source,asciidoc]
+----
+:imagesdir: images
+----
+
+Then every path is short, and the folder can move without a change to each image.
+
+[[notes]]
+=== Notes and warnings
+
+Start a paragraph with one of five words, in capitals, and a colon.
+
+[source,asciidoc]
+----
+WARNING: The stones are wet after rain.
+----
+
+WARNING: The stones are wet after rain.
+
+For more than one paragraph, put the word in brackets above a block:
+
+[source,asciidoc]
+----
+[TIP]
+====
+Take the readings at the same time every day.
+
+Early morning is best, before the gate opens.
+====
+----
+
+[TIP]
+====
+Take the readings at the same time every day.
+
+Early morning is best, before the gate opens.
+====
+
+[[quotes-and-sidebars]]
+=== Quotes and sidebars
+
+A quote names its author and its source above the text.
+
+[quote,Ana Rita,Field Notes]
+____
+The river does not read the timetable.
+____
+
+A sidebar holds text that belongs near the page but would interrupt the text.
+It is written between two lines of four asterisks.
+
+.Example of a sidebar
+****
+The gauge at the bridge was painted by hand in the year it was built.
+The numbers were repainted twice since then.
+****
+
+[[footnotes]]
+=== Footnotes
+
+Write the footnote where its number should appear.footnote:[Like this one. The converter moves the text to the end of the page or the chapter.]
+
+[source,asciidoc]
+----
+The level was 1.56 metres.footnote:[Measured at seven in the morning.]
+----
+
+[[choosing-a-block]]
+=== Which block to choose
+
+[cols="3,2",options="header"]
+|===
+|You want to show |Use
+
+|Steps in a fixed order
+|A numbered list
+
+|Things in no order
+|A plain list
+
+|Several facts about several things
+|A table
+
+|A term and what it means
+|A list of terms
+
+|How parts are connected
+|A diagram
+
+|A calculation
+|A formula, as in <<formulas>>
+
+|Something the reader must not miss
+|A note or a warning
+|===
+
+If two blocks would work, take the simpler one.

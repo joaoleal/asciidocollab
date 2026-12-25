@@ -69,9 +69,13 @@ Skills, Spec Kit commands and templates serve both Claude Code and OpenCode, and
 `scripts/ai/sync.sh` from the pins in `scripts/ai/versions.env`. Put a change in its **authored** place, then run the
 script:
 
-- a skill → `.agents/skills/<name>/` (the script links it into `.claude/skills/`, where Claude Code finds it);
+- a skill of our own → `.agents/skills/<name>/` (the script links it into `.claude/skills/`, where Claude Code finds it);
 - a Spec Kit template → `.specify/templates/overrides/`, which Spec Kit reads first;
 - a constitution → `.specify/memory/`.
+
+Third-party skills are never committed: `skills-lock.json` pins them, `.gitignore` names them, and the script installs
+the missing ones (`--skills` reinstalls all). Run it once in a fresh clone or worktree. Adding one means a lock entry
+plus its two `.gitignore` lines.
 
 The rest of `.claude/skills/speckit-*`, `.opencode/commands/` and `.specify/` is regenerated on every upgrade, and
 `scripts/ci/ai-tooling.mjs` fails gate Job 1 when it differs from what the script wrote. Upgrade by changing a pin and

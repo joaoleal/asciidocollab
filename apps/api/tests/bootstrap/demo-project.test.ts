@@ -285,7 +285,7 @@ describe('provisionDemoProject', () => {
     const terms = [...state.dictionaryTerms.values()]
       .filter((term) => term.projectId.value === DEMO_PROJECT_ID)
       .map((term) => term.term);
-    expect(terms).toEqual(expect.arrayContaining(['AsciiDoc', 'Asciidoctor', 'AsciidoCollab']));
+    expect(terms).toEqual(expect.arrayContaining(['AsciiDoc', 'Asciidoctor', 'AsciiDoCollab']));
     expect(terms).toHaveLength(DEMO_DICTIONARY_TERMS.length);
   });
 
@@ -444,5 +444,28 @@ describe('backfillDemoViewerMemberships', () => {
     const count = await backfillDemoViewerMemberships(prisma);
     expect(count).toBe(2);
     expect(inserted.every((r) => r.role === 'VIEWER')).toBe(true);
+  });
+});
+
+describe('the text of the Guided Tour', () => {
+  const adocFiles = DEMO_FILES.filter((file) => file.source.endsWith('.adoc'));
+  const readTour = async (): Promise<string[]> =>
+    Promise.all(adocFiles.map((file) => fs.readFile(path.join(DATA_DIR, file.source), 'utf8')));
+
+  it('spells the product name one way, in the files and in the project itself', async () => {
+    const sources = await Promise.all(DEMO_FILES.map((file) => fs.readFile(path.join(DATA_DIR, file.source), 'utf8')));
+    const names = [DEMO_PROJECT_NAME, ...sources].flatMap((text) => text.match(/\bascii ?do(?:c ?)?collab\b(?!\.example)/gi) ?? []);
+    expect(names.length).toBeGreaterThan(0);
+    expect([...new Set(names)]).toEqual(['AsciiDoCollab']);
+  });
+
+  it('links only to anchors that exist, and shows example links as text', async () => {
+    const chapters = await readTour();
+    const tour = chapters.join('\n');
+    const anchors = new Set([...tour.matchAll(/^\[[a-z]*#([\w-]+)]$/gm)].map((match) => match[1]));
+    const withoutLiterals = tour.replaceAll(/`\+.*?\+`/g, '');
+    const targets = [...withoutLiterals.matchAll(/<<([\w-]+)(?:,[^>]*)?>>/g)].map((match) => match[1]);
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets.filter((target) => !anchors.has(target))).toEqual([]);
   });
 });

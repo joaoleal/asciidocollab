@@ -37,13 +37,13 @@ pnpm --filter @asciidocollab/git-worker start
 
 Other package scripts:
 
-| Script      | Command                          | Purpose                                   |
-|-------------|-----------------------------------|--------------------------------------------|
-| `build`     | `tsc`                              | Compile to `dist/`                         |
-| `start`     | `node dist/index.js`               | Run the compiled worker                    |
-| `test`      | `jest`                             | Unit/integration tests                     |
-| `typecheck` | `tsc --noEmit -p tsconfig.eslint.json` | Type-check without emitting            |
-| `lint`      | `eslint .`                         | Lint                                       |
+| Script      | Command                                | Purpose                     |
+|-------------|----------------------------------------|-----------------------------|
+| `build`     | `tsc`                                  | Compile to `dist/`          |
+| `start`     | `node dist/index.js`                   | Run the compiled worker     |
+| `test`      | `jest`                                 | Unit/integration tests      |
+| `typecheck` | `tsc --noEmit -p tsconfig.eslint.json` | Type-check without emitting |
+| `lint`      | `eslint .`                             | Lint                        |
 
 The build also produces `dist/release-worker.js`, the command that releases a worker identity that
 will not come back (see [Several git workers](../../CONFIGURATION.md#several-git-workers)).

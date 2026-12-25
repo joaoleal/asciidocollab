@@ -5,7 +5,7 @@ Writing together is the whole point. This chapter explains how many people edit
 the same project at once, and the tools that keep a large document navigable.
 
 .Diagram of the {product-name} editing workflow
-image::images/workflow.svg[Diagram of the AsciidoCollab editing workflow,width=520]
+image::images/workflow.svg[Diagram of the AsciiDoCollab editing workflow,width=520]
 
 The diagram above traces the flow: several authors type into their own
 CodeMirror editors, their keystrokes flow through the Yjs CRDT layer and the
@@ -49,16 +49,16 @@ Once an owner designates a <<main-file,main file>>, {product-name} understands
 your project as a single connected document and offers:
 
 * *Cross-document attribute resolution* — an attribute defined in `index.adoc`
-  (like `{product-name}`) resolves correctly inside any included chapter.
-* *Go-to-definition on xrefs* — `Ctrl`+click an `<<anchor>>` to jump to its
-  target, even in another file.
+  (like `+{product-name}+`) resolves correctly inside any included chapter.
+* *Go-to-definition on xrefs* — hold kbd:[Ctrl] and click an `+<<anchor>>+` to
+  jump to its target, even in another file.
 * *Go to Symbol* — jump to any heading or anchor in the project by name.
 * *Rename / Refactor* — rename an anchor or attribute and every reference across
   every file updates together.
 
-TIP: These features light up only when a main file is set. This tour ships with
-`index.adoc` already designated, which is why the cross-file links throughout
-these chapters resolve.
+TIP: Without a main file, these features start from the file you have open and
+follow its includes. This tour's main file is `index.adoc`, so they cover every
+chapter whichever one you open.
 
 [#review]
 === Comments, tasks and suggestions

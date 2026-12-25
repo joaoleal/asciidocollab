@@ -1,0 +1,7 @@
+# The website is the ROOT component, unversioned, so its pages publish at the site root
+# (/self-host.html rather than /asciidocollab/1.0/self-host.html).
+name: ROOT
+title: AsciiDoCollab
+version: ~
+nav:
+  - modules/ROOT/nav.adoc

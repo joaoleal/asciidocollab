@@ -65,7 +65,7 @@ function buildFixture(): string {
   put(root, '.opencode/commands/speckit.git.commit.md', '# commit\n');
   put(root, '.agents/skills/authored/SKILL.md', '# authored\n');
   symlinkSync('../../.agents/skills/authored', path.join(root, '.claude/skills/authored'));
-  put(root, 'skills-lock.json', JSON.stringify({ skills: { authored: {} } }));
+  put(root, 'skills-lock.json', JSON.stringify({ skills: {} }));
   execFileSync('node', [path.join(root, 'scripts', 'ci', 'ai-tooling.mjs'), '--write-lock']);
   return root;
 }
@@ -125,6 +125,53 @@ describe('the AI tooling check', () => {
     put(root, '.gitignore', '*.swp\n');
     put(root, '.specify/templates/.tasks-template.md.swp', 'editor litter\n');
     expect(runCheck(root)).toMatchObject({ code: 0 });
+  });
+
+  it('allows a pinned skill that is not installed', () => {
+    put(root, 'skills-lock.json', JSON.stringify({ skills: { pinned: {} } }));
+    expect(runCheck(root)).toMatchObject({ code: 0 });
+  });
+
+  it.each([
+    ['ignores it', '/.agents/skills/pinned\n/.claude/skills/pinned\n', 0],
+    ['does not ignore it', '/.claude/skills/pinned\n', 1],
+  ])('checks the ignore lines of a pinned skill that is not installed, when git %s', (_label, ignored, expected) => {
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    put(root, 'skills-lock.json', JSON.stringify({ skills: { pinned: {} } }));
+    put(root, '.gitignore', ignored);
+    expect(runCheck(root)).toMatchObject({ code: expected });
+  });
+
+  describe('with a pinned skill installed', () => {
+    beforeEach(() => {
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      put(root, 'skills-lock.json', JSON.stringify({ skills: { pinned: {} } }));
+      put(root, '.agents/skills/pinned/SKILL.md', '# pinned\n');
+      symlinkSync('../../.agents/skills/pinned', path.join(root, '.claude/skills/pinned'));
+    });
+
+    it('passes when git ignores the skill and its link', () => {
+      put(root, '.gitignore', '/.agents/skills/pinned\n/.claude/skills/pinned\n');
+      expect(runCheck(root)).toMatchObject({ code: 0 });
+    });
+
+    it.each([
+      ['the skill', '/.claude/skills/pinned\n', /\.agents\/skills\/pinned is installed from skills-lock\.json/],
+      ['its link', '/.agents/skills/pinned\n', /\.claude\/skills\/pinned is installed from skills-lock\.json/],
+    ])('fails when git does not ignore %s', (_label, ignored, message) => {
+      put(root, '.gitignore', ignored);
+      const { code, output } = runCheck(root);
+      expect(code).toBe(1);
+      expect(output).toMatch(message);
+    });
+
+    it('fails when the skill is committed despite being ignored', () => {
+      put(root, '.gitignore', '/.agents/skills/pinned\n/.claude/skills/pinned\n');
+      execFileSync('git', ['add', '-f', '.agents/skills/pinned/SKILL.md'], { cwd: root });
+      const { code, output } = runCheck(root);
+      expect(code).toBe(1);
+      expect(output).toMatch(/\.agents\/skills\/pinned is installed from skills-lock\.json/);
+    });
   });
 
   it('counts an untracked file git does not ignore inside a generated folder', () => {
@@ -212,9 +259,9 @@ describe('the AI tooling check', () => {
       /\.claude\/skills\/stray is a skill kept outside \.agents\/skills/,
     ],
     [
-      'a pinned skill that is missing',
-      () => put(root, 'skills-lock.json', JSON.stringify({ skills: { authored: {}, gone: {} } })),
-      /skills-lock\.json pins gone/,
+      'an unreadable skills lock',
+      () => put(root, 'skills-lock.json', '{'),
+      /skills-lock\.json is not valid JSON/,
     ],
     [
       'agent context written anywhere but AGENTS.md',

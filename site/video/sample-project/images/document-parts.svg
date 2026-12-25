@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="430" viewBox="0 0 860 430" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
+  <title>The parts of a document</title>
+  <rect x="20" y="20" width="520" height="390" rx="8" fill="#FFFFFF" stroke="#C5D3D7" stroke-width="2"/>
+  <rect x="21" y="21" width="518" height="138" rx="8" fill="#E6F1F3"/>
+  <g font-family="'M PLUS 1 Code', 'DejaVu Sans Mono', monospace" font-size="17" fill="#1F2A30">
+    <text x="44" y="56" font-weight="bold" fill="#0E5A6B">= Field Notes</text>
+    <text x="44" y="84">Ana Rita</text>
+    <text x="44" y="112">v1.0, 2026-11-02</text>
+    <text x="44" y="140" fill="#1C8C9E">:toc:</text>
+    <text x="44" y="196">The first week of the survey.</text>
+    <text x="44" y="244" font-weight="bold" fill="#0E5A6B">== The river</text>
+    <text x="44" y="284">The water was *higher* than last year.</text>
+    <text x="44" y="332" font-weight="bold" fill="#0E5A6B">=== Birds on the north bank</text>
+    <text x="44" y="372"><tspan fill="#D9643A">*</tspan> two herons</text>
+  </g>
+  <g stroke="#1C8C9E" stroke-width="2"><path d="M556 28 V152 M556 90 H590 M390 190 H590 M210 238 H590 M430 326 H590 M190 366 H590"/></g>
+  <g font-size="17" fill="#3B4A52">
+    <text x="602" y="96" font-weight="bold">Header</text><text x="602" y="196">First paragraph</text>
+    <text x="602" y="244">Section</text><text x="602" y="332">Section inside it</text><text x="602" y="372">List</text>
+  </g>
+</svg>

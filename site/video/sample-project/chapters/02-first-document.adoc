@@ -1,0 +1,199 @@
+[[first-document]]
+== Your first document
+
+This chapter builds one page, step by step.
+At the end you have a document with a title, sections, emphasis, links, and a list.
+
+[[document-header]]
+=== The title and the header
+
+Create a file called `notes.adoc` and type this:
+
+[source,asciidoc]
+----
+= Field Notes                          <1>
+Ana Rita <ana.rita@example.com>        <2>
+v1.0, 2026-11-02                       <3>
+:toc:                                  <4>
+
+The first week of the survey.          <5>
+----
+<1> One equals sign and a space make the document title.
+<2> The author. The address is optional.
+<3> The version and its date.
+<4> A setting. This one adds a table of contents.
+<5> The text starts after the first blank line.
+
+The first four lines are the _header_.
+It ends at the first blank line, so keep the lines together.
+
+.The parts of a document
+image::document-parts.svg[A page with its title, author line, settings, first paragraph and sections labelled,width=85%]
+
+IMPORTANT: A blank line inside the header ends it early.
+Settings below that line still work, but some of them, such as `:toc:`, come too late to have an effect.
+
+[[sections]]
+=== Sections
+
+Equals signs also make section headings.
+Each extra sign goes one level deeper.
+
+[source,asciidoc]
+----
+== The river
+
+=== Water level
+
+=== Birds on the north bank
+
+== The forest
+----
+
+Do not skip a level.
+A section with three signs belongs inside one with two.
+
+The table of contents is built from these headings.
+You never write it by hand.
+
+[[paragraphs]]
+=== Paragraphs
+
+A paragraph is one or more lines of text.
+A blank line ends it.
+
+A line break in the source does not make a line break on the page.
+This lets you put each sentence on its own line, which many writers prefer.
+When a sentence changes, only that line changes in Git.
+
+To force a break, end the line with a space and a plus sign:
+
+[source,asciidoc]
+----
+Field station +
+12 River Road +
+Tidmarsh
+----
+
+[[emphasis]]
+=== Emphasis
+
+Marks around a word change how it looks.
+
+[[emphasis-table]]
+.Marks for text
+[cols="2,2,3",options="header"]
+|===
+|You type |You get |Use it for
+
+|`+*bold*+`
+|*bold*
+|A word readers must not miss.
+
+|`+_italic_+`
+|_italic_
+|A new term, or the title of a book.
+
+|`+`monospace`+`
+|`monospace`
+|The name of a file, a command, or a value.
+
+|`+#highlight#+`
+|#highlight#
+|A passage to come back to.
+
+|`+H~2~O+`
+|H~2~O
+|Chemical formulas.
+
+|`+10^3^+`
+|10^3^
+|Powers and ordinals.
+|===
+
+Double the mark to change part of a word.
+For example, `+**re**write+` gives **re**write.
+
+[[links]]
+=== Links
+
+A web address becomes a link without any marks.
+To show other words in its place, put them in square brackets after the address:
+
+[source,asciidoc]
+----
+Read the https://docs.asciidoctor.org/asciidoc/latest/[language guide].
+----
+
+The result is a sentence with a link: read the {language-url}[language guide].
+
+Links between parts of the same document work differently.
+They use the name of a section instead of an address, and <<cross-references>> explains them.
+
+[[first-list]]
+=== A first list
+
+Start each line with an asterisk for a plain list, or with a full stop for a numbered one.
+
+[source,asciidoc]
+----
+What to pack:
+
+* boots
+* a notebook
+* two pencils
+
+How to start:
+
+. Walk to the bridge.
+. Read the water level.
+. Write down the time.
+----
+
+The numbers are added for you, so a new step in the middle does not mean typing the others again.
+<<lists>> covers lists inside lists and lists of terms.
+
+[[comments]]
+=== Notes to yourself
+
+A line that starts with two slashes is a comment.
+It stays in the source and never appears on the page.
+
+[source,asciidoc]
+----
+// Check this figure with Peter before the next version.
+The river rose by 14 centimetres.
+----
+
+[[first-document-complete]]
+=== The whole page
+
+Put together, the page looks like this:
+
+[source,asciidoc]
+----
+= Field Notes
+Ana Rita <ana.rita@example.com>
+v1.0, 2026-11-02
+:toc:
+
+The first week of the survey.
+
+== The river
+
+The water was *higher* than last year.
+We measured it at the bridge every morning.
+
+=== Birds on the north bank
+
+* two herons
+* one kingfisher, seen on _Tuesday_
+
+== The forest
+
+The path was closed.
+See the https://example.org/map[map] for the way round.
+----
+
+That is a complete document.
+The next chapter turns it into a page.

@@ -29,6 +29,8 @@
 .env.*.local
 docker/.env
 docker/.env.bak.*
+docker/.env.partial
+docker/backups
 docker/pki
 docker/pki.bak.*
 
@@ -45,3 +47,7 @@ docs
 
 # Multi-GB build tree of the wasm engine. The built .wasm file is outside it.
 packages/asciidoc-pdf/ruby/build
+
+# The project website and its video work files (frames, encodes, signed-in sessions): never part of
+# the image.
+site

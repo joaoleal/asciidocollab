@@ -1,0 +1,167 @@
+[[long-documents]]
+== Long documents
+
+A manual or a book is easier to handle in several files.
+This chapter shows how to split a document, share values between its parts, and refer from one part to another.
+
+[[splitting]]
+=== Split a document into files
+
+Make one main file, and let it include the chapters:
+
+[source,asciidoc]
+----
+= A Practical Guide to AsciiDoc
+:doctype: book
+\include::_attributes.adoc[]
+
+\include::chapters/01-introduction.adoc[]
+
+\include::chapters/02-first-document.adoc[]
+----
+
+Leave a blank line between two chapters.
+Without it, the last line of one file and the first line of the next run together.
+
+.The files of this guide
+image::file-layout.svg[The main file with arrows to the attributes file and to each chapter,width=80%]
+
+Each chapter starts at the same level as it has in the book, with two equals signs.
+If you use a chapter in another document, one level deeper, say so in the include line:
+
+[source,asciidoc]
+----
+\include::chapters/05-formulas.adoc[leveloffset=+1]
+----
+
+[[shared-values]]
+=== Share values with attributes
+
+An _attribute_ is a name for a value.
+Define it once and use the name in braces.
+
+[source,asciidoc]
+----
+:reading-speed: 200
+
+This guide assumes {reading-speed} words per minute.
+----
+
+When the value changes, you edit one line.
+This guide keeps its attributes in `_attributes.adoc`, and the main file includes them in its header.
+
+Good candidates are the names of products, version numbers, addresses, and any figure that appears in more than one chapter.
+
+CAUTION: The braces are replaced in ordinary text, but not in code.
+To replace them there too, add `subs="attributes+"` to its options.
+
+[[cross-references]]
+=== Refer to another section
+
+Give the section a name, in double square brackets above its heading:
+
+[source,asciidoc]
+----
+[[water-level]]
+=== Water level
+----
+
+Then use that name between angle brackets, in the same file or in another chapter:
+
+[source,asciidoc]
+----
+The method is described in <<water-level>>.
+----
+
+The page shows the number or the title of the section, with a link to it.
+If the section moves or gets a new title, the reference follows.
+
+These references are written the same way.
+<<formulas>> explains how to write mathematics, and <<symbols-table>> lists the symbols you are likely to need.
+
+[[variants]]
+=== One source, two versions
+
+Parts of a text can depend on an attribute.
+This paragraph appears only when `print` has a value:
+
+[source,asciidoc]
+----
+\ifdef::print[]
+The maps are at the back of the book.
+\endif::[]
+
+\ifndef::print[]
+Select a map to make it larger.
+\endif::[]
+----
+
+Set the attribute when you convert the document, and both versions come from the same files.
+
+[[citations]]
+=== References to books and papers
+
+List the works at the end of the document, in a section marked `[bibliography]`.
+Give each entry a name in three square brackets, and refer to it as you would to a section.
+
+[source,asciidoc]
+----
+LaTeX is the usual choice for books and papers <<lamport1994>>.
+
+[bibliography]
+== References
+
+* [[[lamport1994,2]]] Leslie Lamport.
+_LaTeX: A Document Preparation System_.
+----
+
+[[working-in-a-team]]
+=== Work on it with other people
+
+Text files suit a team.
+Everyone can work on a different chapter, and Git joins the changes.
+
+.The path of a chapter, from draft to reader
+[mermaid]
+....
+graph LR
+  D[Draft] --> R[Review]
+  R -->|changes asked| D
+  R -->|accepted| M[Main version]
+  M --> W[Web site]
+  M --> B[Printed book]
+....
+
+A few habits make this easier:
+
+* one sentence on each line, so that changes stay small;
+* one topic in each file;
+* names for sections that describe the topic, not its number;
+* a short message with every change, which says why it was made.
+
+[[publishing]]
+=== Publish automatically
+
+A server can convert the guide after every change.
+The steps are the same ones you run by hand:
+
+[source,yaml]
+----
+publish:
+  steps:
+    - run: gem install asciidoctor asciidoctor-pdf   # <1>
+    - run: asciidoctor -o public/index.html guide.adoc
+    - run: asciidoctor-pdf -o public/guide.pdf guide.adoc
+    - run: cp -r images public/                      # <2>
+----
+<1> Install both converters.
+<2> The web page needs its images beside it. The PDF has them inside.
+
+[[long-checklist]]
+=== Checklist
+
+* [ ] The main file holds the header and the include lines, and little else.
+* [ ] Values that appear twice are attributes.
+* [ ] Every reference has a target.
+* [ ] Each chapter can be read without the one before it.
+* [ ] The document converts without messages.

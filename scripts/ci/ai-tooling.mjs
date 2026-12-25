@@ -13,7 +13,8 @@
  *  - Claude Code and OpenCode do not have the same Spec Kit commands;
  *  - a skill in `.agents/skills` (the only place authored skills live) is not linked into `.claude/skills`,
  *    a link there is broken, or an authored skill sits in `.claude/skills` itself;
- *  - a skill named in `skills-lock.json` is missing;
+ *  - a third-party skill named in `skills-lock.json` is committed, or `.gitignore` does not cover it (it is
+ *    installed by `sync.sh`, so a checkout without it is fine);
  *  - the agent-context extension would write anything but `AGENTS.md`, or any `CLAUDE.md` exists.
  *
  * It reads files only: no network and no Spec Kit CLI, so it runs anywhere the gate runs.
@@ -22,7 +23,7 @@
  * The root is derived from this file's location, so a test can run a copy against a fixture tree.
  */
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -319,9 +320,20 @@ function checkSkills(errors) {
     } catch {
       errors.push('skills-lock.json is not valid JSON.');
     }
+    // Outside a git checkout (the test fixtures) nothing can be committed.
+    if (!existsSync(path.join(ROOT, '.git'))) return;
     for (const name of Object.keys(skills)) {
-      if (!existsSync(path.join(authoredDirectory, name, 'SKILL.md'))) {
-        errors.push(`skills-lock.json pins ${name}, but .agents/skills/${name}/SKILL.md is missing.`);
+      for (const location of [`.agents/skills/${name}`, `.claude/skills/${name}`]) {
+        // Asked whether installed or not, so a checkout without the skills (CI) still sees a missing line.
+        const ignored = spawnSync('git', ['check-ignore', '-q', '--no-index', '--', location], { cwd: ROOT }).status === 0;
+        const tracked = execFileSync('git', ['ls-files', '-c', '--', location], { cwd: ROOT, encoding: 'utf8' });
+        if (!ignored) {
+          errors.push(`${location} is installed from skills-lock.json, so it must not be committed. Add /${location} to .gitignore.`);
+        } else if (tracked !== '') {
+          errors.push(
+            `${location} is installed from skills-lock.json, so it must not be committed. Run git rm -r --cached ${location}.`,
+          );
+        }
       }
     }
   }

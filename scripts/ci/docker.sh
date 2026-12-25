@@ -8,8 +8,8 @@
 # SCOPE, so a pass is not over-read: this proves that every image builds and that every service of
 # docker-compose.prod.yml starts and passes its health check with generated secrets, and that a caller
 # cannot choose the client address the api or mcp sees, while both see the one Caddy worked out, web's server
-# rendering included; and that the edge neither routes the internal agent interface nor logs a token. It sends
-# no other user requests; the e2e job covers behaviour, against the dev build rather than these images.
+# rendering included; that the edge neither routes the internal agent interface nor logs a token; and that a
+# backup of the stack restores it. It sends no other user requests; the e2e job covers behaviour, against the dev build rather than these images.
 #
 # The images are built with buildx rather than by compose, so CI can pass its layer cache.
 set -euo pipefail
@@ -65,13 +65,14 @@ trap cleanup EXIT
 step "Starting the production stack …"
 mkdir -p "$WORK/docker/pdf-extensions"
 mkdir -p "$WORK/docker/git-ca"
-cp docker/docker-compose.prod.yml docker/Caddyfile docker/generate-secrets.sh "$WORK/docker/"
+cp docker/docker-compose.prod.yml docker/Caddyfile docker/{generate-secrets,backup,restore}.sh "$WORK/docker/"
+cp -r docker/lib "$WORK/docker/"
 bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
 # The containers read the keys as uid 1000, which need not be the user running this. Throwaway keys.
 chmod 644 "$WORK"/docker/pki/*.key
 {
   echo "services:"
-  for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target}"; done
+  for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target, build: !reset null}"; done
   echo "  caddy: {ports: !reset []}"
 } > "$OVERRIDE"
 
@@ -212,4 +213,8 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 [ "$mcp_statuses" = "429 429" ] \
   || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
-ok "All production images built (${TARGETS[*]}) and the stack they form is healthy."
+step "Checking that a backup restores the stack …"
+COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-compose.prod.yml:$OVERRIDE" \
+  bash scripts/ci/backup-check.sh "$WORK/docker" "$WORK/backup-check"
+
+ok "All production images built (${TARGETS[*]}) and the stack they form is healthy and restores from a backup."

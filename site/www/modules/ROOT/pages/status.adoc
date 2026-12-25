@@ -1,0 +1,46 @@
+= Status
+:description: What you can use in AsciiDoCollab today, what is planned or not supported, and what to expect before 1.0.
+
+[.lead]
+AsciiDoCollab has not reached 1.0. This page says what you can use today and what to expect until then.
+
+== Available now
+
+* xref:writing.adoc[Writing] with a live preview.
+* xref:collaboration.adoc[Editing together], with invitations and roles.
+* xref:review.adoc[Review] comments, suggested changes and tasks.
+* xref:export.adoc[Export] to PDF and HTML, with a PDF preview.
+* xref:themes.adoc[PDF themes], edited beside a sample document.
+* xref:git.adoc[Git] sync with GitHub, GitLab and Bitbucket.
+* xref:assistants.adoc[AI assistants] that read your project, suggest changes and, if you allow it, make them.
+* xref:self-host.adoc[Self-hosting] with Docker.
+
+== Planned
+
+* Opening pull requests from the editor.
+* Single sign-on with SAML 2.0, including Microsoft Entra ID.
+* Two-factor authentication and access rules based on IP address.
+* Ready-made Docker images, so that you don't build them on your server.
+* A new PDF converter, https://github.com/joaoleal/adocpdf[adocpdf], in place of Asciidoctor PDF.
+
+== Not supported
+
+AsciiDoCollab doesn't have these today.
+
+* Export to EPUB or Word.
+* PlantUML and ditaa diagrams. Mermaid, Graphviz and Vega work.
+* Grammar checking in languages other than English.
+* Editing without a connection to the server. You can read until it comes back.
+
+== Before 1.0
+
+* It is not ready for production. Use it for trials and internal work.
+* An upgrade may need a manual step.
+* Keep your documents in a Git repository, so you always have a copy outside AsciiDoCollab.
+
+== Try it
+
+You need a server with Docker, a domain name and an email account. You can also try it on your own computer first.
+
+[.actions]
+xref:self-host.adoc[Run it with Docker,role=button primary] xref:writing.adoc[See how it works,role=button]

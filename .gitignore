@@ -15,6 +15,9 @@ coverage/
 # away from (and, for pki.bak, a CA key that can still mint trusted certs).
 docker/.env
 docker/.env.bak.*
+docker/.env.partial
+docker/.setup-unfinished
+docker/backups/
 docker/pki/
 # CA certificates an administrator adds for self-hosted git servers.
 docker/git-ca/*
@@ -102,3 +105,15 @@ test-results/
 
 # State the superpowers agent plugin keeps in the checkout
 .superpowers/
+
+# Third-party agent skills and their links, installed by scripts/ai/sync.sh from skills-lock.json. The links have
+# no trailing slash because a pattern with one never matches a symbolic link.
+/.agents/.skills-lock.installed.json
+/.agents/skills/hyperframes
+/.agents/skills/hyperframes-cli
+/.agents/skills/likec4-dsl
+/.agents/skills/tdd
+/.claude/skills/hyperframes
+/.claude/skills/hyperframes-cli
+/.claude/skills/likec4-dsl
+/.claude/skills/tdd

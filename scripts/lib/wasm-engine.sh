@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Keeps the Asciidoctor-PDF wasm engine (packages/asciidoc-pdf/ruby/asciidoctor-pdf.wasm) in step with
-# the files it is built from. Sourced by scripts/dev.sh, scripts/ci/gate.sh and scripts/ci/wasm.sh;
-# expects ROOT to be set.
+# the files it is built from. Sourced by scripts/dev.sh, scripts/ci/gate.sh, scripts/ci/wasm.sh
+# and docker/build-pdf-engine.sh; expects ROOT to be set.
 #
 # A build records the hash of its inputs (scripts/lib/wasm-engine-inputs.mjs) in
 # asciidoctor-pdf.wasm.inputs. The engine is current when that record matches the files on disk.
@@ -18,15 +18,27 @@ WASM_BUILD_IMAGE="ruby:3.3-bookworm"
 # builds so only the first one takes 15–25 minutes. `docker volume rm` it to start from scratch.
 WASM_BUILD_CACHE_VOLUME="asciidocollab-wasm-build-cache"
 
+# Prints the hash of the input files on disk. A server that only runs the images has no Node, so there
+# it runs in the image docker/Dockerfile starts from.
+wasm_engine_inputs() {
+  if command -v node >/dev/null; then
+    node "$ROOT/scripts/lib/wasm-engine-inputs.mjs"
+  else
+    local image
+    image="$(sed -n 's/^FROM \(node:[^ ]*\) AS base$/\1/p' "$ROOT/docker/Dockerfile")"
+    docker run --rm --volume "$ROOT:/repo:ro" "$image" node /repo/scripts/lib/wasm-engine-inputs.mjs
+  fi
+}
+
 # Succeeds when the engine and its vendored gems exist and were built from the input files on disk.
 wasm_engine_is_current() {
   [[ -s "$WASM_ENGINE" && -d "$WASM_GEMS" && -f "$WASM_ENGINE_RECORD" ]] \
-    && [[ "$(cat "$WASM_ENGINE_RECORD")" == "$(node "$ROOT/scripts/lib/wasm-engine-inputs.mjs")" ]]
+    && [[ "$(cat "$WASM_ENGINE_RECORD")" == "$(wasm_engine_inputs)" ]]
 }
 
 # Records that the engine on disk was built from the input files on disk.
 wasm_engine_record() {
-  node "$ROOT/scripts/lib/wasm-engine-inputs.mjs" > "$WASM_ENGINE_RECORD"
+  wasm_engine_inputs > "$WASM_ENGINE_RECORD"
 }
 
 # Builds the engine with build-wasm.sh inside a stock Ruby container, so the host needs only Docker,

@@ -1,0 +1,47 @@
+= AsciiDoCollab
+:page-layout: home
+:description: A self-hosted editor where a team writes AsciiDoc together, previews it live, exports PDF and HTML, and keeps it in Git.
+
+[.hero]
+--
+[.lead]
+Write AsciiDoc together.
+
+A self-hosted editor for teams that write documentation, books and specifications in AsciiDoc, with your Git repository as the source of truth.
+
+[.actions]
+xref:self-host.adoc[Run it with Docker,role=button primary] {repo-url}[Source on GitHub,role=button]
+
+++++
+<figure class="still">
+  <img src="_/img/hero-still.webp" width="1600" height="760" alt="The editor with a chapter open. Peter and Ana Rita are editing it, each shown by an avatar and a coloured caret. The rendered page sits beside the source, and Wendy's comment on one sentence is open in the comments panel.">
+  <figcaption>Peter and Ana Rita edit the same file while Wendy comments on a sentence. The page beside the source follows as they type.</figcaption>
+</figure>
+++++
+--
+
+[.film]
+video::{media}/hero.mp4[opts="autoplay,loop,muted,nocontrols",poster={media}/hero.jpg,width=1280,height=800]
+
+[.contents]
+== Contents
+
+* xref:writing.adoc[Writing] +
+The editor, its live preview, diagrams and math
+* xref:collaboration.adoc[Working together] +
+Several people in one document at the same time
+* xref:review.adoc[Review] +
+Comments on passages, replies and tasks
+* xref:export.adoc[Export] +
+PDF and HTML from the same source
+* xref:themes.adoc[PDF themes] +
+Your own colours, fonts and margins
+* xref:git.adoc[Git] +
+Pull, commit and push without leaving the editor
+* xref:assistants.adoc[AI assistants] +
+Suggestions from your assistant, for you to accept or reject
+* xref:self-host.adoc[Running it] +
+Docker Compose on a server you control
+
+[.status-line]
+AsciiDoCollab has not reached 1.0 yet. The xref:status.adoc[status page] says what you can use today and what to expect.

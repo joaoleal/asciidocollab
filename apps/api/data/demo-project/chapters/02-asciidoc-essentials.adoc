@@ -21,15 +21,15 @@ section above it in the outline and the table of contents.
 === Inline formatting
 
 You can make text *bold*, _italic_, and `monospaced`. Combine them for
-*_bold italic_*. Mark a phrase with #a highlight#, raise text with H~2~O
-(subscript) or E = mc^2^ (superscript). Because `:experimental:` is enabled in
+*_bold italic_*. Mark a phrase with #a highlight#, lower text, as in H~2~O
+(subscript), or raise it, as in E = mc^2^ (superscript). Because `:experimental:` is enabled in
 the document header, you can also render UI keys and buttons: press
-kbd:[Ctrl+F] to search the open file, or click the btn:[Export] button. Menu
-paths render too, e.g. menu:File[Export > PDF].
+kbd:[Ctrl+F] to search the open file, or click the btn:[Export to PDF] button.
+Menu paths render too, e.g. menu:Git[History].
 
 NOTE: There is no *Save* command in {product-name}. Your edits are saved
-continuously and shared with collaborators in real time as you type — kbd:[Ctrl+S]
-does nothing here. See <<collaborating>> for how that works.
+continuously and shared with collaborators in real time as you type. kbd:[Ctrl+S]
+only opens your browser's own dialog for saving a web page. See <<collaborating>> for how that works.
 
 TIP: Wrap literal file names like `index.adoc` and any markup you want shown
 verbatim in backticks, so readers can tell prose from live formatting at a glance.
@@ -117,8 +117,9 @@ ____
 A shorter inline-style quote works too:
 
 "Plain text outlives every proprietary format."
+-- A technical writer
 
-Sidebars set tangential material apart with `****` delimiters:
+Sidebars set tangential material apart with `+****+` delimiters:
 
 .Why plain text?
 ****

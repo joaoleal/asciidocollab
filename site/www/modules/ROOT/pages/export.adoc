@@ -1,0 +1,45 @@
+= Export
+:description: Export a document to PDF or HTML from your browser, with your own look.
+
+[.lead]
+Turn your document into a PDF to print and send, or into HTML to publish and read on a screen. Both come from the same source, with one click each.
+
+video::{media}/export.mp4[poster={media}/export.jpg,width=1280,height=800]
+
+== A PDF for print and email
+
+The PDF has a cover, a table of contents and page numbers, along with your images, citations, diagrams and formulas. It is made by Asciidoctor PDF, the converter you would run on the command line, inside your browser. Your document is not uploaded to be converted.
+
+image::export-pdf.webp["Three pages of an exported PDF: the cover, a page with text and a page with formulas.",1113,516]
+
+== HTML for the web
+
+An HTML export is one file with everything inside it: images, diagrams, formulas and styling. Send it to someone and it opens in any browser, even offline.
+
+If you are putting it on a website, export a zip instead. It keeps the images and the stylesheet as separate files.
+
+image::export-html.webp["The exported HTML file open in a browser, with its table of contents and a diagram.",1000,620]
+
+The project's settings hold the format, the style and whether the page is light, dark or follows the reader's system.
+
+image::export-html-settings.webp["The HTML Export settings: one self-contained file, or a zip with a separate assets folder.",940,728]
+
+== See the pages before you export
+
+Switch the preview to PDF and it shows the real pages while you write, so you can fix a badly placed page break on the spot.
+
+image::export-preview.webp["The source of a chapter on the left and its PDF pages on the right.",1280,800]
+
+The colours, fonts and margins come from a theme. xref:themes.adoc[Make your own] in the editor.
+
+== Add what your documents need
+
+Some documents need numbered paragraphs, a licence page, a list of figures, or a landscape page for a wide table. Turn on the ones you want in the project's settings.
+
+image::export-extensions.webp["The PDF Extensions settings, a list of options with a description of each.",940,700]
+
+.Limits today
+****
+* The first PDF export downloads the PDF engine to your browser, so it takes longer than the ones after it.
+* PDF extensions beyond the bundled ones are added by the server's administrator, not from inside a project.
+****

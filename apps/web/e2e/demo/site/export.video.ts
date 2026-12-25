@@ -1,0 +1,129 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { CAST, PROJECT_NAME, backstage, prepareCast, sessionOf, stageProject } from './cast';
+import { readerFor } from './pdf-reader';
+import { Clip, VIDEO_ROOT, type Layout } from './recorder';
+import { dressPreview, openFile, pdfArea, previewSettled, select, turnTo } from './stage';
+
+const CHAPTER = '05-formulas.adoc';
+const HEADING = 'Writing formulas';
+const NEW_HEADING = 'Formulas in your text';
+
+test('export', async ({ browser }) => {
+  test.setTimeout(400_000);
+  await prepareCast(browser);
+  const owner = await backstage(browser, CAST.anaRita);
+  const projectId = await stageProject(owner, []);
+  await owner.context().close();
+  const url = `/dashboard/projects/${projectId}`;
+
+  const clip = new Clip('export');
+  const ana = await clip.addActor(browser, 'Ana Rita', sessionOf(CAST.anaRita), url);
+  const { page } = ana;
+  const openChapter = async (heading: string): Promise<void> => {
+    await page.goto(url);
+    await openFile(page, CHAPTER, heading);
+  };
+  await openChapter(HEADING);
+  await dressPreview(page);
+  await page.waitForTimeout(3000);
+
+  const only: Layout = { kind: 'single', actor: 'Ana Rita' };
+  await clip.start();
+
+  await clip.step('s1', only, async () => {
+    const download = page.waitForEvent('download', { timeout: 120_000 });
+    await ana.click(page.getByRole('button', { name: /export to pdf/i }));
+    await page.waitForTimeout(700);
+    await clip.cut(async () => {
+      const pdf = path.join(VIDEO_ROOT, 'build/guide.pdf');
+      const exported = await download;
+      await exported.saveAs(pdf);
+      await page.goto(readerFor(pdf, PROJECT_NAME));
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(800);
+    });
+    await page.waitForTimeout(700);
+    for (const number of [5, 12, 22]) {
+      const thumbnail = page.getByRole('link', { name: `Page ${number}`, exact: true });
+      await thumbnail.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+      await page.waitForTimeout(700);
+      await ana.click(thumbnail);
+      await page.waitForTimeout(900);
+    }
+    await ana.glide({ x: 760, y: 480 });
+    for (let turn = 0; turn < 50; turn++) {
+      await page.mouse.wheel(0, 14);
+      await page.waitForTimeout(24);
+    }
+    await page.waitForTimeout(900);
+  });
+  await clip.cut(async () => {
+    await openChapter(HEADING);
+    await page.waitForTimeout(2500);
+  });
+
+  await clip.step('s2', only, async () => {
+    const download = page.waitForEvent('download', { timeout: 120_000 });
+    await ana.click(page.getByRole('button', { name: /export to html/i }));
+    await page.waitForTimeout(700);
+    await clip.cut(async () => {
+      const html = path.join(VIDEO_ROOT, 'build/guide.html');
+      const exported = await download;
+      await exported.saveAs(html);
+      await page.goto(pathToFileURL(html).href);
+      await page.waitForLoadState('load');
+      await page.waitForTimeout(800);
+    });
+    await page.waitForTimeout(1500);
+    await ana.click(page.getByRole('link', { name: /How a document is converted/ }).first());
+    await page.waitForTimeout(700);
+    await ana.glide({ x: 760, y: 480 });
+    for (let turn = 0; turn < 60; turn++) {
+      await page.mouse.wheel(0, 14);
+      await page.waitForTimeout(24);
+    }
+    await page.waitForTimeout(900);
+  });
+  await clip.cut(async () => {
+    await openChapter(HEADING);
+    await page.getByTestId('preview-mode-pdf').click();
+    // The preview stays on the chapter's first page while its title is typed.
+    await page.getByRole('button', { name: 'disable scroll sync' }).click();
+    await previewSettled(page);
+    await turnTo(page, 21);
+  });
+
+  await clip.step('s3', only, async () => {
+    await select(ana, `== ${HEADING}`, HEADING);
+    await page.waitForTimeout(300);
+    await ana.type(NEW_HEADING);
+    await clip.cut(() => previewSettled(page));
+    await ana.focusOn(await pdfArea(page), () => page.waitForTimeout(1500));
+  });
+
+  await clip.cut(async () => {
+    await page.goto(`${url}/settings?section=extensions`);
+    const option = page.getByRole('checkbox', { name: /Paragraph numbering/ });
+    await option.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(800);
+  });
+
+  await clip.step('s4', only, async () => {
+    const option = page.getByRole('checkbox', { name: /Paragraph numbering/ });
+    await ana.click(option);
+    await expect(option).toBeChecked();
+    await ana.click(page.getByRole('button', { name: 'Save extensions' }));
+    await page.waitForTimeout(700);
+    await clip.cut(async () => {
+      await openChapter(NEW_HEADING);
+      await page.getByTestId('preview-mode-pdf').click();
+      await previewSettled(page);
+      // The numbers take room, so the chapter starts one page later.
+      await turnTo(page, 22);
+    });
+    await ana.focusOn(await pdfArea(page), () => page.waitForTimeout(2600));
+  });
+  await clip.finish();
+});

@@ -10,21 +10,21 @@ Everything Docker-related lives in this folder:
 | `Dockerfile`                  | Multi-stage build; one image per service                              |
 | `Caddyfile`                   | Edge proxy: TLS, security headers, path routing                       |
 | `generate-secrets.sh`         | Generates `docker/.env` and the internal mTLS PKI                     |
+| `build-pdf-engine.sh`         | Builds the PDF engine the web image serves                            |
+| `backup.sh`, `restore.sh`     | Back up an installation, and put one back                             |
 | `git-worker-egress-policy.md` | Network-layer egress allowlist for the git-worker container           |
-
----
 
 ## 1. Requirements
 
 - A host with Docker Engine 24+ and the Compose v2 plugin.
-- A domain name with an A/AAAA record pointing at the host — or a fixed IP /
-  LAN hostname, see [Deploying without a domain](#deploying-without-a-domain).
+- A domain name with an A/AAAA record pointing at the host. A fixed IP or a
+  LAN hostname also works: see [Deploying without a domain](#deploying-without-a-domain).
 - Inbound TCP **80** and **443** open. With a public domain, port 80 is required
-  for certificate issuance, not just for the HTTPS redirect.
-- An SMTP account. **Email is not optional**: account verification, invitations
+  for certificate issuance as well as for the HTTPS redirect.
+- An SMTP account. Email is required: account verification, invitations
   and password resets all depend on it, and the api refuses to start without a
   sender address.
-- Roughly 4 GB RAM and 10 GB disk to start. Project storage grows with use.
+- Roughly 4 GB RAM and 15 GB disk to start, most of it for building the images. Project storage grows with use.
 
 ## 2. Deploy
 
@@ -36,11 +36,16 @@ cd asciidocollab
 # Both are gitignored. Safe to re-run; it will not overwrite existing files.
 ./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
 
-# Add your SMTP details — the only values you must fill in by hand.
+# Add your SMTP details, the only values you must fill in by hand.
 $EDITOR docker/.env
+
+# Builds the PDF engine, in Docker: 15-25 minutes the first time.
+./docker/build-pdf-engine.sh
 
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
+
+Without the engine the stack still starts, but nobody can export or preview a PDF.
 
 Caddy obtains a certificate on first start; the first request may take a few
 seconds. Watch progress with:
@@ -55,19 +60,19 @@ before the instance is reachable by anyone else.
 
 ### Deploying without a domain
 
-You can deploy to a bare IP or a LAN hostname — useful for an internal trial or
-an air-gapped network. Give the generator the address instead of a domain:
+You can deploy to a bare IP or a LAN hostname, for an internal trial or an
+air-gapped network. Give the generator the address instead of a domain:
 
 ```bash
 ./docker/generate-secrets.sh --domain 192.168.1.10
+./docker/build-pdf-engine.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
 Let's Encrypt cannot issue a certificate for an IP or a name that does not
 resolve publicly, so the stack uses a self-signed certificate from Caddy's own
 certificate authority instead. Everything else works the same, and traffic is
-still encrypted — but browsers will show a warning until that authority is
-trusted.
+still encrypted, but browsers show a warning until that authority is trusted.
 
 To remove the warning, install Caddy's root certificate on the machines that
 will use the instance:
@@ -81,9 +86,9 @@ Then add `asciidocollab-root.crt` to the system or browser trust store. Without
 this, users must click through a certificate warning on every new browser
 profile.
 
-Two things to know:
+If the address can change:
 
-- **Changing the address later** needs no rebuild: run
+- **Changing it later** needs no rebuild: run
   `./docker/generate-secrets.sh --domain <new address>`, which keeps the existing secrets, then
   `docker compose -f docker/docker-compose.prod.yml up -d`.
 - **Use a fixed address.** If the host's IP is assigned by DHCP and changes, the
@@ -92,7 +97,7 @@ Two things to know:
 
 ### What is configured automatically
 
-You provide a domain and SMTP credentials. Everything else is derived:
+You provide a domain and SMTP credentials. The scripts and the stack do the rest:
 
 - Postgres password, session secret, session encryption key, the key that
   encrypts stored repository tokens, and the secrets the services share with each
@@ -152,17 +157,17 @@ or their own Bitbucket Data Center server with an access token. To change someth
 add it to `docker/.env` and run `docker compose -f docker/docker-compose.prod.yml up -d`.
 `generate-secrets.sh` keeps these lines when it runs again.
 
-| Variable | Default | What it does |
-|---|---|---|
-| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS` | `github.com,gitlab.com,bitbucket.org` | Hosts repositories may be on |
-| `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS` | empty | Allowlisted hosts that may be on your private network, like a self-managed `gitlab.internal` at `10.0.12.7`. Add each to the allowlist too |
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS` | `enabled` | `disabled` stops users from naming their own Bitbucket Data Center server |
-| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS` | empty | Networks such a server may never be in, like `10.0.5.0/24` |
-| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH` | empty | For servers with a certificate from your own CA: put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>` |
-| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL` | empty | Set it to `https://<your domain>` to have providers announce pushes. The provider must be able to reach that address. When empty, the worker checks for new commits itself |
-| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB` | `500` | Largest repository that can be imported |
-| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES` | `10485760` | Files from this size on are stored with Git LFS |
-| `ASCIIDOCOLLAB_GIT_OAUTH_<PROVIDER>_CLIENT_ID`, `..._CLIENT_SECRET` | empty | Adds "connect with" sign-in for `GITHUB`, `GITLAB` or `BITBUCKET`. Register `https://<your domain>/api/git/oauth/<provider>/callback` as the redirect URL, with the provider in lower case |
+| Variable                                                            | Default                               | What it does                                                                                                                                                                               |
+|---------------------------------------------------------------------|---------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`                            | `github.com,gitlab.com,bitbucket.org` | Hosts repositories may be on                                                                                                                                                               |
+| `ASCIIDOCOLLAB_GIT_INTERNAL_HOSTS`                                  | empty                                 | Allowlisted hosts that may be on your private network, like a self-managed `gitlab.internal` at `10.0.12.7`. Add each to the allowlist too                                                 |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS`                         | `enabled`                             | `disabled` stops users from naming their own Bitbucket Data Center server                                                                                                                  |
+| `ASCIIDOCOLLAB_GIT_USER_DATACENTER_DENY_CIDRS`                      | empty                                 | Networks such a server may never be in, like `10.0.5.0/24`                                                                                                                                 |
+| `ASCIIDOCOLLAB_GIT_CA_BUNDLE_PATH`                                  | empty                                 | For servers with a certificate from your own CA: put the PEM file in `docker/git-ca/` and set `/run/git-ca/<file>`                                                                         |
+| `ASCIIDOCOLLAB_GIT_WEBHOOK_PUBLIC_BASE_URL`                         | empty                                 | Set it to `https://<your domain>` to have providers announce pushes. The provider must be able to reach that address. When empty, the worker checks for new commits itself                 |
+| `ASCIIDOCOLLAB_GIT_MAX_REPO_SIZE_MB`                                | `500`                                 | Largest repository that can be imported                                                                                                                                                    |
+| `ASCIIDOCOLLAB_GIT_LFS_THRESHOLD_BYTES`                             | `10485760`                            | Files from this size on are stored with Git LFS                                                                                                                                            |
+| `ASCIIDOCOLLAB_GIT_OAUTH_<PROVIDER>_CLIENT_ID`, `..._CLIENT_SECRET` | empty                                 | Adds "connect with" sign-in for `GITHUB`, `GITLAB` or `BITBUCKET`. Register `https://<your domain>/api/git/oauth/<provider>/callback` as the redirect URL, with the provider in lower case |
 
 Every other git setting (the worker identity, concurrency, refresh intervals, OAuth scopes and
 endpoints, proxy variables, ...) reaches its container the same way: add it to `docker/.env`. The
@@ -178,7 +183,7 @@ ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_AUTHORIZE_URL=https://gitlab.internal/oauth/autho
 ASCIIDOCOLLAB_GIT_OAUTH_GITLAB_TOKEN_URL=https://gitlab.internal/oauth/token
 ```
 
-Two things to know before connecting a self-hosted server:
+Before connecting a self-hosted server:
 
 - A self-hosted GitLab or GitHub Enterprise server must be on
   `ASCIIDOCOLLAB_GIT_EGRESS_ALLOWED_HOSTS`. If it is only on your private network (`10.0.0.5`), list
@@ -218,22 +223,22 @@ with no route off the host. The git-worker is the only service that contacts the
 git providers, over a network of its own.
 
 Everything is served from one origin, so session cookies stay first-party and
-CORS never enters the picture:
+CORS is not involved:
 
-| Path                                                         | Service            |
-|--------------------------------------------------------------|--------------------|
-| `/collab*`                                                   | collab (WebSocket) |
-| `/api*`, `/auth*`, `/admin*`, `/projects*`                   | api                |
-| `/oauth*`, `/.well-known/oauth-*` (assistants signing in)    | api                |
-| `/mcp*` (MCP assistants)                                     | mcp                |
-| everything else, including `/agent-consent`                  | web                |
+| Path                                                      | Service            |
+|-----------------------------------------------------------|--------------------|
+| `/collab*`                                                | collab (WebSocket) |
+| `/api*`, `/auth*`, `/admin*`, `/projects*`                | api                |
+| `/oauth*`, `/.well-known/oauth-*` (assistants signing in) | api                |
+| `/mcp*` (MCP assistants)                                  | mcp                |
+| everything else, including `/agent-consent`               | web                |
 
 The api also serves `/agent/v1` and `/internal/agent/exchange`, for the MCP server
 alone. The edge has no route to either, so from outside both end at the web app's
 404 page.
 
-If you add a top-level Next.js route, check it against the API prefixes above —
-an overlap would be shadowed by the api.
+If you add a top-level Next.js route, check it against the API prefixes above:
+the api would shadow an overlap.
 
 ### mTLS between the services
 
@@ -327,58 +332,109 @@ docker compose -f docker/docker-compose.prod.yml up -d postgres
 docker compose -f docker/docker-compose.prod.yml up -d api collab git-worker
 ```
 
-There is no flag that regenerates everything at once — rotating the wrong
-secret silently is how a working deployment gets locked out of its own database.
+`--rotate all` rotates everything above, the database password included, so it needs
+the stack running too. Recreate the services afterwards with
+`docker compose -f docker/docker-compose.prod.yml up -d`.
 
 ## 4. Operations
 
 ### Backups
 
-Back up the volumes **together**. They reference each other: the database holds
-project metadata, `project_storage` the file contents and git history, and
-`git_worker_data` the pulls that still wait for conflicts to be resolved. A restore
-from different points in time will be inconsistent. Keep a copy of `docker/.env` as
-well, in a safe place: without its git encryption key the stored repository tokens in
-the database backup cannot be read.
-
 ```bash
-# Database
-docker compose -f docker/docker-compose.prod.yml exec -T postgres \
-  pg_dump -U asciidocollab -Fc asciidocollab > backup-$(date +%F).dump
-
-# Project files
-docker run --rm -v asciidocollab-prod_project_storage:/data:ro \
-  -v "$PWD":/backup alpine tar czf /backup/storage-$(date +%F).tar.gz -C /data .
-
-# Unfinished conflict resolutions
-docker run --rm -v asciidocollab-prod_git_worker_data:/data:ro \
-  -v "$PWD":/backup alpine tar czf /backup/git-worker-$(date +%F).tar.gz -C /data conflicts
+./docker/backup.sh                 # into docker/backups/<date and time>/
+./docker/backup.sh /mnt/backup     # or into a folder of your choice
 ```
 
-Restore:
+The folder it makes holds everything a restore needs, and `SHA256SUMS` with their checksums:
+
+| Part            | File                   | What is in it                                                                                                       |
+|-----------------|------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `database`      | `database.dump`        | Users, projects, comments and settings. Compressed with zstd                                                        |
+| `project-files` | `project-files.tar.gz` | The files of every project, with their git history                                                                  |
+| `git-conflicts` | `git-conflicts.tar.gz` | Pulls and branch switches that wait for a conflict to be resolved                                                   |
+| `admin-files`   | `admin-files.tar.gz`   | The CA certificates and PDF extensions you put in `docker/git-ca/` and `docker/pdf-extensions/`                     |
+| `env`           | `env`                  | A copy of `docker/.env`. Without its git encryption key, the stored repository tokens in the database can't be read |
+
+To back up only some parts, name them, or name the ones to leave out:
 
 ```bash
-docker compose -f docker/docker-compose.prod.yml stop api collab git-worker
-docker compose -f docker/docker-compose.prod.yml exec -T postgres \
-  pg_restore -U asciidocollab -d asciidocollab --clean --if-exists < backup-YYYY-MM-DD.dump
-docker run --rm -v asciidocollab-prod_project_storage:/data \
-  -v "$PWD":/backup alpine sh -c "rm -rf /data/* && tar xzf /backup/storage-YYYY-MM-DD.tar.gz -C /data"
-docker run --rm -v asciidocollab-prod_git_worker_data:/data \
-  -v "$PWD":/backup alpine sh -c "rm -rf /data/conflicts && tar xzf /backup/git-worker-YYYY-MM-DD.tar.gz -C /data"
-docker compose -f docker/docker-compose.prod.yml start api collab git-worker
+./docker/backup.sh --only database,env
+./docker/backup.sh --skip env /mnt/backup
 ```
 
-A backup you have never restored is a guess. Test the restore path.
+The database and the files refer to each other, so the script stops `api`, `collab` and `git-worker`
+while it copies `project-files` or `git-conflicts`, and starts them again. Nobody can edit during that
+time. A backup of the other parts stops nothing. Run a full backup when few people are working, for
+example every night from cron:
+
+```cron
+15 3 * * * /srv/asciidocollab/docker/backup.sh /mnt/backup
+```
+
+**A backup with `env` holds every secret of the installation.** Only the user who ran the script can
+read it. Copy it to another machine, somewhere as safe as `docker/.env`. The script never deletes old
+backups.
+
+To go back to a backup:
+
+```bash
+./docker/restore.sh /mnt/backup/2026-12-24-031500
+```
+
+This **replaces** the database and all project files with those in the backup, so what was written since
+is lost. It also puts back your CA certificates and PDF extensions, and leaves other files in those
+folders alone. It never changes `docker/.env`.
+
+A restore covers every part the backup holds. To restore only some of them:
+
+```bash
+./docker/restore.sh --only project-files,git-conflicts /mnt/backup/2026-12-24-031500
+./docker/restore.sh --skip admin-files /mnt/backup/2026-12-24-031500
+```
+
+The other parts stay as they are now. The database and the files refer to each other, so restoring one
+without the other can leave them inconsistent; the script says so before it asks.
+
+The script asks before it starts. It refuses a damaged backup, and one whose git encryption key differs
+from the one in `docker/.env`. If a restore fails, `api`, `collab` and `git-worker` stay stopped: fix the
+cause and run it again.
+
+Only one backup or restore runs at a time; a second one stops with an error. So a nightly backup that
+starts during a restore is not made.
+
+Try a restore on another machine before you need one.
+
+#### Moving to a new server
+
+Clone the repository there and restore a backup that has `env`, `database` and `project-files`:
+
+```bash
+git clone <this repository>
+cd asciidocollab
+./docker/restore.sh /mnt/backup/2026-12-24-031500
+```
+
+Without a `docker/.env`, the script sets up a production installation before it restores the data. It
+creates `docker/.env` from the backup, and `docker/pki/`. Then it builds the images, with the PDF engine in
+the web image, because no ready-made images are published yet. It lists these steps first, with the address
+the installation will have, and starts only after you type `set up`. In a script of your own, `--yes` does
+that only together with `--new-server`.
+
+If the setup fails, fix the cause and run the same command again: it goes on with the setup. The site can't
+be reached until everything is restored. If only the last step fails, starting the services, the script says
+so. Then start them with `docker compose ... up -d` and don't restore again.
+
+Stop the old installation first: both would use the same address and email account.
 
 ### Upgrading
 
 ```bash
+./docker/backup.sh
 git pull
 ./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
+./docker/build-pdf-engine.sh    # ends at once unless the engine changed
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
-
-**Take a database backup first**, as with any schema change.
 
 `docker compose` stops with `run ./docker/generate-secrets.sh again to add it` when the new version needs a
 secret your `docker/.env` does not have. The script also drops `ASCIIDOCOLLAB_AGENT_NONCE_SECRET`, which nothing
@@ -386,9 +442,8 @@ reads any more.
 
 The `migrate` job runs `prisma migrate deploy`, which applies the reviewed,
 version-controlled migrations in `packages/db/prisma/migrations/`. It never
-computes a schema diff of its own, so it cannot silently drop a column to make
-the database match the schema file, and it is idempotent — already-applied
-migrations are skipped.
+computes a schema diff of its own, so it cannot drop a column to make
+the database match the schema file. It skips migrations that are already applied.
 
 #### Upgrading an instance first deployed with `db push`
 
@@ -405,6 +460,8 @@ docker compose -f docker/docker-compose.prod.yml run --rm --entrypoint sh migrat
 That records the baseline migration as already applied without running its SQL.
 Subsequent upgrades then work normally. A fresh install needs none of this.
 
+### Changing the domain
+
 The web image works on any domain, because the browser calls the API and the
 collaboration server on the address of the page it has open. To change the domain,
 run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
@@ -418,7 +475,7 @@ docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
 Schema changes do not roll back automatically. If the release changed the schema,
-restore the database from backup.
+also restore the backup you took before the upgrade, with `./docker/restore.sh`.
 
 ### Logs and status
 
@@ -434,12 +491,11 @@ Logs are JSON-file with rotation at 10 MB × 5 per container.
 **`collab` exits immediately with a storage error.** It verifies at startup that
 it shares a filesystem root with the api. Both must mount `project_storage` at
 exactly `/data/storage`. If they diverge, edits are written to two different
-places and silently overwrite each other — which is why this is a hard failure
-rather than a warning.
+places and overwrite each other, so `collab` refuses to start.
 
 **`api` exits with `ASCIIDOCOLLAB_AUTH_EMAIL_FROM is required`.** Set it in
-`docker/.env`. This is intentional fail-fast behaviour: without email, users
-cannot verify accounts or reset passwords.
+`docker/.env`. The api refuses to start without it, because users could not
+verify accounts or reset passwords.
 
 **Certificate issuance fails.** Confirm DNS resolves to this host and that port
 80 is reachable from the internet. Let's Encrypt rate-limits failures, so fix
@@ -447,20 +503,23 @@ DNS before retrying repeatedly. The `caddy_data` volume must persist across
 redeploys or every deploy re-issues.
 
 **WebSocket connections are rejected.** `ASCIIDOCOLLAB_API_FRONTEND_URL`
-must match the origin the browser actually uses. It is derived from `ADC_DOMAIN`,
+must match the origin the browser uses. It is derived from `ADC_DOMAIN`,
 so a mismatch usually means the domain changed in `docker/.env` without
 recreating the containers (`up -d`).
 
-**`migrate` fails with a data-loss warning.** Working as designed — see
-"Upgrading" above.
+**`migrate` fails with `P3005`, "The database schema is not empty".** The database was
+first created with `db push`. Baseline it once, as described in
+[Upgrading an instance first deployed with `db push`](#upgrading-an-instance-first-deployed-with-db-push).
 
 ## 6. Security
 
 ### What you have to protect
 
 `docker/.env` and `docker/pki/` hold every secret in the deployment. Anyone who
-can read them owns the instance. Both are gitignored — including the timestamped
-backups that rotation creates — and are never copied into an image.
+can read them controls the instance, and the same goes for the backups `backup.sh` makes. They, the
+backups in `docker/backups/` and the timestamped copies that rotation creates are gitignored and never
+copied into an image. That does not cover a backup in another folder of the checkout, so choose one
+outside it.
 
 `docker/pki/ca.key` is the most sensitive file: it can mint certificates the
 services will trust. No container ever needs it and none gets it: each
@@ -472,7 +531,7 @@ It stays readable only by you.
 - Only the reverse proxy is reachable from outside. The database publishes no
   port at all, and sits on a network with no route off the host.
 - The API, the collaboration server and the git worker authenticate each other with
-  mutual TLS, so no internal endpoint is usable by anything else on the host — including a
+  mutual TLS, so nothing else on the host can use an internal endpoint, not even a
   compromised web container. The MCP server uses none of those channels and holds no key;
   it proves itself with a shared secret, over plain HTTP on the `edge` network.
 - HTTPS is obtained and renewed automatically, HTTP is redirected, and responses
@@ -486,8 +545,7 @@ It stays readable only by you.
 - Containers run as an unprivileged user with a read-only filesystem, no extra
   Linux capabilities, no ability to gain privileges, and CPU, memory and process
   limits. Nothing has access to the Docker socket.
-- Base images are pinned by digest, so a rebuild cannot silently pull different
-  content.
+- Base images are pinned by digest, so a rebuild cannot pull different content.
 
 ### Administering the database
 
@@ -497,33 +555,32 @@ Do not publish the Postgres port. Connect through the running container instead:
 docker compose -f docker/docker-compose.prod.yml exec postgres psql -U asciidocollab
 ```
 
-### Limits worth knowing before you deploy
+### Known limits
 
 - **Script execution is not locked down.** The content-security policy restricts
   where images, fonts, styles and network connections may come from, and forbids
-  framing the site — but it still permits inline and dynamically-evaluated
-  scripts, because Next.js and the chart renderer require them. It reduces the
-  blast radius of an injection; it does not eliminate it.
+  framing the site. It still permits inline and dynamically evaluated scripts,
+  because Next.js and the chart renderer require them, so it limits what an
+  injected script can reach but does not stop it from running.
 - **Secrets are passed as environment variables**, so anyone who can talk to the
-  Docker daemon on the host can read them. That is already equivalent to root on
-  that machine, so treat host access as the real boundary.
+  Docker daemon on the host can read them. Access to the daemon already equals root on
+  that machine, so control who can log in to the host.
 - **One instance of each service, on one host.** No replication or failover, and
-  the collaboration server keeps open documents in memory, so it cannot simply be
-  scaled to multiple replicas. A second git worker needs an
+  the collaboration server keeps open documents in memory, so it cannot be
+  scaled to several replicas. A second git worker needs an
   `ASCIIDOCOLLAB_GIT_WORKER_ID` of its own and is never a replica of the first (see
-  [Several git workers](../CONFIGURATION.md#several-git-workers)). Backups are not shipped off-host, and there is no
-  log aggregation or metrics — connect those to your own infrastructure.
+  [Several git workers](../CONFIGURATION.md#several-git-workers)). Nothing copies backups off the host, and there is no
+  log aggregation or metrics. Connect your own.
 - **Upgrades apply database migrations automatically.** Take a backup first; see
   [Upgrading](#upgrading).
-
 - **Saving through the editor's REST path is last-writer-wins between people.** When a file is edited without a
   collaboration session (the editor's legacy mode), a save replaces the whole text with no version check, so of two
-  people saving the same file the later one wins. This predates the agent interface and is out of its scope; viewers
+  people saving the same file the later one wins. Viewers
   are refused and every save is in the audit log. Agents never write this way.
 
 #### LLM agents and MCP
 
-These are accepted trade-offs of the agent interface, not defects waiting for a fix.
+We accepted these trade-offs when we built the agent interface.
 
 - **Revocation reaches streams on other api replicas within 30 seconds.** Revoking or pausing a grant, removing a
   member, switching a project's agents off or the instance's setting closes the agent's event streams at once on the
@@ -538,7 +595,7 @@ These are accepted trade-offs of the agent interface, not defects waiting for a 
   before it is applied, then sent to `collab`. A role downgrade or revocation that commits during that one call (at
   most 5 seconds; `collab` drops work whose deadline passed) does not stop the write already on its way.
 - **Prompt injection is not prevented.** File text and comments reach agents marked as untrusted text written by
-  people, but nothing makes an agent obey that marking. The defence is structural: an agent never exceeds its user's
+  people, but nothing makes an agent obey that marking. Instead, limits outside the agent hold: an agent never exceeds its user's
   current role, owners choose what agents may do per project, changes go through review unless the owners decide
   otherwise and the project has git history to return to, large deletions wait for a person, and daily quotas and the
   audit log bound and record what an agent does.

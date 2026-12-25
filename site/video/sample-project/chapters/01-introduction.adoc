@@ -1,0 +1,134 @@
+[[introduction]]
+== Introduction
+
+{markup} is a way to write documents as ordinary text.
+You type the words, add a few marks for headings, lists, and notes, and a program turns the file into a web page, a PDF, or a book.
+
+The source stays readable without that program.
+A heading looks like a heading, and a list looks like a list.
+You need no special software to write it.
+
+This chapter explains who the guide is for, how it is organised, and the conventions it uses.
+
+[[audience]]
+=== Who this guide is for
+
+This guide is written for people who write things that others rely on:
+
+* technical writers who look after the manuals of a product;
+* developers who keep the documentation next to the code;
+* authors of books, reports, and specifications;
+* teachers who write course notes with formulas and diagrams.
+
+You do not need to know another markup language.
+If you have used Markdown, much of <<first-document>> will look familiar, and <<building-blocks>> shows what {markup} adds to it.
+
+[[why-asciidoc]]
+=== Why write in {markup}
+
+A word processor stores the text and its appearance together.
+{markup} keeps them apart.
+The file says _this is a warning_, and a theme decides what a warning looks like.
+
+That has three practical results.
+
+One source, many formats::
+The same file becomes a web page, a PDF, or an e-book.
+You correct a mistake once.
+
+Changes you can compare::
+The source is text, so Git shows which sentence changed, who changed it, and when.
+
+Room to grow::
+A page can become a chapter, and chapters can become a book, without a change of tool.
+See <<long-documents>>.
+
+.A short history
+****
+Stuart Rackham published the first version of {markup} in 2002.
+It began as a shorter way to write DocBook, an XML format for technical books <<walsh1999>>.
+
+{processor}, a newer program for the same language, followed in 2013.
+Today the Eclipse Foundation hosts the work on a specification for the language.
+****
+
+[[how-organised]]
+=== How this guide is organised
+
+The chapters follow the order in which most people meet each task.
+
+<<first-document>>::
+A title, some sections, and text with emphasis and links.
+
+<<from-source-to-page>>::
+What happens between the file you write and the page people read.
+
+<<building-blocks>>::
+Lists, tables, code, images, and notes.
+
+<<formulas>>::
+Mathematics, inside a sentence and on its own line.
+
+<<long-documents>>::
+Several files, shared values, and references that stay correct.
+
+<<quick-reference>>::
+The marks used in this guide, on two pages.
+
+Read <<first-document>> first.
+The other chapters can be read when you need them.
+
+[[conventions]]
+=== Conventions
+
+Most sections show the source first and the result below it.
+
+[cols="1,2,2",options="header"]
+|===
+|Convention |Meaning |Example
+
+|`monospace`
+|Text you type exactly as shown, and file names.
+|`guide.adoc`
+
+|_Italic_
+|A term, the first time it appears in a chapter.
+|_attribute_
+
+|*Bold*
+|A word in the interface of a program, such as a button.
+|*Save*
+
+|`$` prompt
+|A command you run in a terminal.
+|`$ asciidoctor guide.adoc`
+|===
+
+Numbered markers in the code, such as <1>, point to the notes below it.
+
+==== Notes that need attention
+
+There are five kinds, and this guide uses each one for a different purpose.
+
+NOTE: A note adds detail that is useful but not required.
+{markup} files usually end in `.adoc`.
+
+TIP: A tip shows a quicker way to do something.
+Put each sentence on its own line, and Git shows changes one sentence at a time.
+
+IMPORTANT: An important notice describes something that will not work unless you do it.
+Leave a blank line between a paragraph and the list that follows it.
+
+CAUTION: A caution describes an action that can lose work.
+Save the original before you convert a document from another format.
+
+WARNING: A warning describes a serious risk.
+Do not publish a document that includes files with passwords or keys.
+
+[[getting-help]]
+=== Where to find more
+
+The full description of the language is at {language-url}.
+It covers every option of every block, while this guide keeps to the ones most documents use.
+
+To report a mistake in this guide, open an issue at {issues-url} and quote the sentence.

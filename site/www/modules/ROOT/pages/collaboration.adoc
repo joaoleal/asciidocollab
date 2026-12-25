@@ -1,0 +1,35 @@
+= Working together
+:description: Several people edit the same AsciiDoc document at the same time.
+
+[.lead]
+Several people can edit the same document at the same time, and nobody's change is lost to someone else's.
+
+video::{media}/collaboration.mp4[poster={media}/collaboration.jpg,width=1280,height=800]
+
+== See who is where
+
+Each person has a coloured cursor and an avatar. Point at a cursor to see the name. You see their selections and edits as they make them, and nobody waits for a locked file.
+
+The file list shows who has which file open, so you know where the others are before you start.
+
+image::collaboration-together.webp["Two other people's cursors and a selection in the same chapter. Avatars in the file list mark the files that are open.",745,560]
+
+== Decide who can change what
+
+Add people to a project by name or email and choose a role for each one.
+
+Viewer:: Reads the documents, the preview and the comments.
+Editor:: Writes, comments, and works with Git.
+Owner:: Does all of that, and manages the project's members and settings.
+
+You can change a role at any time. A project can have more than one owner.
+
+image::collaboration-members.webp["The Manage Members page, with a role beside each of the project's four members.",959,473]
+
+== Start from something you already have
+
+A project is a set of files and folders, like the ones on your computer. You can upload files, clone a project to begin the next edition, archive one you are done with, or download it all as a zip.
+
+== For the person who runs it
+
+An administrator invites people to the server by email or opens registration to everyone, and can review an audit log of what was done and by whom.

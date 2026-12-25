@@ -33,11 +33,11 @@ import path from 'path';
 export const DEMO_PROJECT_ID = '90017438-14d6-4395-8dca-4460324d9462';
 
 /** Display name shown in the project list and as the file-tree root folder name. */
-export const DEMO_PROJECT_NAME = 'Guided Tour — AsciidoCollab';
+export const DEMO_PROJECT_NAME = 'Guided Tour — AsciiDoCollab';
 
 /** Short description surfaced on the project card. */
 export const DEMO_PROJECT_DESCRIPTION =
-  'A read-only, hands-on tour of AsciiDoc and AsciidoCollab. Open any file to read; ' +
+  'A read-only, hands-on tour of AsciiDoc and AsciiDoCollab. Open any file to read; ' +
   'export it to PDF to see the bundled showcase theme.';
 
 /**
@@ -284,7 +284,7 @@ export const DEMO_DICTIONARY_AUTHOR_ID = '010adaac-c3a9-48fb-8872-9772315a6147';
 export const DEMO_DICTIONARY_TERMS: readonly DemoDictionaryTermSpec[] = [
   { id: 'd8ab024d-51ab-491c-9b76-b95f7b88ecce', term: 'AsciiDoc' },
   { id: '00b34e17-be36-4cbe-b1f6-7c39a45daf49', term: 'Asciidoctor' },
-  { id: '0ed7787e-ec3c-446f-bbdd-40603fcd6af2', term: 'AsciidoCollab' },
+  { id: '0ed7787e-ec3c-446f-bbdd-40603fcd6af2', term: 'AsciiDoCollab' },
 ];
 
 /**

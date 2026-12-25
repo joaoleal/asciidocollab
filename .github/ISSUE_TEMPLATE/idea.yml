@@ -1,0 +1,21 @@
+name: Idea
+description: Something you would like AsciiDoCollab to do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: Describe the work, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: If another tool does this well, tell us which one.
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or sketches
+      description: Please show it if you can, with a screenshot of the place in the app, a rough sketch, or an example from another tool. Paste it here or drag the file in. Hide private text first.

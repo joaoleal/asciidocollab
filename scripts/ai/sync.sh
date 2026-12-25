@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Regenerates every generated AI-tooling file from the versions pinned in scripts/ai/versions.env:
 # the Spec Kit skills and commands for Claude Code and OpenCode, the Spec Kit scripts and templates,
-# and the git, github, agent-context, architecture-guard and security-review extensions. It also links every skill in
-# .agents/skills into .claude/skills, then records and checks the result (scripts/ci/ai-tooling.mjs).
+# and the git, github, agent-context, architecture-guard and security-review extensions. It also installs the
+# third-party skills pinned in skills-lock.json, which git ignores, and links every skill in .agents/skills into
+# .claude/skills, then records and checks the result (scripts/ci/ai-tooling.mjs).
 #
 # Usage: scripts/ai/sync.sh [--force] [--skills]
 #   --force   regenerate everything from the pins, replacing any hand edit to a generated file
-#   --skills  also restore .agents/skills from skills-lock.json (network; fails if upstream changed)
+#   --skills  reinstall every pinned third-party skill, not only the missing ones
 #
 # Only what changed is reinstalled, because a reinstall rewrites timestamps and reorders hooks. Never
 # pass --force to a `specify` command by hand: it overwrites customized files. Customizations belong in
-# .specify/templates/overrides/ and .agents/skills/, which this script never touches.
+# .specify/templates/overrides/ and in authored skills under .agents/skills/, which this script never touches.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -24,7 +25,7 @@ for argument in "$@"; do
   case "$argument" in
     --force) FORCE=1 ;;
     --skills) RESTORE_SKILLS=1 ;;
-    -h | --help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "sync.sh: unknown argument '$argument' (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -106,9 +107,18 @@ if grep -q '^context_file: ""' "$config"; then
   sed -i 's/^context_file: ""/context_file: AGENTS.md/' "$config"
 fi
 
+# A skill's files are checked against the hash in the lock, so a changed upstream fails here. The skills
+# are reinstalled when one is missing or the lock differs from the one they were installed from, so a
+# pin bump arrives with the next run.
+INSTALLED_LOCK=.agents/.skills-lock.installed.json
+cmp -s skills-lock.json "$INSTALLED_LOCK" || RESTORE_SKILLS=1
+while read -r name; do
+  [[ -f ".agents/skills/$name/SKILL.md" ]] || RESTORE_SKILLS=1
+done < <(node -p 'Object.keys(JSON.parse(require("fs").readFileSync("skills-lock.json", "utf8")).skills).join("\n")')
 if [[ $RESTORE_SKILLS == 1 ]]; then
-  step "Restoring .agents/skills from skills-lock.json (skills ${SKILLS_CLI_VERSION})"
+  step "Installing the third-party skills from skills-lock.json (skills ${SKILLS_CLI_VERSION})"
   DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npx -y "skills@${SKILLS_CLI_VERSION}" install --frozen-lockfile -a claude-code </dev/null
+  cp skills-lock.json "$INSTALLED_LOCK"
 fi
 
 step "Linking .agents/skills into .claude/skills"

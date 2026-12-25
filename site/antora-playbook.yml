@@ -1,0 +1,44 @@
+# The project website. Build with `pnpm --filter @asciidocollab/site site:build` (not `build`, which every
+# recursive `pnpm -r build` in the gate would run); the output lands in
+# site/build/site. Videos are not in this repository: the Pages workflow downloads them from the
+# `site-media` GitHub release into build/site/_images/video (see scripts/fetch-media.sh).
+site:
+  title: AsciiDoCollab
+  # Overridden with --url by the Pages workflow, which knows the real address.
+  url: https://asciidocollab.github.io/asciidocollab
+  start_page: ROOT::index.adoc
+  robots: allow
+
+content:
+  sources:
+    # This repository, read from the working tree, so a local build shows uncommitted edits.
+    - url: ./..
+      branches: HEAD
+      start_path: site/www
+
+ui:
+  # Our own UI, kept in this repository: nothing is downloaded at build time.
+  bundle:
+    url: ./ui
+  output_dir: _
+
+asciidoc:
+  extensions:
+    - ./extensions/video-formats.js
+  attributes:
+    # Where the videos are published, inside the folder Antora gives images and videos (_images).
+    media: video
+    # The source repository, for links.
+    repo-url: https://github.com/asciidocollab/asciidocollab
+    hide-uri-scheme: ''
+    experimental: ''
+    idprefix: ''
+    idseparator: '-'
+
+runtime:
+  fetch: false
+  log:
+    failure_level: warn
+
+output:
+  dir: ./build/site

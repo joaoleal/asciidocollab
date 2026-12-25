@@ -1,0 +1,98 @@
+[appendix]
+[[quick-reference]]
+== Quick reference
+
+This appendix lists the marks used in this guide.
+The full list is at {language-url}.
+
+[[reference-text]]
+=== Text
+
+[cols="1,1",options="header"]
+|===
+|You type |You get
+
+|`+*bold*+`
+|*bold*
+
+|`+_italic_+`
+|_italic_
+
+|`+#highlight#+`
+|#highlight#
+
+|`+H~2~O+`
+|H~2~O
+
+|`+10^3^+`
+|10^3^
+
+|`+https://example.org[a link]+`
+|https://example.org[a link]
+|===
+
+[[reference-lines]]
+=== At the start of a line
+
+[cols="1,2",options="header"]
+|===
+|You type |It makes
+
+|`=`
+|The title of the document
+
+|`==`
+|A section, and one more sign for each level below it
+
+|`*`
+|An item in a plain list
+
+|`.`
+|An item in a numbered list, or a title above a block
+
+|`NOTE:`
+|A note. The other four words work the same way
+
+|`//`
+|A comment, which readers never see
+
+|`image::`
+|An image
+
+|`include::`
+|The text of another file
+|===
+
+[[reference-blocks]]
+=== Around a block
+
+[cols="1,2",options="header"]
+|===
+|Line above and below |It makes
+
+|`----`
+|Code, with its spaces kept
+
+|`====`
+|An example, or a longer note
+
+|`+****+`
+|A sidebar
+
+|`+____+`
+|A quote
+
+|`pass:[++++]`
+|A formula, when `[latexmath]` is above it
+|===
+
+[[reference-terms]]
+=== Terms
+
+Attribute:: A name for a value, defined once and used in braces.
+Block:: A part of a document that stands on its own, such as a paragraph or a table.
+Converter:: The program that writes a document in one format.
+Cross-reference:: A link to another part of the same document.
+Header:: The lines from the title to the first blank line.
+Include:: A line that brings in the text of another file.
+Theme:: A file that sets the design of a PDF.

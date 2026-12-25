@@ -1,0 +1,17 @@
+{
+  "name": "@asciidocollab/site-video",
+  "version": "1.0.0",
+  "description": "Edits the website's demo recordings into finished clips with HyperFrames.",
+  "license": "UNLICENSED",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "hyperframes": "0.10.52"
+  },
+  "scripts": {
+    "compose": "node build.mjs",
+    "preview": "HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_CACHE_DIR=${HYPERFRAMES_CACHE_DIR:-$HOME/.hyperframes-cache} hyperframes preview",
+    "check": "HYPERFRAMES_NO_TELEMETRY=1 DO_NOT_TRACK=1 HYPERFRAMES_NO_UPDATE_CHECK=1 HYPERFRAMES_SKIP_SKILLS=1 HYPERFRAMES_CACHE_DIR=${HYPERFRAMES_CACHE_DIR:-$HOME/.hyperframes-cache} hyperframes check",
+    "render": "node render.mjs"
+  }
+}

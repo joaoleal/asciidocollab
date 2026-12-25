@@ -1,0 +1,54 @@
+= Writing
+:description: Write AsciiDoc with the rendered page beside it, updated as you type.
+
+[.lead]
+Write AsciiDoc with the rendered page beside it. The preview updates as you type, so you don't run a build to see what you wrote.
+
+video::{media}/writing.mp4[poster={media}/writing.jpg,width=1280,height=800]
+
+== Find your way around
+
+Your project's files are on the left, the text you are writing is in the middle, and the finished page is on the right. Your work saves itself.
+
+The left panel also shows an outline of the whole document, including the chapters kept in other files. Select a heading to go there.
+
+image::writing-overview.webp["The editor with a chapter open. The project's files are on the left, the AsciiDoc source is in the middle and the rendered page is on the right.",1280,800]
+
+== You don't have to know the markup
+
+AsciiDoc is plain text with a few marks for headings, lists and notes. The toolbar adds those marks for you, and pointing at a button shows what it will write.
+You can also paste from a web page or a word processor, and the text arrives as AsciiDoc. Paste an image and it is added to the project.
+
+image::writing-toolbar.webp["The Insert tab of the toolbar with its Admonition menu open: note, tip, warning, important and caution.",948,330]
+
+== Pick from a list instead of remembering
+
+Start an image, an include or a cross-reference and the editor lists what your project has. The list gets shorter as you type.
+
+To check what something points to, Ctrl-click it. The editor opens the file and the line where it is defined.
+
+image::writing-completion.webp["Typing image:: in the editor opens a list of the images in the project.",948,400]
+
+== Diagrams and formulas in the text
+
+Describe a diagram in Mermaid, Graphviz or Vega and the preview draws it. Formulas work the same way. Both are text like the rest of your document, so you change them in the editor.
+
+image::writing-diagram.webp["A Mermaid diagram's source on the left and the drawn diagram on the right.",969,470]
+
+== Tables without counting pipes
+
+Put the cursor in a table and the Table tab adds, removes and moves rows and columns. It can also line up the source so it is easy to read.
+
+image::writing-table.webp["The Table tab with the cursor in a table. Its buttons add, remove and move rows and columns.",948,480]
+
+== Rename once, everywhere
+
+Rename a section's ID or an attribute, and every reference to it changes across the project. You see where it is used before you decide. Renaming or moving a file updates the references to it as well.
+
+image::writing-rename.webp["The Refactor symbol dialog listing every place in the project where a section's ID is used.",576,434]
+
+== Also in the editor
+
+* Search and replace across every file in the project.
+* Spelling in nine languages, and grammar in English, with a dictionary the project shares.
+* A choice of editor themes, text sizes and keyboard shortcuts.

@@ -1,0 +1,59 @@
+= AI assistants
+:description: Connect an AI assistant to your project. It reads what you allow and suggests changes, and you accept or reject them.
+
+[.lead]
+Let the AI assistant you already use read your project and suggest changes to it. You accept or reject each suggestion in the editor, and you decide what the assistant can reach.
+
+video::{media}/assistants.mp4[poster={media}/assistants.jpg,width=1280,height=800]
+
+== Suggestions wait in the text
+
+A suggestion is marked in the file, on the words it would change, with a card beside it that says why. Accept it, reject it, or reject it and say what was wrong, so the assistant can try again.
+
+image::assistants-suggestions.webp["Two suggestions from Claude Code in a chapter. The words to remove are struck through, the new ones are green, and each has a card with Accept and Reject.",1280,800]
+
+One list holds the suggestions for every file in the project. You can go through them one at a time, or decide on a whole group together.
+
+image::assistants-review.webp["The Waiting for review list, with two suggestions, the file and line of each, and buttons to accept or reject them.",768,566]
+
+== Choose what it may do
+
+When an assistant connects, a page opens in your browser and asks what you allow. Pick the projects, what it may do in them, and the day its access ends. You can also keep it to certain files or folders.
+
+It acts for you, so it can never do more in a project than your own role allows.
+
+image::assistants-consent.webp["The page where Ana Rita allows Claude Code to read files and suggest changes in one project, until a date.",800,930]
+
+Your account page lists the assistants you connected and what each has done. You can pause one, change its access or revoke it there.
+
+image::assistants-connected.webp["The Connected agents page, showing what Claude Code may and may not do, when its access ends, and buttons to pause or revoke it.",940,728]
+
+== Each project sets its own limits
+
+Assistants are off on a new server. After an administrator turns them on, the owners of each project choose one of three settings.
+
+Off:: No assistant can read or change the project. Every project starts here.
+Suggest only:: Assistants read and suggest, and a person decides on every change.
+Allowed:: Assistants also make the kinds of changes the owners switch on. The rest stay suggestions.
+
+When an assistant edits a file itself, its name marks the lines it is working on, and the text it changed stays marked for 30 days.
+
+Even then, a push to your Git repository waits for a person to approve it, and so does deleting a lot at once.
+
+== Ask it from a comment
+
+Mention your assistant in a comment, or give it a task, and it finds the request the next time it looks at the project. You can let the project's other editors ask it too.
+
+== Connect the one you use
+
+We have tried Claude Code, Codex, Gemini CLI, GitHub Copilot CLI and OpenCode. Choose yours on your account page and copy the command it shows. Other programs that speak the Model Context Protocol (MCP) can connect once an administrator approves them.
+
+image::assistants-connect.webp["The Connect an assistant page, with a list of programs and the command to copy for Claude Code.",940,680]
+
+.Good to know
+****
+* AsciiDoCollab doesn't come with an assistant. You bring your own, with its own account if it needs one.
+* What an assistant reads leaves your server for the company that provides it.
+* Text in your files can mislead an assistant. Read a suggestion before you accept it.
+* We wrote the assistant's answers, suggestions and changes in the video and the pictures ourselves.
+****

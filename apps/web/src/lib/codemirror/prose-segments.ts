@@ -554,7 +554,7 @@ function classify(tree: Tree | SyntaxNode, text: string, definedElsewhere: Reado
     for (let index = from; index < Math.min(to, text.length); index++) cls[index] = BOUNDARY;
   }
 
-  // Attribute entries (`:toc: left`, `:product-name: AsciidoCollab`, `:sectnums!:`, a `\`-wrapped
+  // Attribute entries (`:toc: left`, `:product-name: AsciiDoCollab`, `:sectnums!:`, a `\`-wrapped
   // value) are configuration, not writing: the name is an AsciiDoc syntax identifier and the value is
   // overwhelmingly a token, path, version, or brand word. At a block boundary they parse as
   // `AttributeEntry` and are already skipped by node.

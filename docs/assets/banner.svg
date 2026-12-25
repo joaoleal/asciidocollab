@@ -9,9 +9,9 @@
       <stop offset="0" stop-color="#12454f" stop-opacity="0.9"/>
       <stop offset="1" stop-color="#12454f" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="tile" x1="0" y1="0" x2="40" y2="40" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#1e7d8b"/>
-      <stop offset="1" stop-color="#0c3a42"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22899F"/>
+      <stop offset="1" stop-color="#15606E"/>
     </linearGradient>
   </defs>
 
@@ -19,41 +19,47 @@
   <rect width="1280" height="400" fill="url(#bg)"/>
   <rect width="1280" height="400" fill="url(#glow)"/>
 
-  <!-- wordmark -->
-  <g transform="translate(64 46)">
-    <rect width="40" height="40" rx="11" fill="url(#tile)"/>
-    <path d="M11 14h11M11 21h18M11 28h8" stroke="#8ef0fb" stroke-width="2.6" stroke-linecap="round"/>
-    <text x="54" y="28" font-size="25" font-weight="700" letter-spacing="-0.3">
-      <tspan fill="#eaf6f7">Asciido</tspan><tspan fill="#45c3d3">collab</tspan>
-    </text>
+  <!-- wordmark: the app's logo (apps/web/src/components/logo.tsx) -->
+  <g transform="translate(64 44) scale(0.44)">
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#tile)"/>
+  <rect x="2" y="2" width="96" height="96" rx="22" stroke="#fff" stroke-opacity="0.1" stroke-width="1.5"/>
+  <path d="M24 3H76Q97 3 97 24" stroke="#fff" stroke-opacity="0.16" stroke-width="2" stroke-linecap="round"/>
+  <g fill="#fff">
+    <rect x="23.5" y="29" width="26" height="9" rx="4.5"/>
+    <rect x="23.5" y="45" width="26" height="9" rx="4.5" opacity="0.78"/>
+    <rect x="23.5" y="61" width="40" height="9" rx="4.5" opacity="0.78"/>
+    <circle cx="58" cy="33.5" r="4.5"/>
+    <rect x="53.5" y="40" width="9" height="15" rx="4.5"/>
+    <circle cx="72" cy="49.5" r="4.5"/>
+    <rect x="67.5" y="56" width="9" height="15" rx="4.5"/>
   </g>
+  </g>
+  <text x="120" y="75" font-family="Urbanist, 'IBM Plex Sans', sans-serif" font-size="28" font-weight="800" letter-spacing="-0.5"><tspan fill="#eaf6f7">Asciido</tspan><tspan fill="#45c3d3">collab</tspan></text>
 
   <!-- headline -->
   <text x="64" y="188" font-size="56" font-weight="700" letter-spacing="-0.6" xml:space="preserve"><tspan fill="#eaf3f4">Collaborative </tspan><tspan fill="#45c3d3">AsciiDoc</tspan><tspan fill="#eaf3f4"> editing</tspan></text>
-  <text x="64" y="252" font-size="56" font-weight="700" letter-spacing="-0.6" fill="#eaf3f4">for teams</text>
+  <text x="64" y="264" font-size="56" font-weight="700" letter-spacing="-0.6" fill="#eaf3f4">for teams</text>
 
-  <!-- caret: Dana (after "editing") -->
+  <!-- caret: Ana Rita (after "editing") -->
   <g transform="translate(844 148)">
     <rect x="0" y="0" width="4" height="48" rx="2" fill="#e0a458"/>
     <g transform="translate(4 -26)">
-      <rect width="58" height="24" rx="6" fill="#e0a458"/>
-      <text x="29" y="16" font-size="13" font-weight="700" fill="#3a2606" text-anchor="middle">Dana</text>
+      <rect width="76" height="24" rx="6" fill="#e0a458"/>
+      <text x="38" y="16" font-size="13" font-weight="700" fill="#3a2606" text-anchor="middle">Ana Rita</text>
     </g>
   </g>
 
-  <!-- caret: You (after "teams") -->
-  <g transform="translate(318 212)">
+  <!-- caret: Peter (after "teams") -->
+  <g transform="translate(318 224)">
     <rect x="0" y="0" width="4" height="48" rx="2" fill="#f0876a"/>
     <g transform="translate(4 -26)">
       <rect width="52" height="24" rx="6" fill="#f0876a"/>
-      <text x="26" y="16" font-size="13" font-weight="700" fill="#3a1409" text-anchor="middle">You</text>
+      <text x="26" y="16" font-size="13" font-weight="700" fill="#3a1409" text-anchor="middle">Peter</text>
     </g>
   </g>
 
   <!-- subtitle -->
-  <text x="64" y="312" font-size="17" font-weight="400" fill="#93aaad" letter-spacing="0.1">
-    Write, preview, and publish technical documentation together — in real time, on your own infrastructure. No lock-in.
-  </text>
+  <text x="64" y="314" font-size="17" font-weight="400" fill="#93aaad" letter-spacing="0.1">Write, review and publish together, on your own server.</text>
 
   <!-- feature pills -->
   <g transform="translate(64 344)" font-size="13" font-weight="500">
@@ -77,9 +83,9 @@
     </g>
     <!-- Git-native -->
     <g transform="translate(488 0)">
-      <rect x="0" y="0" width="122" height="34" rx="17" fill="#183a40" fill-opacity="0.55" stroke="#2a4d54"/>
+      <rect x="0" y="0" width="108" height="34" rx="17" fill="#183a40" fill-opacity="0.55" stroke="#2a4d54"/>
       <circle cx="20" cy="17" r="4" fill="#45c3d3"/>
-      <text x="34" y="22" fill="#bfe6ec">Git-native</text>
+      <text x="34" y="22" fill="#bfe6ec">Git sync</text>
     </g>
   </g>
 </svg>

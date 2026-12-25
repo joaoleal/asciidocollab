@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+{{> head}}
+</head>
+<body class="page">
+{{> header}}
+<main class="site-main">
+  <article class="doc">
+    <h1 class="page-title">{{{page.title}}}</h1>
+    {{{page.contents}}}
+  </article>
+  {{#if page.next}}
+  <nav class="pager" aria-label="Next page">
+    {{!-- nosemgrep: generic.html-templates.security.var-in-href.var-in-href -- the address is a page of this site, written by Antora at build time --}}
+    <a href="{{{relativize page.next.url}}}">Next: {{{page.next.content}}}</a>
+  </nav>
+  {{/if}}
+</main>
+{{> footer}}
+</body>
+</html>

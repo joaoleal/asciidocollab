@@ -1,0 +1,84 @@
+name: Website
+
+# Builds the project website with Antora, adds the architecture diagrams and publishes it to GitHub
+# Pages. The videos are downloaded from the `site-media` release, so replacing one there needs a run started by hand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/architecture/**'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+# One deployment at a time. A running one is left to finish, so the site is never half published.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: Build the site
+    # A run started by hand on another branch must not publish it.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Install the site generator
+        run: pnpm install --frozen-lockfile --filter @asciidocollab/site
+
+      - name: Find the site's address
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build
+        run: pnpm --filter @asciidocollab/site site:build --url "$SITE_URL"
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+
+      - name: Build the architecture diagrams
+        run: pnpm --filter @asciidocollab/site architecture:build
+
+      - name: Download the videos
+        working-directory: site
+        run: ./scripts/fetch-media.sh build/site/_images/video
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/build/site
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
