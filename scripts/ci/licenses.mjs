@@ -8,14 +8,14 @@ import { productionPackages, unreviewed } from '../lib/third-party-licenses.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-// One entry for each production image. The migrate image runs the Prisma CLI, a dev dependency.
+// One entry for each production image. The migrate image is packages/db with its dev dependencies.
 const SHIPPED = [
   ['apps/api'],
   ['apps/collab'],
   ['apps/git-worker'],
   ['apps/mcp'],
   ['apps/web'],
-  ['packages/db', { alsoInclude: ['prisma'] }],
+  ['packages/db', { includeDev: true }],
 ];
 
 const problems = new Map();

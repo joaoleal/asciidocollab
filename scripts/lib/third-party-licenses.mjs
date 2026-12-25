@@ -7,7 +7,7 @@
 // Used by scripts/ci/licenses.mjs (the check) and apps/web/scripts/build-third-party-notices.mjs.
 
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 /** Licenses that ask for no more than keeping their notice. */
 export const APPROVED = new Set([
@@ -56,10 +56,21 @@ export const REVIEWED = {
   dompurify: { license: '(MPL-2.0 OR Apache-2.0)', terms: 'Used under the Apache License 2.0.' },
   elkjs: {
     license: 'EPL-2.0',
-    terms: 'Part of the Prisma CLI in the migrate image, unchanged. Source: https://github.com/kieler/elkjs',
+    terms: 'Comes with the Prisma CLI, unchanged. Source: https://github.com/kieler/elkjs',
   },
   khroma: { license: 'UNDECLARED', terms: 'MIT, by its license file.' },
 };
+
+/**
+ * Whether an entry is about a package: its exact name, or its beginning when the entry ends in `*`.
+ *
+ * @param {string} entry - Name in a list, such as `@img/sharp-libvips-*`.
+ * @param {string} name - Package name.
+ * @returns {boolean} True when they match.
+ */
+export function matches(entry, name) {
+  return entry.endsWith('*') ? name.startsWith(entry.slice(0, -1)) : name === entry;
+}
 
 /**
  * The review that covers a package, by exact name or by a `*` at the end of an entry.
@@ -69,7 +80,7 @@ export const REVIEWED = {
  */
 export function reviewOf(name) {
   if (Object.hasOwn(REVIEWED, name)) return REVIEWED[name];
-  const pattern = Object.keys(REVIEWED).find((key) => key.endsWith('*') && name.startsWith(key.slice(0, -1)));
+  const pattern = Object.keys(REVIEWED).find((key) => matches(key, name));
   return pattern === undefined ? undefined : REVIEWED[pattern];
 }
 
@@ -88,9 +99,13 @@ function authorOf({ author }) {
   return (name ?? '').replace(/\s*[<(].*$/, '');
 }
 
-/** Finds a dependency the way Node does: in the nearest node_modules above the package. */
+/**
+ * Finds a dependency the way Node does: in the nearest node_modules above the package. Except in
+ * .pnpm/node_modules, where pnpm links every package of the workspace, whoever needs it.
+ */
 function locate(name, from) {
   for (let directory = from; ; directory = dirname(directory)) {
+    if (basename(directory) === '.pnpm') continue;
     const candidate = join(directory, 'node_modules', name);
     if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
     if (dirname(directory) === directory) return null;
@@ -99,27 +114,29 @@ function locate(name, from) {
 
 /**
  * Walks an app's installed production dependencies, workspace packages included but not listed.
+ * Peer dependencies count when they are installed: pnpm installs them by itself, so they ship.
  *
  * @param {string} appDirectory - Directory of the app's package.json.
- * @param {{ alsoInclude?: readonly string[] }} [options] - Dev dependencies that ship all the same.
+ * @param {{ includeDev?: boolean }} [options] - `includeDev` adds the app's own dev dependencies.
  * @returns {{ name: string, version: string, license: string, author: string, directory: string }[]} Sorted by name.
  * @throws {Error} When a dependency that is not optional is not installed.
  */
-export function productionPackages(appDirectory, { alsoInclude = [] } = {}) {
+export function productionPackages(appDirectory, { includeDev = false } = {}) {
   const found = new Map();
-  const visit = (directory, extra) => {
+  const visit = (directory, withDev) => {
     const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8'));
     const key = `${manifest.name}@${manifest.version}`;
     if (found.has(key)) return;
     found.set(key, { name: manifest.name, version: manifest.version, license: declaredLicense(manifest), author: authorOf(manifest), directory });
-    const optional = manifest.optionalDependencies ?? {};
-    for (const name of [...Object.keys({ ...manifest.dependencies, ...optional }), ...extra]) {
+    const required = { ...manifest.dependencies, ...(withDev ? manifest.devDependencies : {}) };
+    const optional = { ...manifest.peerDependencies, ...manifest.optionalDependencies };
+    for (const name of Object.keys({ ...required, ...optional })) {
       const dependency = locate(name, directory);
-      if (dependency !== null) visit(dependency, []);
+      if (dependency !== null) visit(dependency, false);
       else if (!Object.hasOwn(optional, name)) throw new Error(`${key} needs ${name}, which is not installed.`);
     }
   };
-  visit(realpathSync(appDirectory), alsoInclude);
+  visit(realpathSync(appDirectory), includeDev);
   return [...found.values()]
     .filter((entry) => !entry.name.startsWith('@asciidocollab/'))
     .toSorted((a, b) => (`${a.name}@${a.version}` < `${b.name}@${b.version}` ? -1 : 1));

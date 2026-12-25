@@ -15,7 +15,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { licenseTexts, productionPackages, reviewOf, unreviewed } from '../../../scripts/lib/third-party-licenses.mjs';
+import { APPROVED, licenseTexts, matches, productionPackages, reviewOf, unreviewed } from '../../../scripts/lib/third-party-licenses.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({ options: { out: { type: 'string' } } });
@@ -26,6 +26,7 @@ const RULE = '='.repeat(80);
 /**
  * Software inside a package that the package's own license does not cover. `package` ties the entry to
  * the dependency: the build stops when it is gone, so the list cannot outlive what it describes.
+ * `readme` adds the part of the package's README that lists the licenses of what is inside it.
  */
 const EMBEDDED = [
   {
@@ -60,21 +61,48 @@ const EMBEDDED = [
       'Source: https://github.com/citation-style-language',
     texts: ['CC-BY-SA-3.0'],
   },
+  {
+    package: '@img/sharp-libvips-*',
+    title: 'libvips and the libraries built into it',
+    terms: 'GNU Lesser General Public License 3.0, and the licenses listed here. Source: https://github.com/lovell/sharp-libvips',
+    readme: true,
+    texts: ['LGPL-3.0', '../dictionaries/GPL-3.0'],
+  },
   { package: 'citeproc', title: 'License text for citeproc', terms: 'See citeproc below.', texts: ['CPAL-1.0'] },
 ];
 
-const packages = productionPackages(resolve(here, '..')).filter((entry) => !entry.name.startsWith('@types/'));
+// Types are gone after the build, and Playwright is there only because Next.js can use it in tests.
+const packages = productionPackages(resolve(here, '..')).filter(
+  (entry) => !entry.name.startsWith('@types/') && !/^(?:@playwright\/test|playwright(?:-core)?)$/.test(entry.name),
+);
 const problems = unreviewed(packages);
 if (problems.length > 0) {
   throw new Error(`${problems.join('\n')}\nReview them in scripts/lib/third-party-licenses.mjs.`);
 }
-const absent = EMBEDDED.filter((entry) => !packages.some((shipped) => shipped.name === entry.package));
+const absent = EMBEDDED.filter((entry) => !packages.some((shipped) => matches(entry.package, shipped.name)));
 if (absent.length > 0) {
   throw new Error(`No longer shipped: ${absent.map((entry) => entry.package).join(', ')}. Update EMBEDDED.`);
+}
+const withoutText = packages.filter(
+  (shipped) =>
+    !APPROVED.has(shipped.license) &&
+    !EMBEDDED.some((entry) => matches(entry.package, shipped.name)) &&
+    licenseTexts(shipped.directory).length === 0,
+);
+if (withoutText.length > 0) {
+  throw new Error(`No license text for ${withoutText.map((entry) => entry.name).join(', ')}. Add it to EMBEDDED.`);
 }
 
 const section = (title, body) => `${RULE}\n${title}\n${RULE}\n\n${body}`;
 const readEmbedded = (name) => readFileSync(resolve(embeddedDir, `${name}.txt`), 'utf8').replaceAll('\r\n', '\n').trim();
+
+/** The licensing part of the README of the package an entry is about. */
+function licensingInReadme(entry) {
+  const { directory } = packages.find((shipped) => matches(entry.package, shipped.name));
+  const licensing = /^## Licensing\n[\s\S]*/m.exec(readFileSync(resolve(directory, 'README.md'), 'utf8'))?.[0];
+  if (licensing === undefined) throw new Error(`The README of ${entry.package} no longer lists its licenses.`);
+  return licensing.replace(/^## Licensing\n+/, '').trim();
+}
 
 // Many packages share a text word for word (one author, one license), so each is printed once, under
 // all the packages it covers.
@@ -103,8 +131,8 @@ It includes the software below, which keeps its own licenses. These parts have a
                          /vendor/admonition-icons`,
   ...EMBEDDED.map((entry) =>
     section(
-      `${entry.title}, in ${entry.package}`.replace(/, in (?:citeproc|next)$/, ''),
-      [entry.terms, ...entry.texts.map(readEmbedded)].join('\n\n'),
+      `${entry.title}, in ${entry.package.replace(/-\*$/, '')}`.replace(/, in (?:citeproc|next)$/, ''),
+      [entry.terms, ...(entry.readme ? [licensingInReadme(entry)] : []), ...entry.texts.map(readEmbedded)].join('\n\n'),
     ),
   ),
   ...[...groups].map(([text, names]) => section(names.join('\n'), text)),

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -11,6 +11,7 @@ interface Manifest {
   licenses?: { type: string }[];
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
 }
 
@@ -37,7 +38,6 @@ describe('the check of the licenses that ship', () => {
       copyFileSync(path.join(REPO, file), path.join(root, file));
     }
     for (const directory of SHIPPED) write(directory, { name: `@asciidocollab/${path.basename(directory)}` });
-    install('prisma', { license: 'Apache-2.0' });
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -69,12 +69,29 @@ describe('the check of the licenses that ship', () => {
     expect(run().stderr).toContain('silent@1.0.0 is under UNDECLARED');
   });
 
-  test('ignores what is only installed for development, except the Prisma CLI of the migrate image', () => {
-    apiDependsOn({ devDependencies: { linter: '1' } });
-    install('linter', { license: 'GPL-3.0' });
+  test('ignores what is only installed for development, except in the migrate image', () => {
+    install('tool', { license: 'GPL-3.0' });
+    apiDependsOn({ devDependencies: { tool: '1' } });
     expect(run().status).toBe(0);
-    install('prisma', { license: 'GPL-3.0' });
-    expect(run().stderr).toContain('prisma@1.0.0 is under GPL-3.0');
+    write('packages/db', { name: '@asciidocollab/db', devDependencies: { tool: '1' } });
+    expect(run().stderr).toContain('tool@1.0.0 is under GPL-3.0');
+  });
+
+  test('checks the peer dependencies that are installed, and passes the ones that are not', () => {
+    apiDependsOn({ dependencies: { client: '1' } });
+    install('client', { license: 'MIT', peerDependencies: { cli: '1' } });
+    expect(run().status).toBe(0);
+    install('cli', { license: 'AGPL-3.0' });
+    expect(run().stderr).toContain('cli@1.0.0 is under AGPL-3.0');
+  });
+
+  test('does not take a package for a dependency because pnpm keeps it for another one', () => {
+    apiDependsOn({ dependencies: { client: '1' } });
+    const store = 'node_modules/.pnpm';
+    write(`${store}/client@1.0.0/node_modules/client`, { name: 'client', license: 'MIT', peerDependencies: { cli: '1' } });
+    write(`${store}/node_modules/cli`, { name: 'cli', license: 'AGPL-3.0' });
+    symlinkSync(path.join(root, store, 'client@1.0.0/node_modules/client'), path.join(root, 'node_modules/client'));
+    expect(run().status).toBe(0);
   });
 
   test('asks for a new review when a reviewed package changes its license', () => {

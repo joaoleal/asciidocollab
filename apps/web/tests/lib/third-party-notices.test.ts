@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+
+import { preProcessFile } from 'typescript';
 
 import packageJson from '../../package.json';
 
@@ -24,11 +27,26 @@ describe('the notices of the software in the web app', () => {
     expect(packageJson.scripts.prebuild).toContain('build:third-party-notices');
   });
 
-  test('name every package the app depends on', () => {
-    const names = Object.keys(packageJson.dependencies).filter(
-      (name) => !name.startsWith('@asciidocollab/') && !name.startsWith('@types/'),
-    );
-    expect(names.filter((name) => !notices.includes(`\n${name} `))).toEqual([]);
+  test('name every package that the source, the stylesheets or a copied asset uses', () => {
+    const files = execFileSync('git', ['ls-files', 'src', 'scripts/build-*.mjs'], { cwd: webRoot, encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => /\.(?:tsx?|mjs|css)$/.test(file));
+    const used = new Set<string>();
+    for (const file of files) {
+      const source = readFileSync(path.join(webRoot, file), 'utf8');
+      // A build script imports its own tools; what it resolves is what it copies.
+      const asset = file.endsWith('.css') ? /^@import ['"]([^'"]+)/gm : /require\.resolve\(['"]([^'"]+)/g;
+      const specifiers = [
+        ...[...source.matchAll(asset)].map((match) => match[1]),
+        ...(file.startsWith('src/') ? preProcessFile(source).importedFiles.map((imported) => imported.fileName) : []),
+      ];
+      for (const specifier of specifiers) {
+        const name = /^(?:@[\w-]+\/)?[\w][\w.-]*/.exec(specifier)?.[0];
+        if (name !== undefined && !isBuiltin(specifier) && !name.startsWith('@asciidocollab/')) used.add(name);
+      }
+    }
+    expect([...used]).toEqual(expect.arrayContaining(['react', 'pdfjs-dist', 'tailwindcss', 'mathjax']));
+    expect([...used].filter((name) => !notices.includes(`\n${name} `))).toEqual([]);
   });
 
   test('give the terms and the source of the packages that are not under a permissive license', () => {
@@ -36,6 +54,8 @@ describe('the notices of the software in the web app', () => {
     expect(notices).toContain('https://github.com/juris-m/citeproc-js');
     expect(notices).toContain('Eclipse Public License - v 2.0');
     expect(notices).toContain('https://github.com/lovell/sharp-libvips');
+    expect(notices).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+    expect(notices).toContain('| cairo ');
   });
 
   test('name every font the app loads', () => {

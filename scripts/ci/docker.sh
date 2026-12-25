@@ -235,8 +235,9 @@ for target in "${TARGETS[@]}"; do
     || die "The $target image does not have our LICENSE."
 done
 for notice in THIRD-PARTY-NOTICES.txt dictionaries/NOTICE.txt vendor/asciidoctor-pdf/NOTICE.txt; do
-  compose exec -T caddy wget -qO- --no-check-certificate "https://stack-check.internal/$notice" 2>/dev/null \
-    | grep -qi "license" || die "The web app does not serve /$notice."
+  # Read whole: `grep -q` stops at the first match, and pipefail would report the wget it cuts off.
+  body="$(compose exec -T caddy wget -qO- --no-check-certificate "https://stack-check.internal/$notice" 2>/dev/null || true)"
+  grep -qi "license" <<<"$body" || die "The web app does not serve /$notice."
 done
 
 step "Checking that the first user can export a PDF …"
