@@ -345,26 +345,33 @@ the stack running too. Recreate the services afterwards with
 ./docker/backup.sh /mnt/backup     # or into a folder of your choice
 ```
 
-The folder it makes holds everything a restore needs:
+The folder it makes holds everything a restore needs, and `SHA256SUMS` with their checksums:
 
-| File                   | What is in it                                                                                                       |
-|------------------------|---------------------------------------------------------------------------------------------------------------------|
-| `database.dump`        | The database: users, projects, comments and settings. Compressed with zstd                                          |
-| `project-files.tar.gz` | The files of every project, with their git history                                                                  |
-| `git-conflicts.tar.gz` | Pulls and branch switches that wait for a conflict to be resolved. Missing when there are none                      |
-| `admin-files.tar.gz`   | The CA certificates and PDF extensions you put in `docker/git-ca/` and `docker/pdf-extensions/`                     |
-| `env`                  | A copy of `docker/.env`. Without its git encryption key, the stored repository tokens in the database can't be read |
-| `SHA256SUMS`           | Checksums, compared before a restore                                                                                |
+| Part            | File                   | What is in it                                                                                                       |
+|-----------------|------------------------|---------------------------------------------------------------------------------------------------------------------|
+| `database`      | `database.dump`        | Users, projects, comments and settings. Compressed with zstd                                                        |
+| `project-files` | `project-files.tar.gz` | The files of every project, with their git history                                                                  |
+| `git-conflicts` | `git-conflicts.tar.gz` | Pulls and branch switches that wait for a conflict to be resolved                                                   |
+| `admin-files`   | `admin-files.tar.gz`   | The CA certificates and PDF extensions you put in `docker/git-ca/` and `docker/pdf-extensions/`                     |
+| `env`           | `env`                  | A copy of `docker/.env`. Without its git encryption key, the stored repository tokens in the database can't be read |
+
+To back up only some parts, name them, or name the ones to leave out:
+
+```bash
+./docker/backup.sh --only database,env
+./docker/backup.sh --skip env /mnt/backup
+```
 
 The database and the files refer to each other, so the script stops `api`, `collab` and `git-worker`
-while it copies them, and starts them again. Nobody can edit during that time. Run it when few people
-are working, for example every night from cron:
+while it copies `project-files` or `git-conflicts`, and starts them again. Nobody can edit during that
+time. A backup of the other parts stops nothing. Run a full backup when few people are working, for
+example every night from cron:
 
 ```cron
 15 3 * * * /srv/asciidocollab/docker/backup.sh /mnt/backup
 ```
 
-**The folder holds every secret of the installation**, in `env`. Only the user who ran the script can
+**A backup with `env` holds every secret of the installation.** Only the user who ran the script can
 read it. Copy it to another machine, somewhere as safe as `docker/.env`. The script never deletes old
 backups.
 
@@ -376,8 +383,20 @@ To go back to a backup:
 
 This **replaces** the database and all project files with those in the backup, so what was written since
 is lost. It also puts back your CA certificates and PDF extensions, and leaves other files in those
-folders alone. The script asks before it starts. It refuses a damaged backup, and one whose git encryption key
-differs from the one in `docker/.env`.
+folders alone. It never changes `docker/.env`.
+
+A restore covers every part the backup holds. To restore only some of them:
+
+```bash
+./docker/restore.sh --only project-files,git-conflicts /mnt/backup/2026-12-24-031500
+./docker/restore.sh --skip admin-files /mnt/backup/2026-12-24-031500
+```
+
+The other parts stay as they are now. The database and the files refer to each other, so restoring one
+without the other can leave them inconsistent; the script says so before it asks.
+
+The script asks before it starts. It refuses a damaged backup, and one whose git encryption key differs
+from the one in `docker/.env`.
 
 To move to a new server, copy the backup's `env` to `docker/.env`, unpack its
 `admin-files.tar.gz` inside `docker/`, follow [Deploy](#2-deploy) from

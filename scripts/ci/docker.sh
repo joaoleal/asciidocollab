@@ -246,6 +246,36 @@ if bash "$WORK/docker/restore.sh" --yes "$WORK/other-key" 2>/dev/null; then die 
 if echo no | bash "$WORK/docker/restore.sh" "$backup" >/dev/null 2>&1; then die "A restore went on without consent."; fi
 [ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "A refused restore changed the database."
 
+# A backup of chosen parts holds those alone, stops nothing when it has no files, and restores only itself.
+started="$(docker inspect -f '{{.State.StartedAt}}' "$(compose ps -q api)")"
+bash "$WORK/docker/backup.sh" --only database,env "$WORK/some"
+[ "$(cd "$WORK"/some/* && LC_ALL=C ls | tr '\n' ' ')" = "SHA256SUMS database.dump env " ] || die "--only backed up: $(ls "$WORK"/some/*)"
+[ "$(docker inspect -f '{{.State.StartedAt}}' "$(compose ps -q api)")" = "$started" ] || die "A backup without files stopped the api."
+bash "$WORK/docker/backup.sh" --skip database,project-files,git-conflicts,env "$WORK/skipped"
+[ "$(cd "$WORK"/skipped/* && LC_ALL=C ls | tr '\n' ' ')" = "SHA256SUMS admin-files.tar.gz " ] || die "--skip backed up: $(ls "$WORK"/skipped/*)"
+for wrong in "--only everything" "--only database --skip env" "--only"; do
+  # shellcheck disable=SC2086 # Each is a list of arguments.
+  if bash "$WORK/docker/backup.sh" $wrong 2>/dev/null; then die "backup.sh accepted: $wrong"; fi
+done
+sql "UPDATE \"SystemSetting\" SET value = 'later still' WHERE key = 'backup-check'"
+bash "$WORK/docker/restore.sh" --yes "$WORK"/some/*
+[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "The database alone was not restored."
+[ "$(files 'cat /data/storage/backup-check/.file')" = later ] || die "Restoring the database alone changed the project files."
+# A full backup, of which only the project files are restored; then one that lacks what is asked for.
+bash "$WORK/docker/restore.sh" --yes --only project-files "$backup"
+[ "$(files 'cat /data/storage/backup-check/.file; ls /data/git/conflicts' | tr '\n' ' ')" = "kept " ] \
+  || die "The project files alone were not restored."
+[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "Restoring the files alone changed the database."
+[ "$(cat "$WORK/docker/pdf-extensions/check.rb")" = later ] || die "Restoring the files alone changed the PDF extensions."
+files 'echo later > /data/storage/backup-check/.file'
+bash "$WORK/docker/restore.sh" --yes --skip database,project-files,git-conflicts "$backup"
+[ "$(cat "$WORK/docker/pdf-extensions/check.rb")$(files 'cat /data/storage/backup-check/.file')" = keptlater ] \
+  || die "Skipping parts did not restore the PDF extensions alone."
+for wrong in "--only project-files" "--only env" "--only everything" "--only database --skip admin-files" "--skip database"; do
+  # shellcheck disable=SC2086 # Each is a list of arguments.
+  if bash "$WORK/docker/restore.sh" --yes $wrong "$WORK"/some/* 2>/dev/null; then die "restore.sh accepted: $wrong"; fi
+done
+
 bash "$WORK/docker/restore.sh" --yes "$backup"
 compose up -d --no-build --wait --wait-timeout 240 || die "The restored stack did not become healthy."
 [ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = kept ] || die "The database was not restored."
