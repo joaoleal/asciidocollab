@@ -1,4 +1,5 @@
 import {
+  attributeEntryLineRanges,
   extractReferences,
   extractSymbols,
   extractAttributeDefinitions,
@@ -8,6 +9,7 @@ import {
   buildIncludeGraphWithInheritance,
   inheritedLevelOffset,
   effectiveLevelOffset,
+  resolveAttributeReferences,
   resolveAttributeScope,
   resolveRenderedAttributeScopesAt,
   parseIncludeTags,
@@ -1710,5 +1712,154 @@ describe('effectiveLevelOffset decides doctype regions by the document\'s doctyp
       resolveInclude: resolveInclude(files),
       seedAttributes: new Map([['doctype', 'article'], ['doctype-article', '']]),
     })).toBe(0);
+  });
+});
+
+/** The files a main document includes that sets a name, holds `block`, and then includes the chapter of that name. */
+const includedAround = (block: string): string[] => {
+  const files = {
+    'main.adoc': `:dir: a\n\n${block}\n\ninclude::{dir}.adoc[]\n`,
+    'a.adoc': '== A\n',
+    'b.adoc': '== B\n',
+    'extra.adoc': 'Extra\n',
+  };
+  return buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).edges.map((edge) => edge.to);
+};
+
+describe('an attribute entry in the middle of a paragraph', () => {
+  test.each([
+    ['a paragraph', 'Text\n:dir: b'],
+    ['a list item', '* item\n:dir: b'],
+    ['a paragraph in an example', '====\nText\n:dir: b\n===='],
+    ['a paragraph below a region', 'ifdef::x[]\nOther\nendif::[]\n\nText\n:dir: b'],
+  ])('is text in %s: it sets nothing for the include below', (_where, block) => {
+    expect(includedAround(block)).toEqual(['a.adoc']);
+  });
+
+  test.each([
+    ['a section title', '== Section\n:dir: b'],
+    ['a description', 'term:: text\n:dir: b'],
+    ['a region that may hold the paragraph above', 'ifdef::x[]\nText\nendif::[]\n:dir: b'],
+    ['a region that may end the paragraph above', 'Text\nifdef::x[]\n\nendif::[]\n:dir: b'],
+    ['a conditional on one line', 'ifdef::x[Text]\n:dir: b'],
+  ])('counts under %s', (_where, block) => {
+    expect(includedAround(block)).toEqual(['b.adoc']);
+  });
+
+  test.each([
+    ['a file that starts with a byte order mark', '\uFEFF= Guide\n:dir: b\n\ninclude::{dir}.adoc[]', {}],
+    ['the author line of an included header', '= Guide\ninclude::author.adoc[]\n\ninclude::{dir}.adoc[]', { 'author.adoc': 'Ana Rita <ana@example.org>\nv1.0\n:dir: b' }],
+  ])('counts under %s', (_where, main, more) => {
+    const files = { 'main.adoc': main, 'b.adoc': '== B\n', ...more };
+    expect(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).nodes).toContain('b.adoc');
+  });
+
+  test.each([
+    ['the first paragraph of the main document', 'Text\n:dir: b\n\ninclude::{dir}.adoc[]', {}],
+    ['a file included under a paragraph line', ':dir: a\n\nSome words\ninclude::v.adoc[]\n\ninclude::{dir}.adoc[]', { 'v.adoc': ':dir: b\n' }],
+    ['a file included further down there', ':dir: a\n\nSome words\ninclude::w.adoc[]\n\ninclude::{dir}.adoc[]', { 'w.adoc': 'include::v.adoc[]', 'v.adoc': ':dir: b\n' }],
+  ])('is text in %s', (_where, main, more) => {
+    const files = { 'main.adoc': main, 'a.adoc': '== A\n', 'b.adoc': '== B\n', ...more };
+    expect(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).nodes).not.toContain('b.adoc');
+  });
+
+  test('shifts no heading, and sets nothing for a position below, in a file included under a paragraph line', () => {
+    const files = { 'main.adoc': 'Words\ninclude::v.adoc[]\n\ninclude::b.adoc[]\n', 'v.adoc': ':leveloffset: 1\n:dir: b\n', 'b.adoc': '== B\n' };
+    const project = { readContent: read(files), resolveInclude: resolveInclude(files) };
+    expect(effectiveLevelOffset({ rootFileId: 'main.adoc', fileId: 'b.adoc', ...project })).toBe(0);
+    const main = files['main.adoc'];
+    const [scope] = resolveRenderedAttributeScopesAt(`\n${main}`, [main.length], { includes: { fileId: 'main.adoc', ...project } });
+    expect(scope.has('dir')).toBe(false);
+  });
+
+  test('counts in a file included again where a block may start, whose includes stay listed once', () => {
+    const files = {
+      'main.adoc': 'Words\ninclude::v.adoc[]\n\ninclude::v.adoc[]\n\ninclude::v.adoc[]\n\ninclude::{dir}.adoc[]\n',
+      'v.adoc': ':dir: b\n\ninclude::a.adoc[]\n\ninclude::missing.adoc[]\n',
+      'a.adoc': '== A\n',
+      'b.adoc': '== B\n',
+    };
+    const { tree, inheritedAttributes } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(tree.edges.filter((edge) => edge.from === 'v.adoc')).toHaveLength(1);
+    expect(tree.unresolved).toHaveLength(1);
+    expect(tree.nodes).toEqual(['main.adoc', 'v.adoc', 'a.adoc', 'b.adoc']);
+    expect(inheritedAttributes.get('b.adoc')?.get('dir')).toBe('b');
+  });
+
+  test('leaves what a file read twice includes at its first place listed too', () => {
+    const files = {
+      'main.adoc': ':dir: a\n\nWords\ninclude::v.adoc[]\n\n:dir: b\n\ninclude::v.adoc[]\n',
+      'v.adoc': 'more\n\ninclude::{dir}.adoc[]\n',
+      'a.adoc': '== A\n',
+      'b.adoc': '== B\n',
+    };
+    const { tree, inheritedAttributes } = buildIncludeGraphWithInheritance('main.adoc', read(files), resolveInclude(files));
+    expect(tree.edges.filter((edge) => edge.from === 'v.adoc').map((edge) => edge.to)).toEqual(['a.adoc', 'b.adoc']);
+    expect(inheritedAttributes.get('v.adoc')?.get('dir')).toBe('a');
+  });
+
+  test('counts in a file included again, with what the files it includes set', () => {
+    const files = {
+      'main.adoc': 'Words\ninclude::v.adoc[]\n\ninclude::v.adoc[]\n\ninclude::{dir}.adoc[]\n',
+      'v.adoc': ':flag:\n\n:dir: a\n\ninclude::w.adoc[]\n',
+      'w.adoc': ':dir: b\n\nifdef::flag[]\ninclude::extra.adoc[]\nendif::[]\n',
+      'b.adoc': '== B\n',
+      'extra.adoc': 'Extra\n',
+    };
+    expect(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).nodes).toEqual(['main.adoc', 'v.adoc', 'w.adoc', 'extra.adoc', 'b.adoc']);
+  });
+
+  test('an include option right under a paragraph line shifts no heading, as its entry is text', () => {
+    const files = { 'main.adoc': 'Words\ninclude::a.adoc[leveloffset=+1]\n', 'a.adoc': 'include::b.adoc[leveloffset=+1]\n', 'b.adoc': '== B\n' };
+    const offsetOf = (fileId: string) => effectiveLevelOffset({ rootFileId: 'main.adoc', fileId, readContent: read(files), resolveInclude: resolveInclude(files) });
+    expect([offsetOf('a.adoc'), offsetOf('b.adoc')]).toEqual([0, 1]);
+    expect(inheritedLevelOffset(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)), 'b.adoc')).toBe(1);
+  });
+
+  test('counts in a file whose first two places are both under a paragraph line', () => {
+    const files = {
+      'main.adoc': 'Words\ninclude::x.adoc[]\n\ninclude::x.adoc[]\n\ninclude::y.adoc[]\n\ninclude::{dir}.adoc[]\n',
+      'x.adoc': 'more\ninclude::y.adoc[]\n',
+      'y.adoc': ':dir: b\n',
+      'b.adoc': '== B\n',
+    };
+    expect(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).nodes).toContain('b.adoc');
+  });
+
+  test('counts at the start of a tagged part, which an include may take without the text above', () => {
+    const files = {
+      'main.adoc': 'include::v.adoc[tag=names]\n\ninclude::{dir}.adoc[]\n',
+      'v.adoc': 'Intro\n\nShared names.\n// tag::names[]\n:dir: b\n// end::names[]\n',
+      'b.adoc': '== B\n',
+    };
+    expect(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).nodes).toContain('b.adoc');
+    expect(extractSymbols('v', files['v.adoc']).map((symbol) => symbol.name)).toEqual(['dir']);
+  });
+
+  test('counts in a file included with a heading level, which a blank line sets apart from the paragraph', () => {
+    const files = { 'main.adoc': 'Words\ninclude::v.adoc[leveloffset=+1]\n\ninclude::{dir}.adoc[]\n', 'v.adoc': ':dir: b\n', 'b.adoc': '== B\n' };
+    expect(buildIncludeGraph('main.adoc', read(files), resolveInclude(files)).nodes).toContain('b.adoc');
+  });
+
+  test('counts under an include, which may end where a block starts', () => {
+    expect(includedAround('Text\ninclude::extra.adoc[]\n:dir: b')).toEqual(['extra.adoc', 'b.adoc']);
+  });
+
+  test('is text in a paragraph right below a listing that includes code', () => {
+    expect(includedAround('----\ninclude::extra.adoc[]\n----\nText\n:dir: b')).toEqual(['extra.adoc', 'a.adoc']);
+  });
+
+  test('lets an include on the line below what looks like a wrapped value count', () => {
+    expect(includedAround('Text\n:dir: b \\\ninclude::extra.adoc[]')).toEqual(['extra.adoc', 'a.adoc']);
+  });
+
+  test('is no entry, no definition and no level offset', () => {
+    const content = '\nText\n:dir: b {name}\n:leveloffset: 1\n';
+    const project = { 'main.adoc': `${content}\ninclude::a.adoc[]\n`, 'a.adoc': '== A\n' };
+    expect(attributeEntryLineRanges(content)).toEqual([]);
+    expect(extractSymbols('f', content)).toEqual([]);
+    expect(extractOwnAttributes(content).size).toBe(0);
+    expect(resolveAttributeReferences(content, new Map([['name', 'x']]))).toHaveLength(1);
+    expect(effectiveLevelOffset({ rootFileId: 'main.adoc', fileId: 'a.adoc', readContent: read(project), resolveInclude: resolveInclude(project) })).toBe(0);
   });
 });

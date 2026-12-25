@@ -10,6 +10,8 @@ import type { DocumentOrderEvent, ResolvedAttributeScope } from '../types';
 import { ATTR_REF_RE, ATTR_DEF_VALUE_RE } from './grammar';
 import { verbatimRanges, isInRanges } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, applyOwnAttributes, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type WalkEvent } from './document-order';
+import { includedLines } from './level-offset';
+import type { LinePlace } from './paragraph-scope';
 import { ConditionalRegionStack } from '../conditional-regions';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { buildIncludeGraphWithInheritance } from './include-graph';
@@ -268,12 +270,13 @@ export class IncludedPartsCache {
    *
    * @param fileId - Which file the include names, as `read` knows it.
    * @param attributeList - The include directive's attribute list, which may select lines or tags.
+   * @param start - Where the first line the include brings stands.
    * @param read - Returns the file's content, or null if unavailable.
    * @returns The part's events and size, null for a file that cannot be read, or `refused` when the
    *   budget cannot cover reading the part.
    */
-  partOf(fileId: string, attributeList: string, read: (fileId: string) => string | null): IncludedPartEvents | null | 'refused' {
-    const key = `${fileId}\n${attributeList}`;
+  partOf(fileId: string, attributeList: string, start: LinePlace, read: (fileId: string) => string | null): IncludedPartEvents | null | 'refused' {
+    const key = `${fileId}\n${attributeList}\n${start}`;
     const known = this.parts.get(key);
     if (known !== undefined) return known;
     if (this.refused.has(fileId)) return 'refused';
@@ -284,7 +287,7 @@ export class IncludedPartsCache {
       return 'refused';
     }
     const text = selectIncludedLines(content, attributeList);
-    const part = { events: documentOrderEvents(text), characters: text.length };
+    const part = { events: documentOrderEvents(text, false, start), characters: text.length };
     this.parts.set(key, part);
     return part;
   }
@@ -444,7 +447,7 @@ function attributeFolder(
         cutOff();
         return;
       }
-      const part = parsedParts.partOf(includedId, event.match[2], includes.readContent);
+      const part = parsedParts.partOf(includedId, event.match[2], includedLines(event.place, event.match[2]).start, includes.readContent);
       // The render expands no file it cannot read, and counts none against its limits.
       if (part === null) return;
       if (shown && includes.renderMayDropIncludes === true) unaffordable = true;

@@ -12,7 +12,8 @@ import { ConditionalRegionStack } from '../conditional-regions';
 import { rangeOf } from './text-ranges';
 import { documentOrderEvents, applyAttributeEvent, stripReservedAttributes } from './document-order';
 import { gatingScope } from '../render-intrinsics';
-import { parseIncludeLevelOffset } from './level-offset';
+import { includedLines } from './level-offset';
+import type { LinePlace } from './paragraph-scope';
 import { MAX_INCLUDE_DEPTH, MAX_INCLUDE_EXPANSIONS, MAX_INCLUDED_CHARACTERS, holdsDirectives, selectIncludedPart } from './include-selectors';
 
 /** The include graph plus, per file, the attributes it inherits from its ancestors. */
@@ -119,6 +120,10 @@ export function buildIncludeGraphWithInheritance(
   const verbatimWalk: WalkRecord = { files: new Map(), edges: [], unresolved: [] };
   // The files being walked: the chain of includes from the root to the current file.
   const chain = new Set<string>();
+  // The files first read where a paragraph goes on into them, so that their first entries were text. Where one is
+  // included at another place, it is read again with the files it includes, once per place.
+  const goesOnWithText = new Set<string>();
+  const readAgain = new Set<string>();
   // Whether a file was reached again on a path its cost does not hold for, so the bound is unknown.
   let unbounded = false;
   // The size of each part an include takes, by file and attribute list: null for a file it cannot read.
@@ -132,19 +137,23 @@ export function buildIncludeGraphWithInheritance(
     return size;
   };
 
-  const walk = (fileId: string, isVerbatim: boolean): IncludeCost => {
+  const walk = (fileId: string, isVerbatim: boolean, start: LinePlace, isParentReadAgain = false): IncludeCost => {
     const { files, edges, unresolved } = isVerbatim ? verbatimWalk : documentWalk;
     const known = files.get(fileId);
-    if (known !== undefined) {
+    const isReadAgain = !isVerbatim && known !== undefined && !readAgain.has(`${fileId}\n${start}`)
+      && (isParentReadAgain || (goesOnWithText.has(fileId) && start !== 'text'));
+    if (known !== undefined && !isReadAgain) {
       if ([...known.cutAt].some((ancestor) => !chain.has(ancestor))) unbounded = true;
       return known;
     }
+    if (isReadAgain) readAgain.add(`${fileId}\n${start}`);
+    else if (!isVerbatim && start === 'text') goesOnWithText.add(fileId);
     files.set(fileId, NO_COST);
     chain.add(fileId);
     // Snapshot what this file inherits from its ancestors, before its own definitions apply. The
     // running `attributes` map keeps `leveloffset` for conditional gating, but the RETURNED snapshot is
     // a value map for consumers, so the reserved offset is stripped from it.
-    if (!isVerbatim) {
+    if (!isVerbatim && !isReadAgain) {
       inheritedAttributes.set(fileId, stripReservedAttributes(new Map(attributes)));
       inheritedUnsets.set(fileId, new Set(unsets));
     }
@@ -164,7 +173,7 @@ export function buildIncludeGraphWithInheritance(
     // inheritance agrees with what the preview renders. File-local: an unbalanced if/endif in one
     // file cannot gate another.
     const regions = new ConditionalRegionStack();
-    for (const event of documentOrderEvents(content, isVerbatim)) {
+    for (const event of documentOrderEvents(content, isVerbatim, start)) {
       if (event.kind === 'region-open') {
         regions.open(event.line, conditionScope);
         continue;
@@ -196,10 +205,13 @@ export function buildIncludeGraphWithInheritance(
       const target = substitutePathAttributes(rawTarget, attributes);
       const resolved = resolveInclude(fileId, target);
       if (resolved === null) {
+        if (isReadAgain && unresolved.some((include) => include.fromFile === fileId && include.range.from === range.from)) continue;
         unresolved.push({ fromFile: fileId, target: rawTarget, range, ...shown });
         continue;
       }
-      edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: parseIncludeLevelOffset(match[2]), ...shown });
+      const included = includedLines(event.place, match[2]);
+      const isListed = isReadAgain && edges.some((edge) => edge.from === fileId && edge.to === resolved && edge.includeDirectiveRange.from === range.from);
+      if (!isListed) edges.push({ from: fileId, to: resolved, includeDirectiveRange: range, leveloffset: included.offset, ...shown });
       // A file still being walked is an ancestor: the render refuses that include as a cycle, and it
       // costs nothing, on a path through that ancestor.
       if (chain.has(resolved)) {
@@ -209,7 +221,7 @@ export function buildIncludeGraphWithInheritance(
       // Source code shown in a listing holds nothing to read.
       const isCode = event.verbatim === true && !holdsDirectives(target);
       if (isCode) verbatimWalk.files.set(resolved, NO_COST);
-      const below = isCode ? NO_COST : walk(resolved, event.verbatim === true);
+      const below = isCode ? NO_COST : walk(resolved, event.verbatim === true, included.start, isReadAgain);
       // The render expands only a file it can read; a missing one costs nothing. It counts the part the
       // include takes, while what that part includes is bounded by what the whole file includes.
       const size = partSize(resolved, match[2]);
@@ -226,7 +238,7 @@ export function buildIncludeGraphWithInheritance(
     return cost;
   };
 
-  const cost = walk(rootFileId, false);
+  const cost = walk(rootFileId, false, 'start');
   const withinIncludeLimits = !unbounded
     && cost.expansions <= MAX_INCLUDE_EXPANSIONS
     && cost.characters <= MAX_INCLUDED_CHARACTERS

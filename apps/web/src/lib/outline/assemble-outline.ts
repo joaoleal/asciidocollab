@@ -1,3 +1,4 @@
+import { linePlaces } from '@asciidocollab/asciidoc-core';
 import { assembleIncludes, type UnresolvedInclude } from '@/workers/assemble-includes';
 import { regionLines, withRenderGating } from '@/lib/asciidoc/region-scope';
 import { computeHeadingLevels, headingTitle } from '@/lib/codemirror/asciidoc-effective-levels';
@@ -102,6 +103,8 @@ function extractHeadingsFromText(
   for (const info of computeHeadingLevels(documentText, inheritedOffset, undefined, regionStart)) headingByLine.set(info.line, info);
   // Working attribute scope, seeded with the inherited scope and extended in document order.
   const attributes = new Map(scope);
+  // Where each line stands: an attribute entry in the middle of a paragraph is text.
+  const places = linePlaces(lines, 'start');
   // Tracks the delimiter token of the currently-open verbatim/comment block, or null when outside one.
   let openVerbatimDelimiter: string | null = null;
   for (const [index, rawLine] of lines.entries()) {
@@ -134,7 +137,7 @@ function extractHeadingsFromText(
     // Accumulate attribute definitions from active, non-verbatim, non-comment lines only (an inactive
     // conditional branch's definitions don't apply, and a `:name:` inside a verbatim/comment block or
     // a `//` line comment is literal text), so later `{attr}` titles resolve to the value in effect.
-    if (active && !isVerbatim && !rawLine.startsWith('//')) applyAttributeLine(rawLine, attributes);
+    if (active && !isVerbatim && places[index] !== 'text' && !rawLine.startsWith('//')) applyAttributeLine(rawLine, attributes);
   }
   return entries;
 }

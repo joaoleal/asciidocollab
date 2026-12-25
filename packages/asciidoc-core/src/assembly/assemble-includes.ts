@@ -4,6 +4,7 @@ import { substitutePathAttributes } from '../attribute-substitution';
 import { readsAsUri } from '../uri-target';
 import {
   parseIncludeLevelOffset,
+  includedLines,
   hasIncludeLevelOffsetOption,
   applyLineAttributes,
   applyLevelOffsetEntry,
@@ -521,7 +522,8 @@ export function assembleIncludes(
       if (includedCharacters + childSource.length > maxIncludedCharacters) return refuse('limit', resolved.path);
       expansions += 1;
       includedCharacters += childSource.length;
-      // The child renders at the offset in effect here plus its include's `leveloffset=` option.
+      // The child renders at the offset in effect here plus its include's `leveloffset=` option, unless a
+      // paragraph above takes the entry in as text.
       // The `leveloffset=` OPTION form is include-scoped (Asciidoctor restores the offset after the
       // include ends), so the parent emits an absolute set before the child and an absolute restore
       // afterwards. The attribute-form `:leveloffset:` INSIDE the child is NOT include-scoped — it
@@ -529,7 +531,8 @@ export function assembleIncludes(
       // that case no restore is emitted; the child's accumulated lines (which already contain the
       // verbatim `:leveloffset: +N` entry) leave the offset shifted for subsequent content.
       const hasLevelOffsetOption = hasIncludeLevelOffsetOption(attributeList);
-      const childOffset = offset + parseIncludeLevelOffset(attributeList);
+      const setOffset = offset + parseIncludeLevelOffset(attributeList);
+      const childOffset = offset + includedLines(blocks.nextPlace(), attributeList).offset;
 
       const offsetEntry = (value: number): string => {
         const entry = `:leveloffset: ${absolute(value)}`;
@@ -540,17 +543,29 @@ export function assembleIncludes(
         return entry;
       };
 
+      // Asciidoctor sets what an include with the option brings apart with blank lines. They matter only where
+      // a paragraph may stand above, which would take in the entry, or the first line of the child.
+      const endParagraph = (): string[] => {
+        if (!hasLevelOffsetOption || blocks.nextPlace() === 'start' || blocks.isInVerbatim()) return [];
+        blocks.read('');
+        if (sources !== null) sources.push({ path, sourceLine: directiveLine });
+        return [''];
+      };
+
       if (!emit || hideMode) {
         // Hidden subtree (emit:false) OR visible-but-hide-mode: expand child for attributes only.
         // In emit:false mode we are already inside a suppressed subtree — no placeholder emitted here.
         // In emit:true + hideMode: emit a placeholder for this top-level include, then scan the child
         // for attribute entries only (emit:false). Sources are NOT tracked inside emit:false scans —
         // the parent attributes all resulting lines to the include directive.
-        const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, false, null, emit ? blocks.copy() : blocks);
+        const hidden = emit ? blocks.copy() : blocks;
+        if (hasLevelOffsetOption) hidden.read('');
+        const childAttributes = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, false, null, hidden);
+        if (hasLevelOffsetOption) hidden.read('');
         const lines: string[] = [];
         // The placeholder block comes first, ending any paragraph above it before the child's entries.
         if (hideMode && emit) lines.push(...placeholder(resolved.path, directiveLine, childSource));
-        if (childOffset !== offset) lines.push(offsetEntry(childOffset));
+        if (setOffset !== offset) lines.push(offsetEntry(setOffset));
         // Attribute entries from the child are attributed to the include directive's line. A child that
         // defines none adds no line at all: an empty one would be a blank line, which ends a header.
         if (childAttributes !== '') {
@@ -573,10 +588,11 @@ export function assembleIncludes(
       // by the recursive expand call (passed via `sources`). Push set BEFORE the child expand so the
       // order in `sources` matches the assembled output order.
       const lines: string[] = [];
-      if (childOffset !== offset) lines.push(offsetEntry(childOffset));
+      if (setOffset !== offset) lines.push(offsetEntry(setOffset));
+      lines.push(...endParagraph());
       const child = expand(resolved.path, [...stack, resolved.path], depth + 1, childOffset, childSource, part.lineNumbers, true, sources, blocks);
       lines.push(child);
-      if (hasLevelOffsetOption) lines.push(offsetEntry(offset));
+      if (hasLevelOffsetOption) lines.push(...endParagraph(), offsetEntry(offset));
       return lines;
     };
 
@@ -623,6 +639,9 @@ export function assembleIncludes(
         continue;
       }
       const match = INCLUDE_LINE_RE.exec(line);
+      // An attribute entry in a listing, literal or passthrough block, or in the middle of a paragraph, is text.
+      const isShown = blocks.isInVerbatim();
+      const isText = isShown || blocks.nextPlace() === 'text';
       if (match === null && isRead) blocks.read(text);
       // The single-line form `ifdef::flag[include::target[]]` — the gating condition wraps an inline
       // include. Evaluate the condition against current attributes and only expand the inner include
@@ -658,7 +677,7 @@ export function assembleIncludes(
         // is preserved — only the value the assembler TRACKS is joined.
         // Attribute-set continuation lines are always emitted (even in emit:false mode) because they
         // constitute attribute-entry lines that must survive into the assembled output.
-        const setEntry = ATTR_SET_LINE_RE.exec(line);
+        const setEntry = isText ? null : ATTR_SET_LINE_RE.exec(line);
         if (setEntry !== null && VALUE_CONTINUATION_RE.test(setEntry[2])) {
           out.push(line);
           if (sources !== null) sources.push({ path, sourceLine: fileLine(lineIndex) });
@@ -680,17 +699,18 @@ export function assembleIncludes(
         // `{set:}` all count, with soft-set precedence. A parent's definitions persist into its
         // includes, but an attribute defined (or unset) after an include is not in scope for it.
         if (emit) {
-          applyLineAttributes(line, attributes);
+          if (!isShown) applyLineAttributes(line, attributes, isText);
           // Track the attribute-form `:leveloffset:` in effect so a later include's restoration knows
           // the enclosing offset to return to. The line itself is still emitted for the renderer.
-          offset = applyLevelOffsetEntry(line, offset, baseOffset);
+          if (!isText) offset = applyLevelOffsetEntry(line, offset, baseOffset);
           // In hide mode, substitute known attribute references in prose lines so the assembled
           // content already reflects the values defined by hidden includes — the writer sees resolved
           // values in the preview rather than raw `{attr}` placeholders.
           // Attribute-entry lines are emitted verbatim (they define attributes, not reference them);
           // non-entry prose lines have their `{name}` refs expanded against the current attribute map.
+          // A listing shows its lines as they are.
           const emittedLine =
-            hideMode && !ATTR_ENTRY_RE.test(line)
+            hideMode && !isShown && !ATTR_ENTRY_RE.test(line)
               ? substitutePathAttributes(line, attributes)
               : line;
           out.push(emittedLine);
@@ -698,10 +718,11 @@ export function assembleIncludes(
         } else {
           // emit:false — keep bookkeeping but only emit attribute-entry lines.
           // Snapshot the attribute map to detect inline {set:} mutations on non-attribute-entry prose.
-          const isAttributeEntry = ATTR_ENTRY_RE.test(line);
+          if (isShown) continue;
+          const isAttributeEntry = !isText && ATTR_ENTRY_RE.test(line);
           const previousSnapshot = isAttributeEntry ? null : new Map(attributes);
-          applyLineAttributes(line, attributes);
-          offset = applyLevelOffsetEntry(line, offset, baseOffset);
+          applyLineAttributes(line, attributes, isText);
+          if (!isText) offset = applyLevelOffsetEntry(line, offset, baseOffset);
           if (isAttributeEntry) {
             // Attribute-entry lines are always emitted so the renderer sees them in document order.
             out.push(line);

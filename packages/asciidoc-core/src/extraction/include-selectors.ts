@@ -95,7 +95,7 @@ export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
 // A tag marker, `tag::NAME[]` or `end::NAME[]`, which Asciidoctor finds anywhere on a line, whatever comment
 // it is written in, before a space or the end of the line. Captures the kind (`tag`/`end`) and the region
 // NAME. The marker lines themselves are EXCLUDED from a tag-filtered slice.
-const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=\s|$)/;
+export const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=\s|$)/;
 
 /**
  * Select the lines of `source` chosen by `selectors`, excluding the `tag::`/`end::` marker lines

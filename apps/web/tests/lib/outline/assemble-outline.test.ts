@@ -216,6 +216,19 @@ describe('assembleOutline — full scope with provenance (feature 032)', () => {
     expect(titles).not.toContain('Acme Guide');
   });
 
+  test('a :name: line in the middle of a paragraph is text, and changes no title below it', () => {
+    const files = { 'main.adoc': 'Text\n:product: Bar\n\n== About {product}\n\n:product: Foo\n\nText\n:product: Bar\n\n== More about {product}\n' };
+    const result = assembleOutline({
+      openFileId: 'f-main',
+      openFilePath: 'main.adoc',
+      rootPath: 'main.adoc',
+      readFile: makeReader(files),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'f-main' }),
+      scopePreference: 'full',
+    });
+    expect(result.entries.map((entry) => entry.title)).toEqual(['About {product}', 'More about Foo']);
+  });
+
   test('unresolved includes are passed through in AssembledOutline.unresolved', () => {
     const files = {
       'main.adoc': '= Title\n\ninclude::missing.adoc[]\n\n== After\n',

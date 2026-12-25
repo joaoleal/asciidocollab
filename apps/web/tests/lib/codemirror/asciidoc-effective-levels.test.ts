@@ -344,6 +344,39 @@ describe('computeHeadingLevels open-file walk matches the preview', () => {
     expect(headings.find((h) => !h.beyondMax)?.effectiveLevel ?? headings[0]?.effectiveLevel).toBe(1);
   });
 
+  test('an attribute entry in the middle of a paragraph does NOT gate a later include', () => {
+    const files = {
+      'main.adoc': 'Intro\n\nText\n:flavor: x\n\nifdef::flavor[]\ninclude::shifter.adoc[]\nendif::[]\n\n== After\n',
+      'shifter.adoc': ':leveloffset: +2\n',
+    };
+    const headings = computeHeadingLevels(files['main.adoc'], 0, makeIncludeContext(files, 'main.adoc'));
+    expect(headings.map((heading) => heading.effectiveLevel)).toEqual([1]);
+  });
+
+  test('an attribute entry in a file included with a level right under a paragraph line of an example still counts, unshifted', () => {
+    const files = {
+      'main.adoc': 'Intro\n\n====\nText\ninclude::flag.adoc[leveloffset=+1]\n====\n\nifdef::flag[]\ninclude::shifter.adoc[]\nendif::[]\n\n== After\n',
+      'flag.adoc': ':flag:\n',
+      'shifter.adoc': ':leveloffset: +2\n',
+    };
+    const headings = computeHeadingLevels(files['main.adoc'], 0, makeIncludeContext(files, 'main.adoc'));
+    expect(headings.map((heading) => heading.effectiveLevel)).toEqual([3]);
+  });
+
+  test('a level offset in a paragraph of an example shifts no heading below it', () => {
+    const headings = computeHeadingLevels('Intro\n\n====\nText\n:leveloffset: 1\n====\n\n== After\n');
+    expect(headings.map((heading) => heading.effectiveLevel)).toEqual([1]);
+  });
+
+  test('an attribute entry in a file included right under a paragraph line of an example shifts no heading', () => {
+    const files = {
+      'main.adoc': 'Intro\n\n====\nText\ninclude::shifter.adoc[]\n====\n\n== After\n',
+      'shifter.adoc': ':leveloffset: +2\n',
+    };
+    const headings = computeHeadingLevels(files['main.adoc'], 0, makeIncludeContext(files, 'main.adoc'));
+    expect(headings.map((heading) => heading.effectiveLevel)).toEqual([1]);
+  });
+
   test('a conditional directive inside a listing block opens a gating region, as the preprocessor reads it', () => {
     // Asciidoctor's preprocessor reads directives before any block, a listing's lines included: real
     // Asciidoctor 4.0.8 reports this `ifdef` as unterminated and renders nothing after it. So the

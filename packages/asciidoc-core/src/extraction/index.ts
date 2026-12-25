@@ -16,6 +16,7 @@
 export { realSectionTitles, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
 export { LEVELOFFSET_ENTRY_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 export { ListScope, keepsBlockAttributes } from './list-scope';
+export { linePlaces, type LinePlace } from './paragraph-scope';
 // The anchor pattern and its id accessor, so the editor's cursor detection recognises exactly the
 // anchors extraction does (a second copy had drifted: it knew no `[[[id,label]]]` or `[[id,reftext]]`).
 export { ANCHOR_RE, anchorId } from './grammar';
@@ -27,6 +28,7 @@ export { verbatimRanges, literalInlineRanges, directivelessRanges } from './text
 export {
   parseIncludeLevelOffset,
   hasIncludeLevelOffsetOption,
+  includedLines,
   applyLevelOffsetEntry,
   inheritedLevelOffset,
   effectiveLevelOffset,

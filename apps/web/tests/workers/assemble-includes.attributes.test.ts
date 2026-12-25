@@ -19,7 +19,7 @@ describe('assembleIncludes — attribute fidelity in hide mode', () => {
   test(':leveloffset: from nested include still applies with showIncludes:false', () => {
     const files = {
       'root.adoc': 'include::child.adoc[]\n\n== Root Section\n',
-      'child.adoc': 'Child intro.\ninclude::grandchild.adoc[]\n',
+      'child.adoc': 'Child intro.\n\ninclude::grandchild.adoc[]\n',
       'grandchild.adoc': ':leveloffset: 2\n\nGrandchild body.\n',
     };
     const { content } = assembleIncludes('root.adoc', reader(files), { showIncludes: false });
@@ -37,7 +37,7 @@ describe('assembleIncludes — attribute fidelity in hide mode', () => {
   test(':table-caption: from nested include still applies with showIncludes:false', () => {
     const files = {
       'root.adoc': 'include::child.adoc[]\n\n|===\n| Cell\n|===\n',
-      'child.adoc': 'Child prose.\ninclude::grandchild.adoc[]\n',
+      'child.adoc': 'Child prose.\n\ninclude::grandchild.adoc[]\n',
       'grandchild.adoc': ':table-caption: Tableau\n\nGrandchild content.\n',
     };
     const { content } = assembleIncludes('root.adoc', reader(files), { showIncludes: false });

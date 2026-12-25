@@ -123,14 +123,17 @@ export function extractSymbols(fileId: string, content: string, seed?: ReadonlyM
       symbols.push({ kind: 'section', name: headingToId(title.text, { idprefix, idseparator }), fileId, range });
     }
   }
-  const literal = literalInlineSpans(content, [...verbatim, ...attributeEntryLineRanges(content)]);
+  const entries = attributeEntryLineRanges(content);
+  const literal = literalInlineSpans(content, [...verbatim, ...entries]);
   for (const match of content.matchAll(ANCHOR_RE)) {
     if (skip(match) || isInRanges(match.index ?? 0, literal)) continue;
     const name = anchorId(match);
     if (name) symbols.push({ kind: 'anchor', name, fileId, range: rangeOf(match) });
   }
+  // An entry in a listing or in the middle of a paragraph is text, and defines nothing.
+  const entryStarts = new Set(entries.map((entry) => entry.from));
   for (const match of content.matchAll(ATTR_DEF_RE)) {
-    if (skip(match)) continue;
+    if (!entryStarts.has(match.index)) continue;
     if (match[2] !== '!') symbols.push({ kind: 'attribute', name: match[1], fileId, range: rangeOf(match) });
   }
   // Inline `{set:name:value}` assignments define an attribute exactly like a `:name:` entry, so they

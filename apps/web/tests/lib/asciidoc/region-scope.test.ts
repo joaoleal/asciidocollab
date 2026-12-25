@@ -40,6 +40,11 @@ describe('regionLines', () => {
     expect(inactive[7]).toBe(false);
   });
 
+  test('reads no entry in the middle of a paragraph, where it is text', () => {
+    const text = 'Intro\n\nText\n:flag:\n\nifdef::flag[]\nskipped\nendif::[]\n';
+    expect(regionLines(text, new Map()).inactive[7]).toBe(true);
+  });
+
   test('follows directives inside a verbatim block, as the preprocessor does', () => {
     const text = '----\nifdef::backend-pdf[]\npdf only\nendif::[]\nboth\n----\n';
     const { inactive, directive } = regionLines(text, withRenderGating(new Map()));

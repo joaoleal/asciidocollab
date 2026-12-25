@@ -2,7 +2,7 @@
  * The line-aware, document-order attribute engine — the single authority for "what attributes are in
  * scope at a given point". `documentOrderEvents` turns a file into an ordered stream of attribute
  * set/unset/inline-set events, include directives, and conditional-region boundaries (attributes in
- * verbatim blocks, and wrapped-value continuations, excluded); `applyAttributeEvent` folds one event into a running map
+ * verbatim blocks and in the middle of a paragraph, and wrapped-value continuations, excluded); `applyAttributeEvent` folds one event into a running map
  * honouring unset / soft-set / `{ref}`-expansion precedence. Every higher-level resolver (attribute
  * scope, references, include graph, level offset) consumes THIS stream, so a `{set:}`, an unset, or a
  * wrapped value is interpreted identically everywhere. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
@@ -11,6 +11,7 @@ import type { DocumentOrderEvent } from '../types';
 import { substitutePathAttributes } from '../attribute-substitution';
 import { conditionalLineKind } from '../conditional-regions';
 import { ATTR_ENTRY_LINE_RE, INLINE_SET_RE, INCLUDE_RE, VALUE_CONTINUATION_RE, SOFT_SET_SUFFIX } from './grammar';
+import { linePlaces, type LinePlace } from './paragraph-scope';
 import { verbatimRanges, directivelessRanges, isInRanges, type TextSpan } from './text-ranges';
 
 /**
@@ -46,10 +47,12 @@ export function stripReservedAttributes(attributes: ReadonlyMap<string, string>)
 /**
  * A {@link DocumentOrderEvent} extended with the conditional REGION boundaries (`region-open` /
  * `region-close`) the include-graph and level-offset walks need to gate includes the same way the
- * assembler does. These are internal to the walk — attribute folding ignores them.
+ * assembler does. These are internal to the walk — attribute folding ignores them. An include also tells
+ * where its line stands.
  */
 export type WalkEvent =
-  | DocumentOrderEvent
+  | Exclude<DocumentOrderEvent, { kind: 'include' }>
+  | (Extract<DocumentOrderEvent, { kind: 'include' }> & { place: LinePlace })
   | { kind: 'region-open'; pos: number; line: string }
   | { kind: 'region-close'; pos: number };
 
@@ -67,7 +70,7 @@ interface AttributeEntrySpan {
 
 /**
  * Scan every attribute-entry line of a file, following `\`-continuations and skipping entries inside
- * verbatim/comment blocks (there an attribute-looking line is sample text, not an entry). The single
+ * verbatim/comment blocks or a paragraph (there an attribute-looking line is text, not an entry). The single
  * place the entry-line walk lives, so the two range views below cannot drift from each other or from
  * the grammar's {@link ATTR_ENTRY_LINE_RE}.
  *
@@ -78,11 +81,12 @@ interface AttributeEntrySpan {
 function attributeEntrySpans(content: string, verbatim: readonly TextSpan[]): AttributeEntrySpan[] {
   const entries: AttributeEntrySpan[] = [];
   const lines = content.split('\n');
+  const places = linePlaces(lines);
   let cursor = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const start = cursor;
     cursor += lines[index].length + 1;
-    if (isInRanges(start, verbatim)) continue;
+    if (places[index] === 'text' || isInRanges(start, verbatim)) continue;
     const match = ATTR_ENTRY_LINE_RE.exec(lines[index]);
     if (match === null) continue;
     if (match[2] === undefined) {
@@ -182,9 +186,11 @@ export function includeDirectives(
  * @param content - The file's full text.
  * @param isVerbatim - True when the file itself is shown as it is, by an include in a listing: it then
  *   has include and region events alone.
+ * @param firstPlace - Where the first line of the file stands: as the include that brings it tells, or
+ *   a block's start for the main document. By default a file on its own, which says less.
  * @returns The events, in document order.
  */
-export function documentOrderEvents(content: string, isVerbatim = false): WalkEvent[] {
+export function documentOrderEvents(content: string, isVerbatim = false, firstPlace: LinePlace = 'unknown'): WalkEvent[] {
   if (isVerbatim && !content.includes('include::')) return [];
   const events: WalkEvent[] = [];
 
@@ -202,6 +208,8 @@ export function documentOrderEvents(content: string, isVerbatim = false): WalkEv
   const consumed: TextSpan[] = [];
   let cursor = 0;
   const lines = content.split('\n');
+  const places = isVerbatim ? [] : linePlaces(lines, firstPlace);
+  const includePlaces = new Map<number, LinePlace>();
   for (let index = 0; index < lines.length; index += 1) {
     const start = cursor;
     cursor += lines[index].length + 1;
@@ -218,7 +226,8 @@ export function documentOrderEvents(content: string, isVerbatim = false): WalkEv
       events.push({ kind: 'region-open', pos: start, line: lines[index] });
       continue;
     }
-    if (inVerbatim) continue; // inside a verbatim/comment block — literal text
+    if (lines[index].includes('include::')) includePlaces.set(start, places[index]);
+    if (inVerbatim || places[index] === 'text') continue; // inside a verbatim/comment block or a paragraph — literal text
     const match = ATTR_ENTRY_LINE_RE.exec(lines[index]);
     if (match === null) continue;
     const unsetName = match[3] ?? match[4];
@@ -257,7 +266,7 @@ export function documentOrderEvents(content: string, isVerbatim = false): WalkEv
   for (const { match, verbatim: isShown } of includeDirectives(content, verbatim, directiveless)) {
     const pos = match.index ?? 0;
     if (inConsumedValue(pos)) continue;
-    events.push(isShown ? { kind: 'include', pos, match, verbatim: true } : { kind: 'include', pos, match });
+    events.push({ kind: 'include', pos, match, place: includePlaces.get(pos) ?? 'unknown', ...(isShown ? { verbatim: true } : {}) });
   }
   return events.toSorted((a, b) => a.pos - b.pos);
 }
@@ -302,9 +311,10 @@ export function applyAttributeEvent(
  *
  * @param line - One physical line of content.
  * @param attributes - The accumulator, mutated in place.
+ * @param isText - True when the line goes on with a paragraph, where only its inline assignments count.
  */
-export function applyLineAttributes(line: string, attributes: Map<string, string>): void {
-  const entry = ATTR_ENTRY_LINE_RE.exec(line);
+export function applyLineAttributes(line: string, attributes: Map<string, string>, isText = false): void {
+  const entry = isText ? null : ATTR_ENTRY_LINE_RE.exec(line);
   if (entry !== null) {
     const unsetName = entry[3] ?? entry[4];
     if (unsetName === undefined) {

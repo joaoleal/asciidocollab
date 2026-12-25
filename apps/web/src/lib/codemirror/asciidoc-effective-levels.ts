@@ -15,7 +15,7 @@
 
 import {
   hasIncludeLevelOffsetOption,
-  parseIncludeLevelOffset,
+  includedLines,
   applyLevelOffsetEntry,
   applyLineAttributes,
   flatGatingScope,
@@ -28,6 +28,7 @@ import {
   DISCRETE_TITLE_RE,
   keepsBlockAttributes,
   ListScope,
+  linePlaces,
   sectionTitleAt,
 } from '@asciidocollab/asciidoc-core';
 import { INCLUDE_LINE_RE, ConditionalRegionStack } from '../asciidoc/conditional-regions';
@@ -243,6 +244,8 @@ export function computeHeadingLevels(
   const trackGating = (includeContext !== undefined && documentText.includes('include::'))
     || (decidesRegions && CONDITIONAL_REGION_RE.test(documentText));
   const attributes: Map<string, string> | null = trackGating ? new Map(seed) : null;
+  // Where each line stands: an attribute entry in the middle of a paragraph is text.
+  const places = trackGating || documentText.includes('leveloffset') ? linePlaces(lines) : [];
   // Gates include expansion, evaluated against the real `attributes` so gating matches the preview.
   const tracingConditionals = trackGating ? new ConditionalRegionStack() : null;
   // What its conditions read: `attributes`, with the doctype flags following the doctype in effect.
@@ -289,7 +292,7 @@ export function computeHeadingLevels(
     // against attributes established ABOVE it, before this line's own definition (a line is never both).
     if (attributes && !trimmed.startsWith('//')) {
       tracingConditionals?.applyLine(line, conditionScope ?? attributes);
-      if (tracingConditionals?.isActive() !== false) applyLineAttributes(line, attributes);
+      if (tracingConditionals?.isActive() !== false) applyLineAttributes(line, attributes, places[index] === 'text');
     }
 
     if (trimmed === '') {
@@ -348,7 +351,7 @@ export function computeHeadingLevels(
     // detects a `:leveloffset:` line here; the value application flows through `applyLevelOffsetEntry`.
     // Runs inside a structural block too (a `:leveloffset:` set there persists after the block).
     if (parseLevelOffset(line) !== null) {
-      if (tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
+      if (places[index] !== 'text' && tracingConditionals?.isActive() !== false) offset = applyLevelOffsetEntry(line, offset, inheritedOffset);
       cursor += line.length + 1;
       continue;
     }
@@ -366,14 +369,16 @@ export function computeHeadingLevels(
             // the current offset). The OPTION form scopes only the OFFSET (restored after the include),
             // so its returned offset is discarded; the attribute form persists, so it is adopted. Either
             // way the child's attributes persist (the option scopes the offset, not other attributes).
+            const included = includedLines(places[index], attributeList);
             const childFinalOffset = tracePersistedLevelOffset({
               fileId: childId,
-              baseOffset: offset + parseIncludeLevelOffset(attributeList),
+              baseOffset: offset + included.offset,
               readContent: includeContext.getContent,
               resolveInclude: includeContext.resolveInclude,
               attributes,
               stack: includeStack,
               budget: includeBudget,
+              start: included.start,
             });
             if (!hasIncludeLevelOffsetOption(attributeList)) offset = childFinalOffset;
           }

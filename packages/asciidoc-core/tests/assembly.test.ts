@@ -554,9 +554,14 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
   it('puts the placeholder of an include under a paragraph line before its entries, ending the paragraph', () => {
     const result = assembleIncludes('main.adoc', deps({
       'main.adoc': 'Some prose.\ninclude::vars.adoc[]',
-      'vars.adoc': ':product: Foo',
+      'vars.adoc': '\n:product: Foo',
     }), hide);
     expect(result.content).toBe('Some prose.\n[placeholder vars.adoc]\n:product: Foo');
+  });
+
+  it('leaves out an entry an include brings right under a paragraph line, where it is text', () => {
+    const files = { 'main.adoc': 'Some prose.\ninclude::vars.adoc[]\n\n{product}', 'vars.adoc': ':product: Foo' };
+    expect(assembleIncludes('main.adoc', deps(files), hide).content).toBe('Some prose.\n[placeholder vars.adoc]\n\n{product}');
   });
 
   it('keeps placeholders when the title below them sits in a region the hidden includes turn off', () => {
@@ -659,7 +664,7 @@ describe('assembleIncludes hide mode (showIncludes:false)', () => {
       'main.adoc': 'include::child.adoc[]',
       // Inline `{set:}` / `{set:!}` on prose lines mutate attribute state that must survive as
       // synthetic entry lines even though the prose body itself is hidden.
-      'child.adoc': '{set:foo:bar}\n{set:foo!}\n:baz: qux',
+      'child.adoc': '{set:foo:bar}\n{set:foo!}\n\n:baz: qux',
     }), { showIncludes: false });
     expect(result.content).toContain('[placeholder child.adoc]');
     expect(result.content).toContain(':foo: bar');
@@ -1084,7 +1089,7 @@ describe('assembleIncludes reads no directive in a comment block', () => {
 
   it('an offset in a comment moves nothing', () => {
     const { content } = assemble('////\n:leveloffset: 2\n////\n\ninclude::a.adoc[leveloffset=+1]');
-    expect(content).toBe('////\n:leveloffset: 2\n////\n\n:leveloffset: 1\nAAA\n:leveloffset: 0');
+    expect(content).toBe('////\n:leveloffset: 2\n////\n\n:leveloffset: 1\nAAA\n\n:leveloffset: 0');
   });
 
   it.each([
@@ -1162,7 +1167,7 @@ describe('assembleIncludes reads no directive in a comment block', () => {
     ['a fence that is the author line', '= Guide\n----\n\n----\n////\nINCLUDE\n////\n----'],
     ['a fence that underlines a list item', '* item\n------\n\n------\n////\nINCLUDE\n////\n------'],
   ])('an include between lines of slashes is expanded in %s', (_name, main) => {
-    const listing = ':leveloffset: 1\n----\n:leveloffset: 0';
+    const listing = ':leveloffset: 1\n\n----\n:leveloffset: 0';
     expect(assemble(main.replace('INCLUDE', 'include::a.adoc[]')).content)
       .toBe(main.replace('INCLUDE', 'AAA').replace('include::listing.adoc[leveloffset=+1]', listing));
   });
@@ -1260,5 +1265,156 @@ describe('assembleIncludes: source code a listing shows', () => {
   it('reads the directives of an AsciiDoc file there', () => {
     files['sample.adoc'] = 'include::child.adoc[]';
     expect(assemble('----\ninclude::sample.adoc[]\n----').content).toBe('----\nChild\n----');
+  });
+});
+
+/** A document that sets a folder, holds `block`, and then includes a chapter from the folder. */
+const aboveInclude = (block: string) => `:dir: src\n\n${block}\n\ninclude::{dir}/ch.adoc[]\n\nIn {dir}`;
+
+describe('assembleIncludes: an attribute entry that is text', () => {
+  const files: Record<string, string> = {
+    'src/ch.adoc': 'Chapter',
+    'other/ch.adoc': 'Wrong',
+    'sample.adoc': ':dir: other\n',
+    'listing.adoc': '----\n:dir: other\n:leveloffset: 2\n----\n\nText\n:dir: other',
+  };
+  const assemble = (main: string, options: AssembleIncludesOptions = {}) => assembleIncludes('main.adoc', {
+    readFile: (name) => name === 'main.adoc' ? main : files[name] ?? null,
+    resolveSandboxedPath: (_from, target) => ({ ok: true, path: target }),
+    buildPlaceholder: (target) => `++++\n(${target})\n++++`,
+  }, options);
+
+  const blocks: [string, string][] = [
+    ['a listing', '----\n:dir: other\n----'],
+    ['a listing that shows an unset', '----\n:dir!:\n:!dir:\n----'],
+    ['a listing that shows a wrapped value', '----\n:dir: other \\\n  folder\n----'],
+    ['a listing that shows an inline assignment', '----\n{set:dir:other}\n----'],
+    ['a listing that includes an AsciiDoc file', '----\ninclude::sample.adoc[]\n----'],
+    ['a literal block', '....\n:dir: other\n....'],
+    ['a passthrough block', '++++\n:dir: other\n++++'],
+    ['a Markdown code block', '```asciidoc\n:dir: other\n```'],
+    ['a listing in an example', '====\n----\n:dir: other\n----\n===='],
+    ['a listing joined to a list item', '* item\n+\n----\n:dir: other\n----'],
+    ['a paragraph', 'Text\n:dir: other\nmore'],
+    ['a paragraph, with a wrapped value', 'Text\n:dir: other \\\nmore'],
+    ['a listing under a paragraph that seems to wrap a value', 'Text\n:x: a \\\n----\n:dir: other\n----'],
+    ['a paragraph with a comment line', 'Text\n// note\n:dir: other'],
+    ['a paragraph below code with a line of slashes', '----\n//////////\nint x;\n----\n\nText\n:dir: other'],
+    ['a paragraph below code under a short last line', 'First do this,\nthen\n----\nnpm install\n----\n\nText\n:dir: other'],
+    ['a paragraph below a two-line title', 'Section\n-------\n\nText\n:dir: other'],
+    ['a paragraph with a role', '[.lead]\nText\n:dir: other'],
+    ['a paragraph that opens with a name with colons', 'std::vector is\n:dir: other'],
+    ['a source paragraph', '[source,asciidoc]\nText\n:dir: other'],
+    ['a paragraph in an example', '====\nText\n:dir: other\n===='],
+    ['a list item', '* item\n:dir: other'],
+  ];
+
+  it.each(blocks)('changes no include below it in %s', (_where, block) => {
+    const { content, unresolved } = assemble(aboveInclude(block));
+    expect(unresolved).toEqual([]);
+    expect(content.endsWith('\n\nChapter\n\nIn {dir}')).toBe(true);
+  });
+
+  it.each(blocks)('changes nothing below it with includes hidden in %s', (_where, block) => {
+    const { content } = assemble(aboveInclude(block), { showIncludes: false });
+    expect(content.endsWith('(src/ch.adoc)\n++++\n\nIn src')).toBe(true);
+  });
+
+  it('is left out of what a hidden include brings', () => {
+    const { content } = assemble(aboveInclude('include::listing.adoc[]'), { showIncludes: false });
+    expect(content).not.toContain('other');
+    expect(content).not.toContain('leveloffset');
+    expect(content.endsWith('In src')).toBe(true);
+  });
+
+  it.each([
+    ['a listing', '----\n:leveloffset: 2\n----'],
+    ['a paragraph', 'Text\n:leveloffset: 2'],
+  ])('shifts no heading below it in %s', (_where, block) => {
+    const { content } = assemble(`${block}\n\ninclude::src/ch.adoc[leveloffset=+1]`);
+    expect(content.endsWith('\n\n:leveloffset: 1\nChapter\n\n:leveloffset: 0')).toBe(true);
+  });
+
+  it('is shown as written in a listing with includes hidden, as is a reference there', () => {
+    const block = '----\n:full: {dir}/x\nUse {dir}\n----';
+    expect(assemble(aboveInclude(block), { showIncludes: false }).content).toContain(block);
+  });
+
+  it('is not what restores the heading level under a chapter that ends without a line break', () => {
+    const main = ':dir: src\n\ninclude::ends.adoc[leveloffset=+1]\n:dir: other\n\ninclude::{dir}/ch.adoc[]';
+    files['ends.adoc'] = '== Title\n\nText';
+    const { content, sourceMap } = assemble(main, { withSourceMap: true });
+    expect(content).toBe(':dir: src\n\n:leveloffset: 1\n== Title\n\nText\n\n:leveloffset: 0\n:dir: other\n\nWrong');
+    expect(sourceMap?.lineToSource.slice(5, 9)).toEqual([
+      { path: 'ends.adoc', sourceLine: 3 },
+      { path: 'main.adoc', sourceLine: 3 },
+      { path: 'main.adoc', sourceLine: 3 },
+      { path: 'main.adoc', sourceLine: 4 },
+    ]);
+  });
+
+  it.each([
+    ['below', 'include::text.adoc[leveloffset=+1]\n:dir: other'],
+    ['at the top of', 'Text\ninclude::sample.adoc[leveloffset=+1]'],
+  ])('is not one %s a file included with a heading level, which blank lines set apart', (_where, chapter) => {
+    files['text.adoc'] = 'Text';
+    files['nested.adoc'] = chapter;
+    expect(assemble(aboveInclude(chapter)).content).toContain('Wrong');
+    expect(assemble(aboveInclude(chapter), { showIncludes: false }).content).toContain('(other/ch.adoc)');
+    expect(assemble(aboveInclude('include::nested.adoc[]'), { showIncludes: false }).content).toContain('(other/ch.adoc)');
+  });
+
+  it.each([
+    ['a chapter title and its text', '= Chapter\nIntro text.'],
+    ['a description', 'term:: text\nmore text'],
+    ['a name with colons', 'std::vector is a container.'],
+    ['a pipe', 'ls -l |'],
+  ])('restores the heading level under a chapter that ends in %s', (_what, chapter) => {
+    files['ends.adoc'] = chapter;
+    expect(assemble('include::ends.adoc[leveloffset=+1]').content).toBe(`:leveloffset: 1\n${chapter}\n\n:leveloffset: 0`);
+  });
+
+  it('shifts no heading in a file included right under a paragraph line, where its level is text', () => {
+    files['nested.adoc'] = 'include::src/ch.adoc[leveloffset=+1]';
+    expect(assemble('Text\ninclude::nested.adoc[leveloffset=+1]').content)
+      .toBe('Text\n:leveloffset: 1\n\n:leveloffset: 1\nChapter\n\n:leveloffset: 0\n:leveloffset: 0');
+  });
+
+  it('leaves the directives beside it in the listing in force', () => {
+    const { content } = assemble(aboveInclude('----\n:dir: other\ninclude::{dir}/ch.adoc[]\nifdef::nope[]\ninclude::{dir}/ch.adoc[]\nendif::[]\n----'));
+    expect(content).toContain('----\n:dir: other\nChapter\nifdef::nope[]\ninclude::');
+  });
+
+  it('keeps the inline assignment such a line of a paragraph holds', () => {
+    expect(assemble(aboveInclude('Text\n:note: {set:dir:other}')).content).toContain('Wrong');
+  });
+
+  it.each([
+    ['a title and an author', '= Guide\nAna Rita\n:dir: other'],
+    ['a two-line title and an author', 'Guide\n=====\nAna Rita\n:dir: other'],
+    ['a title, a licence in a comment and an author', '= Guide\n////\nLicence\n\nText\n////\nAna Rita\n:dir: other'],
+    ['an author, a comment block and a revision', '= Guide\nAna Rita\n////\nnote\n////\nv1.0\n:dir: other'],
+    ['an entry with a name beyond ASCII', ':über: x\n:dir: other'],
+    ['a paragraph and a comment block', 'Text\n////\nnote\n////\n:dir: other'],
+    ['a section title', '== Section\n:dir: other'],
+    ['a two-line section title', 'Section\n~~~~~~~\n:dir: other'],
+    ['a block title', '.Title\n:dir: other'],
+    ['an anchor', '[[top]]\n:dir: other'],
+    ['block attributes that end a paragraph', 'Text\n[.lead]\n:dir: other'],
+    ['a comment', '// note\n:dir: other'],
+    ['a picture', 'image::a.png[]\n:dir: other'],
+    ['a break', '\'\'\'\n:dir: other'],
+    ['a page break', '<<<\n:dir: other'],
+    ['a Markdown break', '* * *\n:dir: other'],
+    ['a picture in a list item', '* item\nimage::a.png[]\n:dir: other'],
+    ['the start of a table cell', '|===\n|Text\na|\n:dir: other\n|==='],
+    ['a description', 'term:: text\n:dir: other'],
+    ['a description under an item', '* item\nterm:: text\n:dir: other'],
+    ['a listing', '----\ncode\n----\n:dir: other'],
+    ['a wrapped entry', ':x: a \\\nb\n:dir: other'],
+    ['a paragraph and a blank line', 'Text\n\n:dir: other'],
+    ['a paragraph the render skips', 'ifdef::nope[]\nText\nendif::[]\n:dir: other'],
+  ])('still counts right under %s', (_where, block) => {
+    expect(assemble(aboveInclude(block)).content).toContain('Wrong');
   });
 });

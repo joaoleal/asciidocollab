@@ -1,4 +1,4 @@
-import { applyLineAttributes, directivelessRanges, flatGatingScope, verbatimRanges } from '@asciidocollab/asciidoc-core';
+import { applyLineAttributes, directivelessRanges, flatGatingScope, linePlaces, verbatimRanges } from '@asciidocollab/asciidoc-core';
 import { ConditionalRegionStack } from './conditional-regions';
 import { RENDER_INTRINSIC_ATTRIBUTES } from './render-intrinsics';
 
@@ -41,8 +41,8 @@ export interface RegionLines {
  * Asciidoctor decides them: each region against the attributes in effect where it opens, so an
  * attribute the file sets below a region does not decide it, and one a skipped region sets applies
  * nowhere. Directives count on every line, as the preprocessor reads them before any block, except
- * inside a comment block, which it skips; an attribute entry inside a verbatim block or a `//` comment
- * is text.
+ * inside a comment block, which it skips; an attribute entry inside a verbatim block, a `//` comment
+ * or a paragraph is text.
  *
  * @param text - The file's full text.
  * @param start - The attributes in effect at the top of the file: what it inherits, over
@@ -54,6 +54,7 @@ export function regionLines(text: string, start: ReadonlyMap<string, string>): R
   const inactive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
   const directive: boolean[] = Array.from({ length: lines.length + 1 }, () => false);
   const verbatim = verbatimRanges(text);
+  const places = linePlaces(lines);
   const directiveless = directivelessRanges(text, verbatim);
   const attributes = new Map(start);
   const conditionScope = flatGatingScope(attributes);
@@ -69,7 +70,7 @@ export function regionLines(text: string, start: ReadonlyMap<string, string>): R
     const inComment = comment < directiveless.length && directiveless[comment].from <= cursor;
     directive[index + 1] = !inComment && stack.applyLine(line, conditionScope) !== null;
     const literal = (span < verbatim.length && verbatim[span].from <= cursor) || line.trimStart().startsWith('//');
-    if (!literal && !directive[index + 1] && stack.isActive()) applyLineAttributes(line, attributes);
+    if (!literal && !directive[index + 1] && stack.isActive()) applyLineAttributes(line, attributes, places[index] === 'text');
     inactive[index + 1] = !stack.isActive();
     cursor += line.length + 1;
   }

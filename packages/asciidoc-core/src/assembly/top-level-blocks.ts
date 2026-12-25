@@ -1,5 +1,6 @@
 import { BLOCK_ATTRIBUTES_RE, isListItemLine } from '../extraction/grammar';
 import { setextTitleLevel } from '../extraction/headings';
+import { ParagraphScope, type LinePlace } from '../extraction/paragraph-scope';
 
 /** Every line that opens a delimited block; group 1 closes a Markdown code block, whatever its language. */
 const FENCE_RE = /^(?:-{4,}|\.{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|~{4,}|\/{4,}|--|[|,:!]={3,}|(```)[^`]*)$/;
@@ -68,6 +69,8 @@ export class TopLevelBlocks {
   private inHeader = false;
   /** The last line is an attribute entry whose value goes on. */
   private wraps = false;
+  /** The paragraph the last line belongs to, in whichever block it stands. */
+  private text = new ParagraphScope();
 
   /**
    * A tracker of its own that starts where this one is.
@@ -75,7 +78,7 @@ export class TopLevelBlocks {
    * @returns A tracker whose reading leaves this one where it is.
    */
   copy(): TopLevelBlocks {
-    return Object.assign(new TopLevelBlocks(), this);
+    return Object.assign(new TopLevelBlocks(), this, { text: this.text.copy() });
   }
 
   /**
@@ -87,6 +90,15 @@ export class TopLevelBlocks {
   isInVerbatim(): boolean {
     const closing = this.innerClosing ?? this.closing;
     return !this.lost && closing !== null && VERBATIM_CLOSING_RE.test(closing);
+  }
+
+  /**
+   * Where the next line stands, in whichever block; an attribute entry in a paragraph is text.
+   *
+   * @returns Whether a block may start there, a paragraph goes on, or neither is certain.
+   */
+  nextPlace(): LinePlace {
+    return this.text.nextPlace();
   }
 
   /**
@@ -112,10 +124,15 @@ export class TopLevelBlocks {
    * @param text - One line or more.
    */
   read(text: string): void {
-    for (const line of text.split('\n')) this.readLine(line.trimEnd());
+    for (const line of text.split('\n')) {
+      // In the middle of a paragraph, what looks like an attribute entry is text, and wraps nothing.
+      const mayWrap = this.text.nextPlace() !== 'text';
+      this.text.read(line);
+      this.readLine(line.trimEnd(), mayWrap);
+    }
   }
 
-  private readLine(line: string): void {
+  private readLine(line: string, mayWrap: boolean): void {
     if (this.lost) return;
     if (this.closing !== null) {
       // A Markdown fence with a language may be the text of a two-line title.
@@ -127,7 +144,7 @@ export class TopLevelBlocks {
     }
     const wrapped = this.wraps;
     const underlined = this.paragraph === 'none' ? null : setextTitleLevel(this.lastText, line);
-    this.wraps = WRAPPED_ENTRY_RE.test(line);
+    this.wraps = mayWrap && WRAPPED_ENTRY_RE.test(line);
     if (line === '') {
       // Under a second blank line, a bare term takes even a fence for its text.
       const mayTakeFence = this.underTerm && this.atBlockStart;
