@@ -421,7 +421,8 @@ the installation will have, and starts only after you type `set up`. In a script
 that only together with `--new-server`.
 
 If the setup fails, fix the cause and run the same command again: it goes on with the setup. The site can't
-be reached until everything is restored.
+be reached until everything is restored. If only the last step fails, starting the services, the script says
+so. Then start them with `docker compose ... up -d` and don't restore again.
 
 Stop the old installation first: both would use the same address and email account.
 
@@ -515,8 +516,10 @@ first created with `db push`. Baseline it once, as described in
 ### What you have to protect
 
 `docker/.env` and `docker/pki/` hold every secret in the deployment. Anyone who
-can read them controls the instance, and the same goes for the backups `backup.sh` makes. All of
-them, and the timestamped copies that rotation creates, are gitignored and never copied into an image.
+can read them controls the instance, and the same goes for the backups `backup.sh` makes. They, the
+backups in `docker/backups/` and the timestamped copies that rotation creates are gitignored and never
+copied into an image. That does not cover a backup in another folder of the checkout, so choose one
+outside it.
 
 `docker/pki/ca.key` is the most sensitive file: it can mint certificates the
 services will trust. No container ever needs it and none gets it: each

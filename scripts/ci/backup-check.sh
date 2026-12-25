@@ -20,6 +20,7 @@ main() {
   check_full_backup
   check_backup_of_chosen_parts
   check_failed_backup
+  check_interrupted_backup
   set_markers new
   add_what_a_restore_must_remove
   check_refusals
@@ -90,13 +91,44 @@ wait_until_healthy() {
   die "not every service became healthy: $states"
 }
 
-# Runs a command with a Docker that cannot run new containers, as when the host is out of memory.
-without_docker_run() {
+# Runs a command with a Docker that does something else for some of its commands.
+#   $1  the arguments of those commands, as a shell pattern
+#   $2  what it does then
+with_docker_that() {
+  local pattern="$1" action="$2"; shift 2
   mkdir -p "$WORK/bin"
-  printf '#!/bin/sh\n[ "$1" != run ] || { echo "no new containers" >&2; exit 125; }\nexec "%s" "$@"\n' \
-    "$(command -v docker)" > "$WORK/bin/docker"
+  cat > "$WORK/bin/docker" <<STUB
+#!/bin/sh
+case "\$*" in $pattern) $action ;; esac
+exec "$(command -v docker)" "\$@"
+STUB
   chmod +x "$WORK/bin/docker"
   PATH="$WORK/bin:$PATH" "$@"
+}
+
+# As when the host is out of memory.
+without_docker_run() { with_docker_that 'run\ *' 'echo "no new containers" >&2; exit 125' "$@"; }
+
+# Interrupts a backup twice, as an impatient Ctrl-C does, once it says something. Copying takes until then.
+# TERM stands for Ctrl-C, whose signal a script's background commands ignore.
+interrupt_backup_at() {
+  local pid
+  : > "$OUTPUT"
+  with_docker_that 'run\ *' 'sleep 60; exit 1' setsid bash "$STACK/backup.sh" "$WORK/interrupted" > "$OUTPUT" 2>&1 &
+  for _ in $(seq 100); do
+    if grep -q "$1" "$OUTPUT"; then break; fi
+    sleep 0.2
+  done
+  grep -q "$1" "$OUTPUT" || die "the backup never said '$1': $(cat "$OUTPUT")"
+  sleep 0.5
+  pid="$(pgrep -of "^bash $STACK/backup.sh $WORK/interrupted")"
+  kill -TERM -- "-$pid"
+  sleep 0.3
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  if wait $!; then die "the interrupted backup succeeded"; fi
+  sleep 3
+  expect_writers_running "a backup interrupted at '$1'"
+  [ -z "$(ls -A "$WORK/interrupted")" ] || die "an interrupted backup left files behind"
 }
 
 expect_writers_running() {
@@ -120,7 +152,7 @@ check_full_backup() {
 check_backup_of_chosen_parts() {
   local before
   before="$(started_at)"
-  backup_as "$DATABASE_ONLY" --only database,env
+  backup_as "$DATABASE_ONLY" --only "database, env"
   expect_files "$DATABASE_ONLY" "SHA256SUMS database.dump env"
   backup_as "$WORK/admin-only" --skip database,project-files,git-conflicts,env
   expect_files "$WORK/admin-only" "SHA256SUMS admin-files.tar.gz"
@@ -131,6 +163,14 @@ check_failed_backup() {
   expect_refusal "no new containers" without_docker_run bash "$STACK/backup.sh" --only git-conflicts "$WORK/failed"
   [ -z "$(ls -A "$WORK/failed")" ] || die "a failed backup left files behind"
   expect_writers_running "a failed backup"
+}
+
+check_interrupted_backup() {
+  interrupt_backup_at "stopping api"
+  interrupt_backup_at "copying project-files"
+  # The reader leaves after the first line, as a terminal does when its connection drops.
+  { backup "$WORK/unread" 2>&1 || true; } | head -n 1
+  expect_writers_running "a backup whose output nobody reads"
 }
 
 check_one_at_a_time() {
@@ -152,6 +192,7 @@ check_refusals() {
   (cd "$other_key" && sha256sum -- [!S]* > SHA256SUMS)
 
   expect_refusal "unknown part"      backup --only everything
+  expect_refusal "names no part"     backup --skip " "
   expect_refusal "not both"          backup --only database --skip env
   expect_refusal "needs a list"      backup --only
   expect_refusal "unknown part"      restore --yes --only env "$FULL"
@@ -210,9 +251,9 @@ create_new_server_folder() {
   chmod +x "$folder/build-pdf-engine.sh"
 }
 
-# First while the settings are made, then while the project files are restored. The run after these two has to
-# finish the setup, with every service started.
-check_setup_that_fails_twice() {
+# First while the settings are made, then while the project files are restored, and then at the very end. By
+# then all data is back, so this is an installation, whose next restore has to start every service.
+check_setup_that_fails() {
   local other_settings="$WORK/other-settings"
   mv "$STACK/generate-secrets.sh" "$STACK/generate-secrets.real"
   printf '#!/bin/sh\nexit 1\n' > "$STACK/generate-secrets.sh"
@@ -228,6 +269,9 @@ check_setup_that_fails_twice() {
   echo "# other" >> "$other_settings/env"
   (cd "$other_settings" && sha256sum -- [!S]* > SHA256SUMS)
   expect_refusal "other settings" restore --yes --new-server "$other_settings"
+
+  expect_refusal "everything is restored" with_docker_that 'compose\ *\ up\ -d' 'exit 1' \
+    bash "$STACK/restore.sh" --yes --new-server "$FULL"
 }
 
 check_new_server() {
@@ -247,13 +291,13 @@ check_new_server() {
   grep -q "https://$(sed -n 's/^ADC_DOMAIN=//p' "$FULL/env")" "$OUTPUT" || die "the setup did not name the address"
   [ ! -e "$STACK/.env" ] && [ ! -e "$STACK/engine-built" ] || die "a refused setup changed the new server"
 
-  check_setup_that_fails_twice
-  restore --yes --new-server "$FULL"
+  check_setup_that_fails
+  expect_refusal "has an installation" restore --yes --new-server "$FULL"
+  restore --yes "$FULL"
   wait_until_healthy
   expect_markers "old old old old" "restoring on a new server"
   [ -e "$STACK/engine-built" ] || die "the PDF engine was not built on the new server"
   [ -z "$(find "$STACK/.env" -perm /077)" ] || die "other users of the new server can read docker/.env"
-  expect_refusal "has an installation" restore --yes --new-server "$FULL"
 }
 
 main

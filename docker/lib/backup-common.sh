@@ -42,6 +42,9 @@ choose_parts() {
   local offered part
   offered="$(IFS=,; echo "$*")"
   [ -z "$ONLY" ] || [ -z "$SKIP" ] || usage_error "use --only or --skip, not both"
+  ONLY="${ONLY//[[:space:]]/,}"   # so "database, env" means the same as "database,env"
+  SKIP="${SKIP//[[:space:]]/,}"
+  if [[ "$ONLY$SKIP" =~ ^,+$ ]]; then usage_error "the list names no part"; fi
   for part in ${ONLY//,/ } ${SKIP//,/ }; do
     in_list "$part" "$offered" || usage_error "unknown part '$part'; the parts are: ${offered//,/, }"
   done

@@ -41,6 +41,7 @@ BACKUP=""
 ASK=1
 NEW_SERVER=""       # --new-server was given
 SET_UP=""           # this run sets up the installation
+RESTORED=""         # all data is back; only starting the services is left
 
 main() {
   parse_arguments "$@"
@@ -59,8 +60,9 @@ main() {
     say "restoring $part"
     restore_part "$part" "$BACKUP/${FILE_OF[$part]}"
   done
-  start_installation
+  RESTORED=1
   rm -f "$UNFINISHED_SETUP"
+  start_installation
   say "restored ${CHOSEN[*]} from $BACKUP"
 }
 
@@ -184,28 +186,31 @@ restore_database() {
   run_sql 'ALTER DATABASE asciidocollab_restore RENAME TO asciidocollab'
 }
 
-run_sql() { compose exec -T postgres psql -U asciidocollab -d postgres -v ON_ERROR_STOP=1 -q -c "$1"; }
+run_sql() { compose exec -T postgres psql -U asciidocollab -d postgres -v ON_ERROR_STOP=1 -q -c "$1" < /dev/null; }
 
 # ─── Finishing ────────────────────────────────────────────────────────────────
 # `up` and not `start`, because it also runs the migrations a backup from an older version needs.
 #
-# On an existing installation it names the services that were stopped. After a long restore web counts as
-# unhealthy, because its health check needs the api, and starting everything would fail on that.
+# On an existing installation it names the services that were stopped, and those that never started because
+# the end of a setup failed. After a long restore web counts as unhealthy, because its health check needs the
+# api, and starting everything would fail on that.
 start_installation() {
-  if [ -n "$SET_UP" ]; then
-    say "starting the installation"
-    compose up -d
-  else
-    say "starting ${WRITERS[*]}"
-    compose up -d "${WRITERS[@]}"
+  local services=()
+  if [ -z "$SET_UP" ]; then
+    mapfile -t services < <({ printf '%s\n' "${WRITERS[@]}"; compose ps -a --status created --format '{{.Service}}'; } | sort -u)
   fi
+  say "starting ${services[*]:-the installation}"
+  compose up -d "${services[@]}"
 }
 
 report_failure() {
   local status=$?
   trap - EXIT
   if [ "$status" -eq 0 ]; then exit 0; fi
-  if [ -n "$SET_UP" ]; then
+  if [ -n "$RESTORED" ]; then
+    echo "FATAL: everything is restored, but not every service started. Do not restore again: fix what the output above says and run
+       docker compose -f docker/docker-compose.prod.yml up -d" >&2
+  elif [ -n "$SET_UP" ]; then
     echo "FATAL: the setup did not finish. Fix what the output above says and run the same command again; it goes on with the setup." >&2
   else
     echo "FATAL: the restore did not finish, and ${WRITERS[*]} may be stopped. Fix what the output above says and run it again." >&2

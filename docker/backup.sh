@@ -37,12 +37,13 @@ STOPPED=()          # the services to start again
 STOPPED_CONTAINERS=()
 
 main() {
+  exec < /dev/null   # Docker would read the terminal, and the shell suspends a background job that does
   parse_arguments "$@"
   check_installation
   lock_installation
   create_unfinished_folder
   trap clean_up EXIT
-  trap 'exit 130' INT TERM HUP
+  trap 'exit 130' INT TERM HUP PIPE
 
   if copies_project_volumes; then stop_writers; fi
   local part
@@ -95,17 +96,28 @@ stop_writers() {
   compose stop "${STOPPED[@]}"
 }
 
-# Starts the containers with `docker start`: `compose start` refuses when the finished container of the
-# migrations is gone, which any `docker container prune` removes.
+# Starting the services comes first, and nothing may prevent it: not a second Ctrl-C, nor output that fails
+# because the terminal is gone.
 clean_up() {
   local status=$?
   trap - EXIT
+  trap '' INT TERM HUP PIPE
+  set +e
+  start_writers || status=1
   rm -rf "$UNFINISHED"
-  if [ ${#STOPPED[@]} -gt 0 ]; then
-    say "starting ${STOPPED[*]}"
-    docker start "${STOPPED_CONTAINERS[@]}" > /dev/null || die "could not start ${STOPPED[*]} again; see the output above."
-  fi
   exit "$status"
+}
+
+# An interrupted stop goes on inside Docker and would undo the start, so this waits for its end. `setsid`
+# keeps Ctrl-C away from Docker's commands. `docker start` and not `compose start`, which refuses when the
+# finished container of the migrations is gone, as after `docker container prune`.
+start_writers() {
+  [ ${#STOPPED[@]} -gt 0 ] || return 0
+  say "starting ${STOPPED[*]}"
+  setsid --wait docker stop "${STOPPED_CONTAINERS[@]}" > /dev/null 2>&1
+  setsid --wait docker start "${STOPPED_CONTAINERS[@]}" > /dev/null && return 0
+  echo "FATAL: could not start ${STOPPED[*]} again; see the output above." >&2
+  return 1
 }
 
 # ─── The parts ────────────────────────────────────────────────────────────────
