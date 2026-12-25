@@ -116,3 +116,6 @@ Pull requests are not accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says how 
 ## License
 
 [Apache License 2.0](LICENSE)
+
+The spelling dictionaries are separate works under licenses of their own, some of them the GPL. Their licenses and
+sources are listed in `NOTICE.txt`, which every installation serves at `/dictionaries/NOTICE.txt`.
