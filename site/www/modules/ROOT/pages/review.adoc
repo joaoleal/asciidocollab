@@ -14,6 +14,10 @@ The writer replies in the same thread, edits the text and resolves it. A resolve
 
 image::review-thread.webp["A highlighted passage in the editor with its comment thread beside it: a question from Wendy and a reply from Ana Rita.",1280,480]
 
+== Suggest other words
+
+To propose a change, start a comment and switch to *Suggest a change*. The suggestion marks the words that go and the words that come, and an editor or owner accepts or rejects it.
+
 == Turn a comment into a task
 
 When a comment needs work, convert it to a task, give it to someone and set a due date. The discussion stays with it.

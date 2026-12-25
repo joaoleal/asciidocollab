@@ -32,6 +32,9 @@ IMPORTANT: This tour ships a custom PDF theme at `theme/showcase-theme.yml`. Whe
 you export this project, that theme — not the Asciidoctor default — styles the
 result.
 
+*Export to HTML* makes one file with everything in it, or a zip with the images in
+their own folder. An owner chooses which in the project settings.
+
 === Syntax-highlighted code
 
 Code blocks use `----` delimiters with a `[source,LANGUAGE]` attribute, and a
@@ -69,7 +72,7 @@ heading:
 [source,bash]
 ----
 # There is nothing to install to export — it all runs in the browser.
-echo "Open the project, then choose Export > PDF."
+echo "Open the project, then choose Export to PDF."
 ----
 
 [#code-callouts]
@@ -94,7 +97,7 @@ text.insert(0, "= Hello, collaborators!"); // <3>
 === Live STEM / math
 
 With `:stem:` set in the document header, {product-name} renders mathematical
-notation live in the preview. Write inline math with `stem:[...]`, such as
+notation live in the preview. Write inline math with `+stem:[...]+`, such as
 stem:[sqrt(4) = 2] or the mass-energy relation stem:[E = m c^2]. For a
 displayed equation, use a `[stem]` block:
 
@@ -112,6 +115,17 @@ f(x) = (1) / (sqrt(2 pi sigma^2)) e^(-((x - mu)^2) / (2 sigma^2))
 
 TIP: The notation above is AsciiMath. It renders the same way in the live HTML
 preview and in the exported PDF, so what you draft is what you ship.
+
+=== Diagrams
+
+A block marked `[mermaid]`, `[graphviz]`, `[vega]` or `[vegalite]` is drawn as a
+diagram, in the preview and in the PDF:
+
+[mermaid]
+----
+flowchart LR
+  Write --> Review --> Export
+----
 
 === Other useful blocks
 
@@ -135,7 +149,7 @@ demo-project/
     workflow.svg
 ----
 
-And a *literal* block, indented or marked with `....`, preserves spacing exactly:
+And a *literal* block, indented or marked with `+....+`, preserves spacing exactly:
 
 ....
 main file  ->  include tree  ->  cross-file intelligence
@@ -143,5 +157,5 @@ main file  ->  include tree  ->  cross-file intelligence
 
 === Where to go next
 
-Your document is written, collaborated on, and exported. One chapter remains:
-putting it under version control. Continue to <<git,working with Git>>.
+Your document is written, collaborated on, and exported. Two chapters
+remain. The next puts it under version control: <<git,working with Git>>.

@@ -558,7 +558,7 @@ describe('HTML export style', () => {
     const save = stub({ config: { htmlExport: { style: 'asciidoctor' } } });
     renderSection('html');
     expect(chosenOption(screen.getByLabelText(/^style$/i))).toBe('Asciidoctor');
-    pickOption(screen.getByLabelText(/^style$/i), 'AsciidoCollab');
+    pickOption(screen.getByLabelText(/^style$/i), 'AsciiDoCollab');
     fireEvent.click(screen.getByRole('button', { name: /save render options/i }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls.at(-1)?.[0]).toMatchObject({ htmlExport: { style: 'asciidocollab' } });

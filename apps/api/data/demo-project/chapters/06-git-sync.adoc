@@ -8,32 +8,35 @@ want your project in a Git repository — for backup, release history, or to sha
 it with people who work outside the app — {product-name} connects a project to a
 remote and lets you commit, pull, and push without leaving the editor.
 
-NOTE: Git actions need the *editor* role. Because this tour is read-only (you are
-a <<roles,viewer>>), the sync controls are visible but disabled here. In a project
-of your own you drive them all from the toolbar above the editor.
+NOTE: This tour is not connected to a repository, so you see no Git controls here.
+In a connected project they are in the header above the editor. An owner connects
+the repository. Editors and owners commit, pull, push and switch branches, and
+<<roles,viewers>> can read the history.
 
 [#git-connect]
 === Connecting a project to a remote
 
-There are three ways to link {product-name} and a remote repository, all reached
-from the Git menu:
+There are three ways to link a project and a remote repository:
 
-Connect:: Attach an *existing* remote to the project you already have. Your
-current files stay as they are and become the working copy of that repository.
-Import:: Pull an existing remote into a *brand-new* project — a one-step way to
-start editing a repository you already keep elsewhere.
-Initialize:: Publish your current project to a *new, empty* remote you have just
-created on the provider. {product-name} makes the first commit and pushes it for
-you.
+Connect to a remote:: In the project's settings, under *Git Repository*. This
+attaches a repository that already has content. Your files stay as they are, and
+whatever differs from the branch shows as changes you can commit.
+Initialize & publish:: In the same place. This publishes your project to a new,
+empty repository, with a first commit.
+Import from Git:: On the dashboard. This makes a new project from an existing
+repository.
 
 [#git-providers]
 === Providers and access tokens
 
-{product-name} works with the three major hosts:
+{product-name} works with these hosts:
 
 * *GitHub*
 * *GitLab*
-* *Bitbucket*
+* *Bitbucket* Cloud and Data Center
+
+A GitLab or GitHub Enterprise server of your own works too, once your
+{product-name} administrator has allowed its address.
 
 You authorize {product-name} with an *access token* that you create on the
 provider. The connect dialog links straight to each provider's official guide so
@@ -41,7 +44,8 @@ you can generate the right kind of credential (each opens in a new tab):
 
 * GitHub — https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens[personal access token^]
 * GitLab — https://docs.gitlab.com/user/profile/personal_access_tokens/[personal access token^]
-* Bitbucket — https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/[API token^]
+* Bitbucket Cloud — https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/[API token^]
+* Bitbucket Data Center — https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html[HTTP access token^]
 
 TIP: If your {product-name} administrator has enabled *guided OAuth* for a
 provider, a *Connect with…* button appears in the Connect dialog and you can
@@ -60,8 +64,8 @@ Push:: Send your commits up to the remote so others can pull them.
 
 The toolbar always shows how far you have diverged from the remote — an
 *ahead/behind* count that tells you how many commits you have to push and how many
-are waiting to be pulled. In the file tree, each file wears a small *status badge*
-so you can see at a glance what has been added, modified, or is still uncommitted.
+are waiting to be pulled. In the file tree, the color of a file's name says whether
+it is new or modified, and a dot marks a folder that holds changes.
 
 [#git-branches]
 === Branches
@@ -89,20 +93,22 @@ Most sync is uneventful. Only two actions can ever *conflict* — a *pull* and a
 happens, {product-name} pauses the project in a *conflict state*: editing is held
 until the conflict is settled, so nothing is lost.
 
-You resolve the conflict one file at a time, choosing for each:
+You resolve the conflict one file at a time:
 
-Ours:: Keep your version of the file.
-Theirs:: Take the incoming version from the remote (or the branch you switched to).
-A hand-merged version:: Edit the file yourself to combine both sides exactly how
-you want.
+Take one side:: After a pull, *All yours* keeps your version of the file and *All
+incoming* takes the remote's. After a branch switch, the buttons are *All your
+changes* and *All from the branch*.
+Merge by hand:: *Open merge editor* shows both versions. You choose for each
+conflict, or write the text yourself.
 
-When every file has a resolution, you *complete the merge* and the project returns
-to normal editing.
+When every file is resolved, select *Complete pull* or *Complete switch*, and the
+project returns to normal editing.
 
 [IMPORTANT]
 ====
-A pull can also be *undone*. If you would rather not deal with the incoming
-changes right now — conflict or not — abort the pull and {product-name} restores
-your project to *exactly* the state it was in beforehand, as if the pull had never
-happened.
+You can go back. While a conflict is open, *Undo pull* or *Undo switch* returns the
+project to how it was before. After a pull or switch without conflicts, *Undo* does
+the same, as long as nobody has changed the project since.
 ====
+
+Last chapter: <<ai-agents,working with AI agents>>.

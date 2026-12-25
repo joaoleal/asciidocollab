@@ -104,7 +104,7 @@ const PACKAGING_OPTIONS: readonly SelectOption<'' | NonNullable<NonNullable<Rend
 ];
 const HTML_STYLE_OPTIONS: readonly SelectOption<'' | NonNullable<NonNullable<RenderConfig['htmlExport']>['style']>>[] = [
   { value: '', label: 'Not set (each person’s own preview style)' },
-  { value: 'asciidocollab', label: 'AsciidoCollab' },
+  { value: 'asciidocollab', label: 'AsciiDoCollab' },
   { value: 'asciidoctor', label: 'Asciidoctor' },
 ];
 const HTML_THEME_OPTIONS: readonly SelectOption<'' | NonNullable<NonNullable<RenderConfig['htmlExport']>['theme']>>[] = [
@@ -663,7 +663,7 @@ function RenderingFields(): React.JSX.Element {
  * renders — which is why neither becomes an Asciidoctor attribute.
  *
  * Both live on the project, not on the person exporting: the artifact a project hands out should have
- * the same shape whoever produced it. The visual style itself (AsciidoCollab vs Asciidoctor) is
+ * the same shape whoever produced it. The visual style itself (AsciiDoCollab vs Asciidoctor) is
  * deliberately NOT here — it stays the per-person preview preference the export reads at export time.
  */
 function HtmlFields(): React.JSX.Element {
@@ -742,7 +742,7 @@ function HtmlFields(): React.JSX.Element {
           <p className="text-xs text-muted-foreground">
             An exported file has no app around it, so it has to commit to real colours. Light prints
             correctly and is what a recipient expects of a document; dark matches a dark editor but
-            makes for a heavy print. This applies to the AsciidoCollab style only — the Asciidoctor
+            makes for a heavy print. This applies to the AsciiDoCollab style only — the Asciidoctor
             stylesheet is light-only.
           </p>
         </div>

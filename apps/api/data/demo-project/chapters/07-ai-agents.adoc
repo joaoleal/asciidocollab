@@ -8,9 +8,9 @@ projects on your behalf: it can read files, search them and propose changes. It
 only ever does so through a *grant* that you approve, in projects whose owners
 allow agents.
 
-NOTE: This tour is read-only (you are a <<roles,viewer>>) and agents are off in
-it, so the agent controls described here are visible but disabled. In a project
-of your own, an owner switches them on.
+NOTE: Agents are off on a new server until an administrator turns them on, and off
+in every project until an owner allows them. They stay off in this tour. The
+*Agents off* button in the header says what agents may do in a project.
 
 [#ai-grants]
 === What a grant is
@@ -60,7 +60,7 @@ then select *Allow*.
 
 NOTE: If your program is not on the list, choose *Another assistant*. It shows the
 address to add to the program as a remote MCP server, such as
-`https://docs.example.com/mcp`. If the program is new to this
+`+https://docs.example.com/mcp+`. If the program is new to this
 server, the page that opens says so: select *Ask an administrator*, and connect
 again once it is approved.
 
@@ -73,6 +73,9 @@ Who it is:: *Verified* means the program's maker published a page that identifie
 it, and names the site that page is on. *Name not verified* means that the program
 only says what it is called.
 Where access is sent:: Either a website, or a program on your own computer.
+
+What the agent reads leaves this server for the company that provides the agent, so
+choose only the projects and folders it needs.
 
 IMPORTANT: Select *Allow* only if you started this connection yourself. If the page
 opened without you asking for it, select *Deny*.
@@ -158,8 +161,9 @@ You find them in two places:
 
 * in the file, where the passage is marked in the editor and the comments rail
   shows a card with the old and new wording;
-* in the list behind the *Waiting for review* button in the project header, which
-  collects the suggestions of every file and filters them by agent and by file.
+* in the *Waiting for review* list, which collects the suggestions of every file and
+  filters them by agent and by file. A button in the project header, such as *3 to
+  review*, opens it when something waits.
 
 Every member sees suggestions. Editors and owners decide on them:
 
@@ -317,8 +321,8 @@ the grant ends both at once.
 Several locks stand between an agent and your work, and every one must allow an
 action before it happens:
 
-. The instance: an administrator can turn agents off for the whole installation,
-or require a person's approval for every write.
+. The instance: agents are off on a new server. An administrator turns them on for
+the whole installation, and can require a person's approval for every write.
 . The project: its owners' policy, off by default.
 . Your role in the project, read again on every request.
 . The grant: its permissions, projects, folders and expiry.

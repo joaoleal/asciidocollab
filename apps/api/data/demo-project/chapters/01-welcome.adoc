@@ -5,9 +5,9 @@ This chapter orients you: what {product-name} is, what you are looking at right
 now, and how the pieces of the screen fit together. Later chapters teach the
 AsciiDoc syntax itself and go deeper on collaboration and export.
 
-TIP: Everything you read here is a real {product-name} document. As you scroll
-the editor, watch the preview on the right update — that is the live rendering
-pipeline in action.
+TIP: Everything you read here is a real {product-name} document, with its source in
+the editor and the rendered page in the preview. Select *enable scroll sync* above
+the preview to make it follow the editor.
 
 === The three-panel editor
 
@@ -34,7 +34,7 @@ build step — just write.
 {product-name} projects have three roles:
 
 Viewer:: Read-only access. Can open files, browse the outline, search, see
-comments and suggestions, and export to PDF — but cannot change the text.
+comments and suggestions, and export to PDF or HTML — but cannot change the text.
 Editor:: Everything a viewer can do, plus editing content, leaving review
 comments, suggesting changes, and accepting or rejecting suggestions.
 Owner:: Full control, including project settings, the render configuration, the

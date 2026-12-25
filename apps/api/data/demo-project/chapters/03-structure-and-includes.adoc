@@ -9,7 +9,8 @@ itself with conditional regions.
 === Includes and the main file
 
 The `include::[]` directive pulls another file in at that exact spot. This very
-document is built that way — `index.adoc` is nothing but a header followed by:
+document is built that way — `index.adoc` holds the header, a short
+introduction and lines like these:
 
 [source,asciidoc]
 ----
@@ -25,13 +26,13 @@ the backslash. Paths are resolved *relative to the including file*: because
 whereas a file already inside `chapters/` would include a sibling with just
 `include::01-welcome.adoc[]`.
 
-Each included file starts at a `==` heading and carries *no* level-0 `=` title,
-so it slots cleanly under the root document's title.
+Each included file has *no* level-0 `=` title, and its headings start at `==`, so
+it slots cleanly under the root document's title.
 
 The file you point the project at is called the *main file*. Designating one
-tells {product-name} which file is the root of the include tree, which in turn
-unlocks project-wide intelligence — attribute resolution, cross-file
-`<<xrefs>>`, and Rename across files. See <<collaborating>> for the full list.
+tells {product-name} which file is the root of the include tree, so
+attributes, cross-file `+<<xrefs>>+` and Rename cover the whole document whichever
+chapter is open. See <<collaborating>> for the full list.
 
 [#tables]
 === Tables
@@ -69,7 +70,9 @@ a| The five kinds are:
 
 * NOTE
 * TIP
+* IMPORTANT
 * WARNING
+* CAUTION
 
 ...and rendered right inside a table cell.
 
@@ -91,7 +94,7 @@ second column is monospaced simply because its spec is `1m`:
 
 | Find in the open file | Ctrl+F
 | Go to Symbol | Ctrl+Shift+O
-| Project-wide search | Ctrl+Shift+F
+| Refactor (rename, find usages) | Ctrl+Shift+R
 |===
 
 The style operators you can append to a column width are:
@@ -133,7 +136,7 @@ endif::[]
 `ifeval` compares values. Here it confirms the showcase version numerically:
 
 ifeval::[{showcase-version} == 1.0]
-TIP: `ifeval` evaluated `{showcase-version} == 1.0` as true, so this tip shows.
+TIP: `ifeval` evaluated `+{showcase-version} == 1.0+` as true, so this tip shows.
 endif::[]
 
 Conditional regions are perfect for maintaining one source with several

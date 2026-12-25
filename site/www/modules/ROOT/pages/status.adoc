@@ -8,7 +8,7 @@ AsciiDoCollab has not reached 1.0. This page says what you can use today and wha
 
 * xref:writing.adoc[Writing] with a live preview.
 * xref:collaboration.adoc[Editing together], with invitations and roles.
-* xref:review.adoc[Review] comments and tasks.
+* xref:review.adoc[Review] comments, suggested changes and tasks.
 * xref:export.adoc[Export] to PDF and HTML, with a PDF preview.
 * xref:themes.adoc[PDF themes], edited beside a sample document.
 * xref:git.adoc[Git] sync with GitHub, GitLab and Bitbucket.
@@ -30,7 +30,6 @@ AsciiDoCollab doesn't have these today.
 * Export to EPUB or Word.
 * PlantUML and ditaa diagrams. Mermaid, Graphviz and Vega work.
 * Grammar checking in languages other than English.
-* Suggested edits from people. Reviewers comment, and AI assistants can suggest.
 * Editing without a connection to the server. You can read until it comes back.
 
 == Before 1.0

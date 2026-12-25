@@ -65,7 +65,7 @@ image::start-dashboard.webp["The dashboard with a project and the Guided Tour, a
 
 == Keep it running
 
-Back up the database, the project files and `docker/.env` together. Without the key in that file, the Git tokens in a backup can't be read.
+Back up the database, the project files, any unfinished conflict resolutions and `docker/.env` together. Without the key in that file, the Git tokens in a backup can't be read.
 
 Before you upgrade, take a backup. The {repo-url}/blob/main/docker/README.md#4-operations[deployment guide] has the commands for both.
 
