@@ -62,8 +62,8 @@ views {
       each other, so some cross, always at a right angle and always in different
       colours.
 
-      The guard in CI enforces the rule for ten of the thirteen. A dashed border
-      marks the three it does not cover.
+      The guard in CI enforces the rule for eleven of the thirteen. A dashed border
+      marks the two it does not cover.
     '''
 
     group 'Apps' {

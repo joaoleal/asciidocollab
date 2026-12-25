@@ -120,8 +120,7 @@
         "txt": "The only process that runs git."
       },
       "tags": [
-        "ring-delivery",
-        "unguarded"
+        "ring-delivery"
       ],
       "notation": "App (apps/*)",
       "technology": "Node.js, git, git-lfs",

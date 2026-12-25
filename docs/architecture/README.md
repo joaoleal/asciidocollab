@@ -129,7 +129,7 @@ The colour of a line says which workspace it leaves; the view's description list
 
 `onion.config.json` sets what each layer may import, and `scripts/ci/architecture-guard.mjs` fails the build on anything else. Two things it does not tell you:
 
-- It covers ten of the thirteen workspaces. `git-worker`, `db` and `testing` are not layers in that file, and have a dashed border here.
+- It covers eleven of the thirteen workspaces, and fails when an app is missing. `db` and `testing` are not layers in that file, and have a dashed border here.
 - `api`, `collab`, `git-worker` and `infrastructure` declare `@asciidocollab/db`, but only `testing` imports it. The others import `@prisma/client`, which that package generates.
 
 `shared` and `domain` share a band because neither may depend on the other. `shared` has to work in a browser, so it mirrors a value the domain owns instead of importing it, and a test holds the two equal.

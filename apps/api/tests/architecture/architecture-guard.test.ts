@@ -36,9 +36,10 @@ interface FixtureLayer {
  * Runs the guard over a throwaway workspace.
  *
  * @param layers - Layer name → its fixture definition.
+ * @param files - Files outside every layer, as path from the root → contents.
  * @returns The guard's exit code and combined output.
  */
-function runGuard(layers: Record<string, FixtureLayer>): { code: number; output: string } {
+function runGuard(layers: Record<string, FixtureLayer>, files: Record<string, string> = {}): { code: number; output: string } {
   const root = mkdtempSync(path.join(tmpdir(), 'arch-guard-'));
   try {
     mkdirSync(path.join(root, 'scripts', 'ci'), { recursive: true });
@@ -68,6 +69,10 @@ function runGuard(layers: Record<string, FixtureLayer>): { code: number; output:
       config.rules.push({ from: layer, allowedImports: spec.allowedImports });
     }
     writeFileSync(path.join(root, 'onion.config.json'), JSON.stringify(config));
+    for (const [file, contents] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), contents);
+    }
 
     try {
       const output = execFileSync('node', [path.join(root, 'scripts', 'ci', 'architecture-guard.mjs')], {
@@ -226,6 +231,17 @@ describe('architecture guard', () => {
     });
     expect(code).toBe(1);
     expect(output).toContain('inner → outer');
+  });
+
+  test('fails when an app has no layer, and names it', () => {
+    const { code, output } = runGuard({ inner: INNER }, { 'apps/forgotten/package.json': '{"name":"@fixture/forgotten"}' });
+    expect(code).toBe(1);
+    expect(output).toContain('apps/forgotten');
+  });
+
+  test('ignores a directory in apps/ that is not a workspace, such as leftover build output', () => {
+    const { code } = runGuard({ inner: INNER }, { 'apps/leftover/dist/index.js': '' });
+    expect(code).toBe(0);
   });
 
   test('rejects a config whose layer has no rule, rather than skipping it', () => {

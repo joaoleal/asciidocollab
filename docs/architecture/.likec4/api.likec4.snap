@@ -437,7 +437,6 @@
       },
       "tags": [
         "ring-delivery",
-        "unguarded",
         "operator-supplied"
       ],
       "notation": "App (apps/*)",

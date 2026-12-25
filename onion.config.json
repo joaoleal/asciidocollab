@@ -9,6 +9,7 @@
     "api": "./apps/api/src",
     "web": "./apps/web/src",
     "collab": "./apps/collab/src",
+    "git-worker": "./apps/git-worker/src",
     "mcp": "./apps/mcp/src"
   },
   "rules": [
@@ -20,6 +21,7 @@
     { "from": "infrastructure", "allowedImports": ["domain", "shared", "primitives"] },
     { "from": "api", "allowedImports": ["domain", "infrastructure", "shared", "primitives"] },
     { "from": "collab", "allowedImports": ["domain", "infrastructure", "shared", "primitives"] },
+    { "from": "git-worker", "allowedImports": ["domain", "infrastructure", "shared"] },
     { "from": "web", "allowedImports": ["shared", "asciidoc-core", "asciidoc-pdf", "primitives"] },
     { "from": "mcp", "allowedImports": ["shared"] }
   ]

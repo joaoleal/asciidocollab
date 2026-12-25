@@ -6,7 +6,7 @@
   "_stage": "layouted",
   "sourcePath": "views.c4",
   "description": {
-    "md": "Every workspace and every dependency between them, in layers: outermost at\nthe top, the innermost ring at the bottom. A line points at the workspace\nthat is depended on, down or sideways and never up.\n\n**Line style** says what kind of dependency it is:\n\n- solid: the workspace uses it (twenty-nine)\n- dashed: only its tests and tooling use it (six)\n\n**Line colour** says which workspace it leaves: web blue, api orange,\ncollab purple, git-worker pink, mcp yellow, infrastructure green,\nasciidoc-pdf teal, shared indigo, domain red, testing grey. This many lines cannot all avoid\neach other, so some cross, always at a right angle and always in different\ncolours.\n\nThe guard in CI enforces the rule for ten of the thirteen. A dashed border\nmarks the three it does not cover."
+    "md": "Every workspace and every dependency between them, in layers: outermost at\nthe top, the innermost ring at the bottom. A line points at the workspace\nthat is depended on, down or sideways and never up.\n\n**Line style** says what kind of dependency it is:\n\n- solid: the workspace uses it (twenty-nine)\n- dashed: only its tests and tooling use it (six)\n\n**Line colour** says which workspace it leaves: web blue, api orange,\ncollab purple, git-worker pink, mcp yellow, infrastructure green,\nasciidoc-pdf teal, shared indigo, domain red, testing grey. This many lines cannot all avoid\neach other, so some cross, always at a right angle and always in different\ncolours.\n\nThe guard in CI enforces the rule for eleven of the thirteen. A dashed border\nmarks the two it does not cover."
   },
   "title": "The thirteen workspaces, in layers",
   "id": "layers",
@@ -313,15 +313,13 @@
       "color": "delivery",
       "style": {
         "opacity": 12,
-        "size": "md",
-        "border": "dashed"
+        "size": "md"
       },
       "description": {
         "txt": "The only process that runs git."
       },
       "tags": [
-        "ring-delivery",
-        "unguarded"
+        "ring-delivery"
       ],
       "notation": "App (apps/*)",
       "technology": "Node.js, git, git-lfs",
