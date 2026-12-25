@@ -101,6 +101,14 @@ describe('table completions over a live syntax tree', () => {
     expect(result).toBeNull();
   });
 
+  test.each([
+    ['the fence of an open table', '|====\n|a |b |c\n|===', false],
+    ['a fence below a table closed by its own', '|====\n|a\n|====\n\n|===', true],
+  ])('tableSnippetCompletionSource on %s with a longer fence', (_label, documentContent, isOffered) => {
+    const result = completeInView(tableSnippetCompletionSource, documentContent, documentContent.length);
+    expect(result !== null).toBe(isOffered);
+  });
+
   test('tableSnippetCompletionSource does not fire on the closing fence of a csv table', () => {
     const documentContent = '[format=csv]\n|===\na,b\n|===';
     const result = completeInView(tableSnippetCompletionSource, documentContent, documentContent.length);

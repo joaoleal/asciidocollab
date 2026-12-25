@@ -114,7 +114,7 @@ export function realSectionTitles(content: string): Map<number, SectionTitle & {
       continue;
     }
     // A delimiter ends a paragraph as well.
-    const isFence = DELIMITER_LINE_RE.test(line.trimEnd());
+    const isFence = DELIMITER_LINE_RE.test(line);
     if (isFence || FENCED_CODE_RE.test(line)) {
       openDelimiter = isFence ? line.trimEnd() : '```';
       inParagraph = false;

@@ -1,4 +1,4 @@
-import { BLOCK_ATTRIBUTES_RE, isListItemLine } from '../extraction/grammar';
+import { BLOCK_ATTRIBUTES_RE, COMPOUND_FENCE_RE, isListItemLine } from '../extraction/grammar';
 import { setextTitleLevel } from '../extraction/headings';
 import { STYLE_RE } from '../extraction/list-scope';
 import { ParagraphScope, type LinePlace } from '../extraction/paragraph-scope';
@@ -8,9 +8,6 @@ const FENCE_RE = /^(?:-{4,}|\.{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|~{4,}|\/{4,}|--|[|,
 
 /** The fence that closes a listing, literal or passthrough block, or a Markdown code block. */
 const VERBATIM_CLOSING_RE = /^(?:-{4,}|\.{4,}|\+{4,}|```)$/;
-
-/** The fence of a block that holds other blocks, or of a table. */
-const COMPOUND_FENCE_RE = /^(?:={4,}|\*{4,}|_{4,}|--|[|,:!]={3,})$/;
 
 /** The fence of a comment block. */
 const COMMENT_FENCE_RE = /^\/{4,}$/;

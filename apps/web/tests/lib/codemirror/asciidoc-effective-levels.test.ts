@@ -518,6 +518,11 @@ describe('headings around fences and terms', () => {
   });
 });
 
+test.each(['|===', '|====', ',===', ',====', ':===', ':====', '!===', '!===='])('the headings around a table fenced with %s', (fence) => {
+  expect(computeHeadingLevels(`== A\n\n${fence}\n|a |b\n\n== in\n${fence}\n== B\n`).map(({ line }) => line)).toEqual([1, 8]);
+  expect(computeHeadingLevels(`${fence}\n|a\n\n${fence}=\n\n== in\n${fence}\n== B\n`).map(({ line }) => line)).toEqual([8]);
+});
+
 test.each([
   ['. num\nimage::a.png[]\n## M\n', []],
   ['x:: y\n.Title\n== H\n', []],

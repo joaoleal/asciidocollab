@@ -4,12 +4,9 @@
  * inside a verbatim range so code samples documenting AsciiDoc do not produce false references,
  * anchors, or attribute definitions. The single copy shared by the server (@asciidocollab/domain) and the editor (apps/web).
  */
-import { VERBATIM_FENCE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
+import { VERBATIM_FENCE_RE, COMPOUND_FENCE_RE, DELIMITER_LINE_RE, BOUNDARY_CONSTRUCT_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 import { setextTitleLevel } from './headings';
 import { keepsBlockAttributes, PARAGRAPH_STYLES, STYLE_RE } from './list-scope';
-
-/** The fence of a block that holds other blocks, or of a table. */
-const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]===)[ \t]*$/;
 
 /** A section title written with its own marker, which no underline turns into another. */
 const MARKED_TITLE_RE = /^(?:={1,6}|#{1,6})[ \t]+\S/;
@@ -273,11 +270,8 @@ const MACRO_INITIALS = new Set(['s', 'l', 'a', 'p']);
 // only a line Asciidoctor reads as block attributes is one).
 const SINGLE_LINE_BLOCK_RE = /^(?:=+[ \t]+\S|\.[^\s.]|\[.*\][ \t]*$)/;
 
-// A delimiter line, which ends a paragraph wherever it stands.
-const DELIMITER_LINE_RE = /^(?:-{4,}|={4,}|\*{4,}|_{4,}|\+{4,}|\.{4,}|\/{4,}|--|[|,:!]===)[ \t]*$/;
-
-/** The fence of a table, inside which every `|` starts a cell of its own. */
-const TABLE_FENCE_RE = /^\|===[ \t]*$/;
+/** The fence of a table in which every `|` but an escaped one starts a cell of its own. */
+const TABLE_FENCE_RE = /^[|!]={3,}$/;
 
 /** A blank line: substitutions run per block, so no inline span reaches across one. */
 const BLANK_LINE_RE = /\n[ \t]*\n/g;
@@ -350,7 +344,7 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
   const boundaries: TextSpan[] = [];
   const skipped = excluded.toSorted((left, right) => left.from - right.from);
   let skip = 0;
-  let inTable = false;
+  let table: string | null = null; // the fence of the open table, which only the same line closes
   let blockStart = true; // a block may start on this line
   let inList = false; // the current block is a list, so a new item starts a block of its own
   let lineStart = 0;
@@ -390,11 +384,14 @@ function blockBoundaries(content: string, excluded: readonly TextSpan[]): TextSp
     } else {
       blockStart = false;
     }
-    if (TABLE_FENCE_RE.test(line)) {
-      inTable = !inTable;
-    } else if (inTable) {
+    const fence = line.trimEnd();
+    if (table === null) {
+      if (TABLE_FENCE_RE.test(fence)) table = fence;
+    } else if (fence === table) {
+      table = null;
+    } else {
       for (let index = line.indexOf('|'); index !== -1; index = line.indexOf('|', index + 1)) {
-        boundaries.push({ from: lineStart + index, to: lineStart + index });
+        if (line[index - 1] !== '\\') boundaries.push({ from: lineStart + index, to: lineStart + index });
       }
     }
     if (newline === -1) break;

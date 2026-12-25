@@ -289,6 +289,20 @@ describe('AsciiDoc Completion Sources', () => {
       expect(result).toBeNull();
     });
 
+    test.each([
+      ['an open table with a longer fence', '|====\n|a |b |c\n\n|', 3],
+      ['one that holds a shorter fence', '|====\n|a |b |c\n|===\n|', 3],
+      ['one below a closed table', '|===\n|a\n|===\n\n|====\n|a |b |c\n\n|', 3],
+      ['no table, below a closed one', '|====\n|a |b |c\n|====\n|', null],
+    ])('offers a row of the columns of %s', async (_label, document, columns) => {
+      const result = await getCompletions(tableCellCompletionSource, document, document.length);
+      const dispatch = jest.fn();
+      const apply = result?.options[0].apply;
+      if (typeof apply === 'function') Reflect.apply(apply, undefined, [{ dispatch }, result?.options[0], document.length - 1, document.length]);
+      const inserted: string | undefined = dispatch.mock.calls[0]?.[0].changes.insert;
+      expect(inserted?.match(/\|/g)?.length ?? null).toBe(columns);
+    });
+
     test('does not trigger when table is closed', async () => {
       const document = '|===\n|cell\n|===\n|';
       const result = await getCompletions(tableCellCompletionSource, document, document.length);

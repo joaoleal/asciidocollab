@@ -60,7 +60,10 @@ export const SECTION_ID_ATTR_RE = /^[ \t]*(?:\[#([\p{L}_:][\p{L}\p{N}_:.-]*)\]|\
 // absorbs every following non-blank line until a blank line, so `prose\n== Foo` is paragraph text,
 // not a heading. A blank line, a closing delimited block, or a single-line block construct keeps the
 // next line at a boundary.
-export const DELIMITER_LINE_RE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,}|={4,}|\*{4,}|_{4,}|--|\|===|,===|:===)$/;
+// A table fence is one of `|`, `,`, `:` and `!` and three or more `=`; like every fence, only the same line closes it.
+export const DELIMITER_LINE_RE = /^(?:-{4,}|\.{4,}|\+{4,}|\/{4,}|={4,}|\*{4,}|_{4,}|--|[|,:!]={3,})[ \t]*$/;
+// The fence of a block that holds other blocks, or of a table. Group 1 is the fence without trailing whitespace.
+export const COMPOUND_FENCE_RE = /^(={4,}|\*{4,}|_{4,}|--|[|,:!]={3,})[ \t]*$/;
 export const BOUNDARY_CONSTRUCT_RE = /^(?::[A-Za-z0-9][\w-]*!?:|\[.+\]$|\.[^\s.[]|\/\/|[A-Za-z0-9_-]+::\S)/;
 // Verbatim/comment delimited-block fences whose bodies are NOT subject to xref/attribute/macro
 // substitution: listing (`----`), literal (`....`), passthrough (`++++`), and comment (`////`).

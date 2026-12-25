@@ -23,6 +23,7 @@ import {
   lineAsRead,
   tracePersistedLevelOffset,
   LEVELOFFSET_ENTRY_RE,
+  DELIMITER_LINE_RE,
   VERBATIM_FENCE_RE,
   BLOCK_ATTRIBUTES_RE,
   FENCED_CODE_RE,
@@ -88,10 +89,6 @@ export type LevelOffsetOp =
       /** Reset to the inherited base: `:leveloffset!:` or empty. */
       kind: 'unset';
     };
-
-// A delimiter line opens/closes a delimited block whose body is not scanned for headings
-// (mirrors the grammar — Heading nodes never appear inside block bodies).
-const DELIMITER_RE = /^(-{4,}|\.{4,}|\+{4,}|\/{4,}|={4,}|\*{4,}|_{4,}|--|\|===|,===|:===)$/;
 
 // Single-line block constructs that sit AT a block boundary: an attribute entry, a
 // block-attribute / anchor line (`[.lead]`, `[#id]`, `[[id]]`), a block title (`.Title`),
@@ -340,7 +337,7 @@ export function computeHeadingLevels(
     // already inside a structural body falls through as block content.
     // Either ends the paragraph above it.
     const fence = FENCED_CODE_RE.test(read) ? '```' : read.trimEnd();
-    if (fence === '```' || DELIMITER_RE.test(fence)) {
+    if (fence === '```' || DELIMITER_LINE_RE.test(fence)) {
       if (fence === '```' || VERBATIM_FENCE_RE.test(fence)) {
         openVerbatim = fence;
         if (!inStructuralBody) {

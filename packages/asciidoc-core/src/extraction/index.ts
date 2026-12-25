@@ -14,7 +14,7 @@
  */
 
 export { realSectionTitles, headingToId, setextTitleLevel, sectionTitleAt, DISCRETE_TITLE_RE, type SectionTitle } from './headings';
-export { LEVELOFFSET_ENTRY_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
+export { LEVELOFFSET_ENTRY_RE, DELIMITER_LINE_RE, VERBATIM_FENCE_RE, BLOCK_ATTRIBUTES_RE, FENCED_CODE_RE, isListItemLine } from './grammar';
 export { ListScope, keepsBlockAttributes } from './list-scope';
 export { LineScope, type LineStanding } from './line-scope';
 export type { LinePlace } from './paragraph-scope';

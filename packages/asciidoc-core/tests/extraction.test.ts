@@ -1427,6 +1427,9 @@ describe('extractReferences over verbatim and empty targets', () => {
     ['a block title and its paragraph', '.Using g++\nSet {cc} and run g++\n'],
     ['a heading and its paragraph', '== Using g++\nSet {cc} and run g++\n'],
     ['table cells', '|===\n|g++ |{cc} and g++\n|===\n'],
+    ['the cells of a table with a longer fence', '|====\n|g++ |{cc} and g++\n|====\n'],
+    ['the cells of a table that holds a shorter fence', '|====\n|===\n|g++ |{cc} and g++\n|====\n'],
+    ['the cells of a table fenced with exclamation marks', '!===\n|g++ |{cc} and g++\n!===\n'],
   ])('a plus pair split across %s is no passthrough', (_label, content) => {
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['cc']);
   });
@@ -1456,6 +1459,16 @@ describe('extractReferences over verbatim and empty targets', () => {
     ['an attribute-shaped line', 'The stem:[\\bar{t} +\n[x] b] holds.\n'],
   ])('a passthrough in a paragraph reaches across %s', (_label, content) => {
     expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test('a passthrough reaches across a pipe below a table that holds another', () => {
+    const content = '|====\na|\n!===\n!a\n!===\n|====\n\nType `+{a|b}+` or stem:[x|{t}] here.\n';
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef')).toEqual([]);
+  });
+
+  test.each(['|===', '|====', '!==='])('an escaped pipe starts no cell in a table fenced with %s', (fence) => {
+    const content = `${fence}\n|stem:[P(a\\|{t})] |{v}\n${fence}\n`;
+    expect(extractReferences('f1', content).filter((r) => r.kind === 'attributeRef').map((r) => r.target)).toEqual(['v']);
   });
 
   test('a table fence shown inside a listing does not split later passthroughs at each pipe', () => {
@@ -1644,6 +1657,14 @@ test.each([
   ['x:: y\n[.r]\n## M\n', ['_m']],
 ])('the sections around fences and terms of %j', (content, expected) => {
   expect(sections(content)).toEqual(expected);
+});
+
+// Asciidoctor closes a table only on the line that opened it.
+test.each(['|===', '|====', '|========', ',===', ',====', ':===', ':====', '!===', '!===='])('the sections around a table fenced with %s', (fence) => {
+  expect(sections(`== A\n\n${fence}\n|a |b\n\n== in\n${fence}\n== B\n`)).toEqual(['_a', '_b']);
+  expect(sections(`${fence}\n|a\n\n${fence}=\n\n== in\n${fence}\n== B\n`)).toEqual(['_b']);
+  // The table ends the paragraph above it.
+  expect(sections(`text\n${fence}\n|a\n${fence}\nTwo\n---\n`)).toEqual(['_two']);
 });
 
 test('a plus in an item pairs with none in the block attached to it', () => {

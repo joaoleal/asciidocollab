@@ -14,30 +14,34 @@ const DELIMITED_BLOCK_NAMES = new Set([
   'CsvTableBlock', 'DsvTableBlock',
 ]);
 
+/** The fence of a `|` table, which only the same line closes. */
+const TABLE_FENCE_RE = /^\|={3,}$/;
+
 /**
- * Text-based fallback: counts top-level |=== delimiters in `text`, skipping
- * lines inside other delimited blocks (----...----, ====...====, etc.).
- * Returns true when the count is odd, meaning an unclosed table is open.
- * Used for incomplete tables where Lezer hasn't yet produced a TableBlock node.
+ * Where the table still open at the end of `text` starts, for one with no closing fence yet, which Lezer may
+ * not have made a TableBlock node. Lines inside other delimited blocks (----...----, ====...====, etc.) are
+ * passed over.
+ *
+ * @returns The offset of the table's opening fence, or `null` when no table is open.
  */
-function isInsideTableBlockByText(text: string): boolean {
-  let currentBlockDelimiter: string | null = null;
-  let tableDepth = 0;
+function openTableStart(text: string): number | null {
+  let blockFence: string | null = null;
+  let table: { fence: string; from: number } | null = null;
+  let offset = 0;
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
-    if (currentBlockDelimiter === null) {
-      // Standard delimited-block opener: 4+ of the SAME char (-, =, ., *, _, /, +)
-      const m = trimmed.match(/^([-=.*_/+])\1{3,}$/);
-      if (m) {
-        currentBlockDelimiter = m[0];
-      } else if (trimmed === '|===') {
-        tableDepth++;
-      }
-    } else if (trimmed === currentBlockDelimiter) {
-      currentBlockDelimiter = null;
+    if (blockFence !== null) {
+      if (trimmed === blockFence) blockFence = null;
+    } else if (/^([-=.*_/+])\1{3,}$/.test(trimmed)) {
+      blockFence = trimmed; // 4+ of the SAME char (-, =, ., *, _, /, +)
+    } else if (table === null) {
+      if (TABLE_FENCE_RE.test(trimmed)) table = { fence: trimmed, from: offset };
+    } else if (trimmed === table.fence) {
+      table = null;
     }
+    offset += line.length + 1;
   }
-  return tableDepth % 2 === 1;
+  return table?.from ?? null;
 }
 
 /**
@@ -59,7 +63,7 @@ export function isInsideTableBlock(state: EditorState, pos: number): boolean {
     if (DELIMITED_BLOCK_NAMES.has(treeCursor.name)) return false;
   } while (treeCursor.parent());
 
-  return isInsideTableBlockByText(state.doc.sliceString(0, pos));
+  return openTableStart(state.doc.sliceString(0, pos)) !== null;
 }
 
 /**
@@ -82,28 +86,10 @@ export function getTableColumnCount(state: EditorState, pos: number): number {
     }
   } while (treeCursor.parent());
 
-  // Text-based fallback (incomplete tables): find the last top-level |=== opener
-  // using the same state machine as isInsideTableBlockByText.
-  const textBefore = state.doc.sliceString(0, pos);
-  let currentBlockDelimiter: string | null = null;
-  let lastTopLevelTableOffset = -1;
-  let offset = 0;
-  for (const line of textBefore.split('\n')) {
-    const trimmed = line.trim();
-    if (currentBlockDelimiter === null) {
-      const m = trimmed.match(/^([-=.*_/+])\1{3,}$/);
-      if (m) {
-        currentBlockDelimiter = m[0];
-      } else if (trimmed === '|===') {
-        lastTopLevelTableOffset = offset;
-      }
-    } else if (trimmed === currentBlockDelimiter) {
-      currentBlockDelimiter = null;
-    }
-    offset += line.length + 1;
-  }
-  if (lastTopLevelTableOffset === -1) return 2;
-  const textAfterDelim = state.doc.sliceString(lastTopLevelTableOffset);
+  // Text-based fallback (incomplete tables)
+  const tableStart = openTableStart(state.doc.sliceString(0, pos));
+  if (tableStart === null) return 2;
+  const textAfterDelim = state.doc.sliceString(tableStart);
   for (const line of textAfterDelim.split('\n').slice(1)) {
     if (line.startsWith('|') && !line.startsWith('|===')) {
       return line.split('|').length - 1;
@@ -113,12 +99,12 @@ export function getTableColumnCount(state: EditorState, pos: number): number {
 }
 
 /**
- * Whether `pos` is in a data table (`[format=csv]` and the like) fenced by `|===`: typing its closing
- * fence there ends the table rather than starting a new one.
+ * Whether `pos` is in a data table (`[format=csv]` and the like) fenced by `|===` or a longer fence: typing
+ * its closing one there ends the table rather than starting a new one.
  *
  * @param state - The editor state.
  * @param pos - The position to test.
- * @returns `true` inside a csv, tsv or dsv table whose fence is `|===`.
+ * @returns `true` inside a csv, tsv or dsv table whose fence starts with `|`.
  */
 export function isInsidePipeFencedDataTable(state: EditorState, pos: number): boolean {
   const treeCursor = syntaxTree(state).cursorAt(pos);
