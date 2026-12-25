@@ -388,7 +388,7 @@ model {
     // ---------------------------------------------------------- git worker --
 
     gitWorker = app 'git-worker' {
-      #ring-delivery #unguarded
+      #ring-delivery
       technology 'Node.js, git, git-lfs'
       summary 'The only process that runs git.'
       description '''

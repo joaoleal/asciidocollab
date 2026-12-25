@@ -794,8 +794,7 @@
       },
       "technology": "Node.js, git, git-lfs",
       "tags": [
-        "ring-delivery",
-        "unguarded"
+        "ring-delivery"
       ],
       "color": "delivery",
       "shape": "rectangle",

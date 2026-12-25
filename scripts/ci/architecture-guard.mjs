@@ -23,7 +23,8 @@
  * those point at `src`, so tests are deliberately out of scope (a test importing across layers is not
  * a production coupling). Workspace packages that are not a layer at all — `@asciidocollab/db`,
  * `@asciidocollab/testing` — cannot be governed by rules that never mention them; they are reported
- * as ungoverned so the gap stays visible instead of reading as a clean pass.
+ * as ungoverned so the gap stays visible instead of reading as a clean pass. An app is always a layer:
+ * nothing imports an app, so a forgotten one would never show up in that report, and the guard fails.
  *
  * Usage: `node scripts/ci/architecture-guard.mjs` (or `pnpm run architecture`). Exits 1 on violation.
  */
@@ -96,6 +97,17 @@ function loadConfig() {
     if (!allowed.has(layer)) {
       throw new Error(`onion.config.json: layer "${layer}" has no rule — every layer must declare one`);
     }
+  }
+
+  const governed = new Set(packageRoots.values());
+  const appsDirectory = join(ROOT, 'apps');
+  const forgotten = (existsSync(appsDirectory) ? readdirSync(appsDirectory) : []).filter(
+    (app) => existsSync(join(appsDirectory, app, 'package.json')) && !governed.has(join(appsDirectory, app)),
+  );
+  if (forgotten.length > 0) {
+    throw new Error(
+      `onion.config.json: no layer for ${forgotten.map((app) => `apps/${app}`).join(', ')} — every app must have one`,
+    );
   }
 
   return { layers, allowed, packageToLayer, packageRoots };
