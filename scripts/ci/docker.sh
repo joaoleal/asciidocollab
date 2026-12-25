@@ -66,6 +66,7 @@ step "Starting the production stack …"
 mkdir -p "$WORK/docker/pdf-extensions"
 mkdir -p "$WORK/docker/git-ca"
 cp docker/docker-compose.prod.yml docker/Caddyfile docker/{generate-secrets,backup,restore}.sh "$WORK/docker/"
+cp -r docker/lib "$WORK/docker/"
 bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
 # The containers read the keys as uid 1000, which need not be the user running this. Throwaway keys.
 chmod 644 "$WORK"/docker/pki/*.key
@@ -212,77 +213,8 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 [ "$mcp_statuses" = "429 429" ] \
   || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
-# The backup and restore scripts run against this stack: what was there at the backup comes back, and what
-# came after it is gone, also a table a newer version would have added.
 step "Checking that a backup restores the stack …"
-sql() { compose exec -T postgres psql -U asciidocollab -d asciidocollab -v ON_ERROR_STOP=1 -qAt -c "$1"; }
-files() { compose exec -T git-worker sh -c "$1"; }
-export COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-compose.prod.yml:$OVERRIDE"
-sql "INSERT INTO \"SystemSetting\" (key, value, \"updatedAt\") VALUES ('backup-check', 'kept', now())"
-files 'mkdir -p /data/storage/backup-check /data/git/conflicts/backup-check
-  echo kept > /data/storage/backup-check/.file; echo kept > /data/git/conflicts/backup-check/file'
-echo kept > "$WORK/docker/git-ca/check.pem"; echo kept > "$WORK/docker/pdf-extensions/check.rb"
-bash "$WORK/docker/backup.sh" "$WORK/backups"
-backup="$(echo "$WORK"/backups/*)"
-[ "$(LC_ALL=C ls "$backup" | tr '\n' ' ')" = "SHA256SUMS admin-files.tar.gz database.dump env git-conflicts.tar.gz project-files.tar.gz " ] \
-  || die "The backup holds: $(ls "$backup")"
-[ -z "$(find "$backup" -perm /077)" ] || die "Other users of the host can read the backup."
-listing="$(compose exec -T postgres pg_restore -l < "$backup/database.dump")"
-grep -q "Compression: zstd" <<<"$listing" \
-  || die "The database backup is not compressed."
-[ "$(compose ps -q --status running api collab git-worker | wc -l)" = 3 ] || die "The backup left a service stopped."
-
-sql "UPDATE \"SystemSetting\" SET value = 'later' WHERE key = 'backup-check'; CREATE TABLE backup_check_later (id int)"
-files 'echo later > /data/storage/backup-check/.file; echo later > /data/storage/.later; rm -r /data/git/conflicts/backup-check'
-rm "$WORK/docker/git-ca/check.pem"; echo later > "$WORK/docker/pdf-extensions/check.rb"
-
-# Refused before anything changes: a damaged backup, and one whose Git tokens this installation cannot read.
-cp -r "$backup" "$WORK/damaged" && echo x >> "$WORK/damaged/project-files.tar.gz"
-if bash "$WORK/docker/restore.sh" --yes "$WORK/damaged" 2>/dev/null; then die "A damaged backup was restored."; fi
-cp -r "$backup" "$WORK/other-key"
-sed -i 's/^ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=.*/ASCIIDOCOLLAB_GIT_CREDENTIAL_ENCRYPTION_KEY=other/' "$WORK/other-key/env"
-(cd "$WORK/other-key" && sha256sum -- [!S]* > SHA256SUMS)
-if bash "$WORK/docker/restore.sh" --yes "$WORK/other-key" 2>/dev/null; then die "A backup with another key was restored."; fi
-if echo no | bash "$WORK/docker/restore.sh" "$backup" >/dev/null 2>&1; then die "A restore went on without consent."; fi
-[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "A refused restore changed the database."
-
-# A backup of chosen parts holds those alone, stops nothing when it has no files, and restores only itself.
-started="$(docker inspect -f '{{.State.StartedAt}}' "$(compose ps -q api)")"
-bash "$WORK/docker/backup.sh" --only database,env "$WORK/some"
-[ "$(cd "$WORK"/some/* && LC_ALL=C ls | tr '\n' ' ')" = "SHA256SUMS database.dump env " ] || die "--only backed up: $(ls "$WORK"/some/*)"
-[ "$(docker inspect -f '{{.State.StartedAt}}' "$(compose ps -q api)")" = "$started" ] || die "A backup without files stopped the api."
-bash "$WORK/docker/backup.sh" --skip database,project-files,git-conflicts,env "$WORK/skipped"
-[ "$(cd "$WORK"/skipped/* && LC_ALL=C ls | tr '\n' ' ')" = "SHA256SUMS admin-files.tar.gz " ] || die "--skip backed up: $(ls "$WORK"/skipped/*)"
-for wrong in "--only everything" "--only database --skip env" "--only"; do
-  # shellcheck disable=SC2086 # Each is a list of arguments.
-  if bash "$WORK/docker/backup.sh" $wrong 2>/dev/null; then die "backup.sh accepted: $wrong"; fi
-done
-sql "UPDATE \"SystemSetting\" SET value = 'later still' WHERE key = 'backup-check'"
-bash "$WORK/docker/restore.sh" --yes "$WORK"/some/*
-[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "The database alone was not restored."
-[ "$(files 'cat /data/storage/backup-check/.file')" = later ] || die "Restoring the database alone changed the project files."
-# A full backup, of which only the project files are restored; then one that lacks what is asked for.
-bash "$WORK/docker/restore.sh" --yes --only project-files "$backup"
-[ "$(files 'cat /data/storage/backup-check/.file; ls /data/git/conflicts' | tr '\n' ' ')" = "kept " ] \
-  || die "The project files alone were not restored."
-[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = later ] || die "Restoring the files alone changed the database."
-[ "$(cat "$WORK/docker/pdf-extensions/check.rb")" = later ] || die "Restoring the files alone changed the PDF extensions."
-files 'echo later > /data/storage/backup-check/.file'
-bash "$WORK/docker/restore.sh" --yes --skip database,project-files,git-conflicts "$backup"
-[ "$(cat "$WORK/docker/pdf-extensions/check.rb")$(files 'cat /data/storage/backup-check/.file')" = keptlater ] \
-  || die "Skipping parts did not restore the PDF extensions alone."
-for wrong in "--only project-files" "--only env" "--only everything" "--only database --skip admin-files" "--skip database"; do
-  # shellcheck disable=SC2086 # Each is a list of arguments.
-  if bash "$WORK/docker/restore.sh" --yes $wrong "$WORK"/some/* 2>/dev/null; then die "restore.sh accepted: $wrong"; fi
-done
-
-bash "$WORK/docker/restore.sh" --yes "$backup"
-compose up -d --no-build --wait --wait-timeout 240 || die "The restored stack did not become healthy."
-[ "$(sql "SELECT value FROM \"SystemSetting\" WHERE key = 'backup-check'")" = kept ] || die "The database was not restored."
-[ -z "$(sql "SELECT to_regclass('backup_check_later')")" ] || die "A table made after the backup survived the restore."
-restored="$(files 'cat /data/storage/backup-check/.file /data/git/conflicts/backup-check/file; ls -A /data/storage | grep -c later; stat -c %u /data/storage/backup-check/.file' | tr '\n' ' ')"
-[ "$restored" = "kept kept 0 1000 " ] || die "The files were not restored: $restored"
-[ "$(cat "$WORK/docker/git-ca/check.pem" "$WORK/docker/pdf-extensions/check.rb" | tr '\n' ' ')" = "kept kept " ] \
-  || die "The CA certificates or PDF extensions were not restored."
+COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-compose.prod.yml:$OVERRIDE" \
+  bash scripts/ci/backup-check.sh "$WORK/docker" "$WORK/backup-check"
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy and restores from a backup."

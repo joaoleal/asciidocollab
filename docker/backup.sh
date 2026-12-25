@@ -1,143 +1,147 @@
 #!/usr/bin/env bash
 #
-# Backs up a running installation into one folder. It holds these parts, all of them unless you choose:
+# Backs up an installation into a new folder, named after the date and time.
 #
-#   database        database.dump          users, projects, comments and settings, compressed with zstd
-#   project-files   project-files.tar.gz   every project's files and git history
-#   git-conflicts   git-conflicts.tar.gz   pulls and branch switches that wait for a conflict to be resolved
-#   admin-files     admin-files.tar.gz     what you put in docker/git-ca/ and docker/pdf-extensions/
-#   env             env                    a copy of docker/.env
+# Usage: ./docker/backup.sh [--only <parts> | --skip <parts>] [folder]
 #
-# and SHA256SUMS, the list of parts with their checksums, which restore.sh reads first.
+#   ./docker/backup.sh                          everything, into docker/backups/
+#   ./docker/backup.sh /mnt/backup              everything, into /mnt/backup/
+#   ./docker/backup.sh --only database,env      these parts
+#   ./docker/backup.sh --skip env               everything but these parts
 #
-# The database and the files reference each other, so api, collab and git-worker are stopped while files
-# are copied and started again afterwards, also when the backup fails. Nobody can edit in the meantime.
-# Without project-files and git-conflicts nothing is stopped.
+# Parts:
+#   database        users, projects, comments and settings
+#   project-files   every project's files and git history
+#   git-conflicts   pulls and branch switches that wait for a conflict to be resolved
+#   admin-files     what you put in docker/git-ca/ and docker/pdf-extensions/
+#   env             a copy of docker/.env
 #
-# A BACKUP WITH `env` HOLDS SECRETS: every key and password of the installation. Only you can read it
-# here; keep the copies you make of it as safe as docker/.env itself.
+# Nobody can edit while project-files or git-conflicts are copied: api, collab and git-worker are stopped,
+# and started again afterwards, also when the backup fails. The other parts stop nothing.
 #
-# Usage:
-#   ./docker/backup.sh                               # everything, into docker/backups/<date and time>/
-#   ./docker/backup.sh /mnt/backup                   # into /mnt/backup/<date and time>/
-#   ./docker/backup.sh --only database               # one part, or several: --only database,env
-#   ./docker/backup.sh --skip env /mnt/backup        # everything but
+# A backup with `env` holds every password and key of the installation. Only you can read it here; keep
+# your copies of it as safe as docker/.env.
 #
 # COMPOSE_FILE is honoured, for a deployment that adds compose files of its own.
-#
+
 set -euo pipefail
 umask 077
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export COMPOSE_FILE="${COMPOSE_FILE:-$HERE/docker-compose.prod.yml}"
-WRITERS=(api collab git-worker)
-PARTS=(database project-files git-conflicts admin-files env)
+# shellcheck source=lib/backup-common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/backup-common.sh"
 
-usage() { echo "$*" >&2; echo "parts: ${PARTS[*]}; see --help" >&2; exit 2; }
-ONLY=""
-SKIP=""
-FOLDER=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --only)    ONLY="${2:-}"; [ -n "$ONLY" ] || usage "--only needs one or more parts, separated by commas"; shift 2 ;;
-    --skip)    SKIP="${2:-}"; [ -n "$SKIP" ] || usage "--skip needs one or more parts, separated by commas"; shift 2 ;;
-    -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    -*)        usage "unknown option: $1" ;;
-    *)         [ -z "$FOLDER" ] || usage "give one folder"; FOLDER="$1"; shift ;;
-  esac
-done
-[ -z "$ONLY" ] || [ -z "$SKIP" ] || usage "use --only or --skip, not both"
-IFS=, read -r -a named <<<"$ONLY$SKIP"
-for part in "${named[@]}"; do
-  [[ " ${PARTS[*]} " == *" $part "* ]] || usage "unknown part: '$part'"
-done
-chosen=()
-for part in "${PARTS[@]}"; do
-  if [ -n "$ONLY" ] && [[ ",$ONLY," != *",$part,"* ]]; then continue; fi
-  if [[ ",$SKIP," == *",$part,"* ]]; then continue; fi
-  chosen+=("$part")
-done
-[ ${#chosen[@]} -gt 0 ] || usage "nothing is left to back up"
-# Whether any of the given parts was chosen.
-wants() { local part; for part in "$@"; do [[ " ${chosen[*]} " != *" $part "* ]] || return 0; done; return 1; }
+DESTINATION=""
+UNFINISHED=""       # the folder being filled; renamed when it is complete
+STOPPED=()          # the services to start again
 
-compose() { docker compose --project-directory "$HERE" "$@"; }
-die() { echo "FATAL: $*" >&2; exit 1; }
+main() {
+  parse_arguments "$@"
+  check_installation
+  create_unfinished_folder
+  trap clean_up EXIT
+  trap 'exit 130' INT TERM HUP
 
-[ -f "$HERE/.env" ] || die "docker/.env is missing, so this is not an installation to back up."
-if wants database && [ -z "$(compose ps -q postgres)" ]; then
-  die "postgres is not running. Start it with: docker compose -f docker/docker-compose.prod.yml up -d postgres"
-fi
-if wants project-files git-conflicts; then
-  worker="$(compose ps -aq git-worker)"
-  [ -n "$worker" ] || die "there is no git-worker container, whose volumes hold the project files."
-  postgres="$(compose ps -aq postgres)"
-  [ -n "$postgres" ] || die "there is no postgres container, whose image this uses to read the volumes."
-  image="$(docker inspect -f '{{.Image}}' "$postgres")"
-fi
-
-FOLDER="${FOLDER:-$HERE/backups}"
-mkdir -p "$FOLDER"
-target="$(cd "$FOLDER" && pwd)/$(date +%Y-%m-%d-%H%M%S)"
-partial="$target.partial"
-mkdir "$partial"
-
-# Only what runs now is started again: a service somebody stopped on purpose stays stopped.
-running=()
-if wants project-files git-conflicts; then
-  for service in "${WRITERS[@]}"; do
-    if [ -n "$(compose ps -q --status running "$service")" ]; then running+=("$service"); fi
+  if copies_project_volumes; then stop_writers; fi
+  local part
+  for part in "${CHOSEN[@]}"; do
+    say "copying $part"
+    copy_part "$part" "$UNFINISHED/${FILE_OF[$part]}"
   done
-fi
-finish() {
+  write_checksums
+  publish
+}
+
+parse_arguments() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --only)    ONLY="${2:-}"; [ -n "$ONLY" ] || usage_error "--only needs a list of parts"; shift 2 ;;
+      --skip)    SKIP="${2:-}"; [ -n "$SKIP" ] || usage_error "--skip needs a list of parts"; shift 2 ;;
+      -h|--help) print_help "${BASH_SOURCE[0]}"; exit 0 ;;
+      -*)        usage_error "unknown option: $1" ;;
+      *)         [ -z "$DESTINATION" ] || usage_error "give one folder"; DESTINATION="$1"; shift ;;
+    esac
+  done
+  DESTINATION="${DESTINATION:-$DOCKER_DIR/backups}"
+  choose_parts database project-files git-conflicts admin-files env
+}
+
+copies_project_volumes() { is_chosen project-files || is_chosen git-conflicts; }
+
+check_installation() {
+  [ -f "$DOCKER_DIR/.env" ] || die "docker/.env is missing, so this is not an installation to back up."
+  if is_chosen database; then require_postgres_running; fi
+  if copies_project_volumes; then require_deployed; fi
+}
+
+create_unfinished_folder() {
+  mkdir -p "$DESTINATION"
+  UNFINISHED="$(cd "$DESTINATION" && pwd)/$(date +%Y-%m-%d-%H%M%S).partial"
+  mkdir "$UNFINISHED"
+}
+
+# Stops only what runs now, so a service somebody stopped on purpose is not started afterwards.
+stop_writers() {
+  local service
+  for service in "${WRITERS[@]}"; do
+    if [ -n "$(compose ps -q --status running "$service")" ]; then STOPPED+=("$service"); fi
+  done
+  [ ${#STOPPED[@]} -gt 0 ] || return 0
+  say "stopping ${STOPPED[*]}"
+  compose stop "${STOPPED[@]}"
+}
+
+clean_up() {
   local status=$?
   trap - EXIT
-  rm -rf "$partial"
-  if [ ${#running[@]} -gt 0 ]; then
-    echo "==> starting ${running[*]}"
-    compose start "${running[@]}" || { echo "FATAL: could not start ${running[*]} again; see the output above." >&2; status=1; }
+  rm -rf "$UNFINISHED"
+  if [ ${#STOPPED[@]} -gt 0 ]; then
+    say "starting ${STOPPED[*]}"
+    compose start "${STOPPED[@]}" || die "could not start ${STOPPED[*]} again; see the output above."
   fi
   exit "$status"
 }
-trap finish EXIT
-trap 'exit 130' INT TERM HUP
 
-if [ ${#running[@]} -gt 0 ]; then
-  echo "==> stopping ${running[*]}"
-  compose stop "${running[@]}"
-fi
+# ─── The parts ────────────────────────────────────────────────────────────────
+copy_part() {
+  case "$1" in
+    database)      copy_database > "$2" ;;
+    project-files) in_project_volumes ro 'tar cz -C /data/storage .' > "$2" ;;
+    git-conflicts) copy_git_conflicts > "$2" ;;
+    admin-files)   copy_admin_files > "$2" ;;
+    env)           cp "$DOCKER_DIR/.env" "$2" ;;
+  esac
+}
 
-# Runs a shell command that sees the project volumes, read-only. It uses the Postgres image because
-# that one is always on the host.
-with_files() { docker run --rm --network none --volumes-from "$worker:ro" --entrypoint sh "$image" -c "$1"; }
+copy_database() { compose exec -T postgres pg_dump -U asciidocollab -Fc -Z zstd:9 asciidocollab; }
 
-if wants database; then
-  echo "==> copying the database"
-  compose exec -T postgres pg_dump -U asciidocollab -Fc -Z zstd:9 asciidocollab > "$partial/database.dump"
-fi
-if wants project-files; then
-  echo "==> copying the project files"
-  with_files 'tar cz -C /data/storage .' > "$partial/project-files.tar.gz"
-fi
-if wants git-conflicts; then
-  echo "==> copying unfinished conflict resolutions"
-  # An empty archive says that there were none, which is not the same as a part left out.
-  if with_files 'test -d /data/git/conflicts'; then
-    with_files 'tar cz -C /data/git conflicts' > "$partial/git-conflicts.tar.gz"
+# Without conflicts the archive is empty, so that a restore removes those that came later.
+copy_git_conflicts() {
+  if in_project_volumes ro 'test -d /data/git/conflicts'; then
+    in_project_volumes ro 'tar cz -C /data/git conflicts'
   else
-    tar czf "$partial/git-conflicts.tar.gz" --files-from /dev/null
+    tar czf - --files-from /dev/null
   fi
-fi
-if wants admin-files; then
-  echo "==> copying CA certificates and PDF extensions"
-  # These live beside the compose file, not in a volume. Both folders come with the repository, so one
-  # that is missing is one somebody deleted.
-  folders=()
-  for folder in git-ca pdf-extensions; do [ ! -d "$HERE/$folder" ] || folders+=("$folder"); done
-  tar czf "$partial/admin-files.tar.gz" -C "$HERE" --exclude=README.md --files-from <(printf '%s\n' "${folders[@]}")
-fi
-if wants env; then cp "$HERE/.env" "$partial/env"; fi
-(cd "$partial" && sha256sum -- * > "$partial.sums" && mv "$partial.sums" SHA256SUMS)
+}
 
-mv "$partial" "$target"
-echo "==> backup of ${chosen[*]} written to $target ($(du -sh "$target" | cut -f1))"
+copy_admin_files() {
+  local folder folders=()
+  for folder in git-ca pdf-extensions; do
+    if [ -d "$DOCKER_DIR/$folder" ]; then folders+=("$folder"); fi
+  done
+  printf '%s\n' "${folders[@]}" | tar czf - -C "$DOCKER_DIR" --exclude=README.md --files-from -
+}
+
+# ─── Finishing ────────────────────────────────────────────────────────────────
+write_checksums() {
+  local part files=()
+  for part in "${CHOSEN[@]}"; do files+=("${FILE_OF[$part]}"); done
+  (cd "$UNFINISHED" && sha256sum "${files[@]}" > "$CHECKSUMS")
+}
+
+publish() {
+  local finished="${UNFINISHED%.partial}"
+  mv "$UNFINISHED" "$finished"
+  say "backup of ${CHOSEN[*]} written to $finished ($(du -sh "$finished" | cut -f1))"
+}
+
+main "$@"
