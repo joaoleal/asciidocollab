@@ -235,6 +235,18 @@ export const DEMO_FILES: readonly DemoFileSpec[] = [
     yjsStateId: 'c008abff-bc09-46fc-815c-942dc91d5f2c',
   },
   {
+    id: '4916d7b1-4eb5-417c-b18f-dae02b0a3cbc',
+    parentId: CHAPTERS_FOLDER_ID,
+    name: '08-administrators.adoc',
+    path: '/chapters/08-administrators.adoc',
+    source: 'chapters/08-administrators.adoc',
+    mimeType: 'text/asciidoc',
+    kind: 'text',
+    documentId: '0ea2aef6-fa13-46b4-b099-76a93c5b3867',
+    contentId: '1f88dfae-b51c-4706-93a1-16f45429ac70',
+    yjsStateId: '93a5017e-2774-4c15-817a-8da7ae61f575',
+  },
+  {
     id: 'c887483f-32d2-4534-b518-a04d42fe0cd6',
     parentId: THEME_FOLDER_ID,
     name: 'showcase-theme.yml',

@@ -111,4 +111,4 @@ project to how it was before. After a pull or switch without conflicts, *Undo* d
 the same, as long as nobody has changed the project since.
 ====
 
-Last chapter: <<ai-agents,working with AI agents>>.
+Next chapter: <<ai-agents,working with AI agents>>.

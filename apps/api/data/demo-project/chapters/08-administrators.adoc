@@ -1,0 +1,61 @@
+<<<
+
+[#administrators]
+== For administrators
+
+This chapter is for the person who runs this server. Everyone else can skip it.
+
+IMPORTANT: {product-name} has not reached version 1.0 and is not ready for production.
+Use it for trials and internal work, and keep your documents in a Git repository too.
+
+=== Letting people in
+
+New accounts are by invitation. Open the menu under your name and choose
+*Administrator Settings*. There you invite someone by email, or turn on
+*Open Registration* so that anyone who can reach the server can create an account.
+
+Project owners can only add people who already have an account.
+
+=== AI agents
+
+Agents are off on a new server. Turn them on under *AI Agents* in the same menu. After
+that, the owners of each project decide whether agents may work in it. What an agent
+reads leaves your server, as <<ai-agents,the chapter on agents>> explains.
+
+=== Git servers
+
+GitHub, GitLab.com and Bitbucket Cloud need no settings. A GitLab or GitHub Enterprise
+server of your own has to be allowed first, in `docker/.env`.
+
+Anyone with a project can connect it to a Bitbucket Data Center server they name, even
+one inside your network. If you don't trust everyone who has an account, turn that off
+in `docker/.env` before you let people in:
+
+[source,bash]
+----
+ASCIIDOCOLLAB_GIT_USER_DATACENTER_SERVERS=disabled
+----
+
+A change in `docker/.env` takes effect after
+`docker compose -f docker/docker-compose.prod.yml up -d`.
+
+=== Backups
+
+One script makes a backup and another restores it. Run them in the folder you installed
+{product-name} from:
+
+[source,bash]
+----
+./docker/backup.sh /mnt/backup
+./docker/restore.sh /mnt/backup/2026-12-24-031500
+----
+
+Nobody can edit while a backup is made, so run it at night. A backup holds every
+password and key of the server, so keep it private, with a copy on another machine.
+Restoring one replaces everything written since.
+
+=== Upgrades
+
+Make a backup first: an upgrade can change the database. The
+https://github.com/asciidocollab/asciidocollab/blob/main/docker/README.md[deployment guide^]
+has the steps, and the settings for Git servers.

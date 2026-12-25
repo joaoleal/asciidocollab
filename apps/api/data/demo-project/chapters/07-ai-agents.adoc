@@ -343,3 +343,5 @@ PDF, keep it all in a Git repository, and let AI agents help within limits you
 set. Jump back to <<welcome,the welcome chapter>> to recap the map — or better yet:
 create your own project, connect it to a remote, invite a teammate, and start
 writing together. Welcome aboard {product-name}.
+
+If you run this server, read the next chapter too: <<administrators,For administrators>>.
