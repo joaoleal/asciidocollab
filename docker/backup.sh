@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Backs up an installation into a new folder, named after the date and time.
+# Backs up a production installation into a new folder, named after the date and time. The database of a
+# development stack (scripts/dev.sh) is not touched.
 #
 # Usage: ./docker/backup.sh [--only <parts> | --skip <parts>] [folder]
 #

@@ -72,7 +72,7 @@ bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
 chmod 644 "$WORK"/docker/pki/*.key
 {
   echo "services:"
-  for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target}"; done
+  for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target, build: !reset null}"; done
   echo "  caddy: {ports: !reset []}"
 } > "$OVERRIDE"
 

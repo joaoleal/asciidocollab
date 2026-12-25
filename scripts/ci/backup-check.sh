@@ -24,6 +24,7 @@ main() {
   check_refusals
   check_restore_of_chosen_parts
   check_full_restore
+  check_new_server
 }
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -73,6 +74,18 @@ expect_refusal() {
   local reason="$1"; shift
   if "$@" > "$OUTPUT" 2>&1 < /dev/null; then die "accepted: $*"; fi
   grep -q "$reason" "$OUTPUT" || die "'$*' did not say '$reason' but: $(cat "$OUTPUT")"
+}
+
+# Not `up --wait`, which gives up at the first unhealthy service: web is unhealthy for a moment after the
+# api was stopped for long, because its health check needs the api.
+wait_until_healthy() {
+  local states
+  for _ in $(seq 48); do
+    states="$(docker compose ps --format '{{.Service}}={{.Health}}')"
+    if [ "$(grep -c '=healthy$' <<<"$states")" = 7 ]; then return 0; fi
+    sleep 5
+  done
+  die "not every service became healthy: $states"
 }
 
 started_at() { docker inspect -f '{{.State.StartedAt}}' "$(docker compose ps -q api)"; }
@@ -137,16 +150,61 @@ check_restore_of_chosen_parts() {
   add_what_a_restore_must_remove
 }
 
+# A long restore, during which web becomes unhealthy, still has to start everything again.
+make_web_unhealthy() {
+  docker compose stop api
+  for _ in $(seq 40); do
+    if [ "$(docker compose ps --format '{{.Health}}' web)" = unhealthy ]; then return 0; fi
+    sleep 5
+  done
+  die "web stayed healthy without the api, so this no longer checks a long restore"
+}
+
 check_full_restore() {
   local left owner
+  make_web_unhealthy
   restore --yes "$FULL"
-  docker compose up -d --no-build --wait --wait-timeout 240 || die "the restored stack did not become healthy"
+  wait_until_healthy
   expect_markers "old old old old" "restoring everything"
   [ -z "$(sql "SELECT to_regclass('backup_check_new')")" ] || die "a table made after the backup survived"
   left="$(in_worker 'ls -d /data/storage/.new /data/git/conflicts/new 2>/dev/null || true')"
   [ -z "$left" ] || die "files made after the backup survived: $left"
   owner="$(in_worker 'stat -c %u /data/storage/check/.marker')"
   [ "$owner" = 1000 ] || die "the restored files belong to user $owner"
+}
+
+# A second folder without docker/.env stands for the new server. The images are built already, and the PDF
+# engine takes too long to build here, so its script only leaves a mark.
+create_new_server_folder() {
+  local source="$1" folder="$2"
+  mkdir -p "$folder/git-ca" "$folder/pdf-extensions"
+  cp -r "$source"/{docker-compose.prod.yml,Caddyfile,generate-secrets.sh,backup.sh,restore.sh,lib} "$folder/"
+  printf '#!/usr/bin/env bash\ntouch "%s/engine-built"\n' "$folder" > "$folder/build-pdf-engine.sh"
+  chmod +x "$folder/build-pdf-engine.sh"
+}
+
+check_new_server() {
+  local old_stack="$STACK"
+  STACK="$WORK/new-server"
+  create_new_server_folder "$old_stack" "$STACK"
+  export COMPOSE_FILE="${COMPOSE_FILE/"$old_stack"/"$STACK"}"
+
+  expect_refusal "not a new server" restore --yes --new-server "$FULL"
+  docker compose --project-directory "$old_stack" down --volumes >/dev/null 2>&1
+
+  expect_refusal "Add --new-server"    restore --yes "$FULL"
+  expect_refusal "has no env"          restore --yes --new-server "$WORK/admin-only"
+  expect_refusal "nothing was changed" restore "$FULL"
+  grep -q "NO PRODUCTION INSTALLATION HERE YET" "$OUTPUT" || die "the setup was not announced: $(cat "$OUTPUT")"
+  grep -q "https://$(sed -n 's/^ADC_DOMAIN=//p' "$FULL/env")" "$OUTPUT" || die "the setup did not name the address"
+  [ ! -e "$STACK/.env" ] && [ ! -e "$STACK/engine-built" ] || die "a refused setup changed the new server"
+
+  restore --yes --new-server "$FULL"
+  wait_until_healthy
+  expect_markers "old old old old" "restoring on a new server"
+  [ -e "$STACK/engine-built" ] || die "the PDF engine was not built on the new server"
+  [ -z "$(find "$STACK/.env" -perm /077)" ] || die "other users of the new server can read docker/.env"
+  expect_refusal "has an installation" restore --yes --new-server "$FULL"
 }
 
 main

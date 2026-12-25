@@ -398,11 +398,25 @@ without the other can leave them inconsistent; the script says so before it asks
 The script asks before it starts. It refuses a damaged backup, and one whose git encryption key differs
 from the one in `docker/.env`.
 
-To move to a new server, copy the backup's `env` to `docker/.env`, unpack its
-`admin-files.tar.gz` inside `docker/`, follow [Deploy](#2-deploy) from
-`generate-secrets.sh` on, without registering an account, and then restore.
-
 Try a restore on another machine before you need one.
+
+#### Moving to a new server
+
+Clone the repository there and restore a backup that has `env`:
+
+```bash
+git clone <this repository>
+cd asciidocollab
+./docker/restore.sh /mnt/backup/2026-12-24-031500
+```
+
+Without a `docker/.env`, the script sets up a production installation before it restores the data. It builds
+the images, with the PDF engine in the web image, because no ready-made images are published yet. Then it
+creates `docker/.env` from the backup, and `docker/pki/`. It lists these steps
+first, with the address the installation will have, and starts only after you type `set up`. In a script of
+your own, `--yes` does that only together with `--new-server`.
+
+Stop the old installation first: both would use the same address and email account.
 
 ### Upgrading
 

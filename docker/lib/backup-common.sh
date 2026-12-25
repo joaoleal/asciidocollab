@@ -72,8 +72,9 @@ require_deployed() {
 #   $1  ro or rw
 #   $2  the command
 in_project_volumes() {
-  local worker image
+  local worker
   worker="$(compose ps -aq git-worker)"
-  image="$(docker inspect -f '{{.Image}}' "$(compose ps -aq postgres)")"
-  docker run --rm -i --network none --volumes-from "$worker:$1" --entrypoint sh "$image" -c "$2"
+  docker run --rm -i --network none --volumes-from "$worker:$1" --entrypoint sh "$(postgres_image)" -c "$2"
 }
+
+postgres_image() { docker inspect -f '{{.Image}}' "$(compose ps -aq postgres)"; }
