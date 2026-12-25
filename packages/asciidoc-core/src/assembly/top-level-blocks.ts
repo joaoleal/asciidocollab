@@ -26,7 +26,7 @@ const ORDINARY_ATTRIBUTES_RE =
   /^\[(?:\[[^[\]]*\]|[.#%][^,]*|start=\d+|square|circle|disc|none|unstyled|no-bullet|arabic|decimal|(?:lower|upper)(?:alpha|roman)|horizontal|qanda|NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]$/;
 
 /** An attribute entry whose value goes on over the next line. */
-const WRAPPED_ENTRY_RE = /^:.*\\$/;
+const WRAPPED_ENTRY_RE = /^:.* \\$/;
 
 /**
  * Follows the delimited blocks that stand in no other block, fed the lines of the assembled document that

@@ -129,6 +129,11 @@ describe('AsciiDoc highlight consistency', () => {
     expect(classAt(source, source.indexOf('body'))).not.toBe(entryClass);
   });
 
+  test('the line below a path that ends in a backslash is no part of the attribute entry', () => {
+    const source = ':dir: C:\\temp\\\n== After\n';
+    expect(classAt(source, source.indexOf('== After'))).toBe(classAt('== After\n', 0));
+  });
+
   // A role span `[.role]#text#` (and its unconstrained `##text##` form) is
   // tokenised as a RoleSpan and highlighted generically. EVERY role span — known or unknown — gets a
   // non-empty highlight class; the known-vs-unknown distinction is layered on by a decoration (below).

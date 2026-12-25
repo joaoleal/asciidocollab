@@ -10,6 +10,8 @@ import type { DocumentTree, IncludeEdge } from '../types';
 import { ConditionalRegionStack } from '../conditional-regions';
 import { LEVELOFFSET_ENTRY_RE } from './grammar';
 import { documentOrderEvents, applyAttributeEvent } from './document-order';
+import { selectIncludedPart } from './include-selectors';
+import { LineScope } from './line-scope';
 import type { LinePlace } from './paragraph-scope';
 
 /** Parse `leveloffset=+N` / `-N` / `N` from an include directive's attribute list. */
@@ -194,13 +196,29 @@ interface LevelOffsetWalkContext {
   captured?: Map<string, number>;
 }
 
+/** What an include leaves behind for the lines below it. */
+export interface IncludeEnd {
+  /** The level offset its lines end with; one the include sets by its own option ends with the include. */
+  readonly offset: number;
+  /** Where the line below the include stands: `start` when no paragraph goes on from its lines. */
+  readonly place: LinePlace;
+}
+
+/** The lines an include takes of a file, without the newline that ends the last one, or `null` for none. */
+function linesTaken(content: string, attributeList: string): string | null {
+  const { text, lineNumbers } = selectIncludedPart(content, attributeList);
+  if (lineNumbers === undefined) return text === '' ? null : text.replace(/\n$/, '');
+  return lineNumbers.length === 0 ? null : text;
+}
+
 /**
  * The single cross-file `:leveloffset:` walk shared by {@link effectiveLevelOffset} and
  * {@link tracePersistedLevelOffset} (and, through the latter, the editor heading-level decorations) so
  * the preview, the domain, and the editor can never resolve an offset differently. Walks the include
  * tree from `currentFileId` in document order tracking the running offset. `base` is the offset in
  * effect when this file's content begins (the enclosing include's offset) — an unset `:leveloffset:`
- * returns to it. Returns the final offset after all of this file's content has been processed, which
+ * returns to it. `attributeList` is that of the include, which may take a part of the file alone. Returns where
+ * the lines end, with the final offset after all of this file's content has been processed, which
  * the caller propagates across sibling includes: the `leveloffset=` OPTION form is include-scoped (the
  * caller keeps its own offset), while the attribute-form `:leveloffset:` is NOT scoped (the caller
  * adopts the returned offset). Conditional includes are gated against `context.attributes` — the live
@@ -208,14 +226,23 @@ interface LevelOffsetWalkContext {
  * the open file's inherited attributes) and updated as the walk descends — so gating matches what the
  * preview renders. `start` is where the file's first line stands.
  */
-function walkLevelOffset(currentFileId: string, base: number, context: LevelOffsetWalkContext, start: LinePlace, depth = 0): number {
+function walkLevelOffset(
+  currentFileId: string,
+  base: number,
+  context: LevelOffsetWalkContext,
+  start: LinePlace,
+  attributeList = '',
+  depth = 0,
+): IncludeEnd {
+  // What is not expanded leaves a line of text about it, and what brings no line leaves all as it is.
+  const refused: IncludeEnd = { offset: base, place: start === 'text' ? 'text' : 'unknown' };
   // Beyond the nesting cap the file is not expanded (matching the assembler), so it is neither captured
   // nor walked — this bounds recursion so a pathologically deep chain cannot overflow the stack.
-  if (depth > MAX_INCLUDE_DEPTH) return base;
+  if (depth > MAX_INCLUDE_DEPTH) return refused;
   // Cycle guard: skip a file already on the current include PATH (a transitive self-include). A file
   // re-reached along a DIFFERENT sibling/diamond path is NOT skipped — the assembler expands each
   // occurrence, so the offset walk must too (a persisting `:leveloffset:` accumulates per expansion).
-  if (context.stack.has(currentFileId)) return base;
+  if (context.stack.has(currentFileId)) return refused;
   context.stack.add(currentFileId);
   try {
     // The offset inherited at this file's FIRST include point (first-seen wins across diamond paths) —
@@ -225,7 +252,7 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
     }
 
     const content = context.readContent(currentFileId);
-    if (content === null) return base;
+    if (content === null) return refused;
 
     // Global fan-out budget, charged HERE — only for a real expansion: a resolvable, non-cyclic,
     // within-depth, FOUND file that is actually walked. The depth/cycle/not-found rejections above all
@@ -234,8 +261,8 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
     // dead include here — as an earlier version did in the parent, before these guards — would let a
     // pathological run of broken/cyclic/too-deep includes deplete the budget and gate off a later VALID
     // include that the preview still expands, breaking their lockstep. Once spent, this expansion is
-    // gated off (returns `base`, contributing no offset) just as the assembler replaces it with a marker.
-    if (context.budget.expansions >= MAX_EXPANSIONS) return base;
+    // gated off (contributing no offset) just as the assembler replaces it with a marker.
+    if (context.budget.expansions >= MAX_EXPANSIONS) return refused;
     context.budget.expansions += 1;
 
     let offset = base;
@@ -246,7 +273,10 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
     // include graph, so gating, `\`-continuation joining, and verbatim skipping cannot diverge.
     const conditionals = new ConditionalRegionStack();
     const conditionScope = flatGatingScope(context.attributes);
-    for (const event of documentOrderEvents(content, { regions: conditionals, firstPlace: start })) {
+    const lines = linesTaken(content, attributeList);
+    if (lines === null) return refused;
+    const scope = new LineScope(start);
+    for (const event of documentOrderEvents(lines, { regions: conditionals, scope })) {
       if (event.kind === 'region-open') {
         conditionals.open(event.line, conditionScope);
         continue;
@@ -280,15 +310,17 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
       // depth/cycle/not-found guards — so a dead include here never consumes it (see the child).
       const includeAttributeList = event.match[2];
       const included = includedLines(event.place, includeAttributeList);
-      const childFinalOffset = walkLevelOffset(resolved, offset + included.offset, context, included.start, depth + 1);
+      const childEnd = walkLevelOffset(resolved, offset + included.offset, context, included.start, includeAttributeList, depth + 1);
+      scope.readIncluded(childEnd.place);
       // The `leveloffset=` OPTION is include-scoped: the child's changes are contained, so the
       // parent offset is unchanged after the include. The attribute-form `:leveloffset:` inside the
       // child is NOT scoped — it persists (AsciiDoc semantics), so adopt the child's final offset.
       if (!hasIncludeLevelOffsetOption(includeAttributeList)) {
-        offset = childFinalOffset;
+        offset = childEnd.offset;
       }
     }
-    return offset;
+    // Asciidoctor ends the lines of an include with the option by an entry of its own.
+    return { offset, place: hasIncludeLevelOffsetOption(attributeList) ? 'start' : scope.nextPlace() };
   } finally {
     // Pop on exit so the file can be re-entered along a different sibling path (diamond), matching the
     // assembler's per-occurrence expansion — the guard is a path stack, not a permanent visited set.
@@ -297,9 +329,9 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
 }
 
 /**
- * The FINAL persisted level offset of an included file's subtree, given the offset in effect at its
- * include point (`baseOffset`). The attribute-form `:leveloffset:` inside the file (and its non-option
- * nested includes) persists into the returned value; a `leveloffset=` OPTION on a nested include is
+ * Where an included file's subtree ends: its FINAL persisted level offset, given the offset in effect at its
+ * include point (`baseOffset`), and whether a paragraph goes on below it. The attribute-form `:leveloffset:` inside the file (and its non-option
+ * nested includes) persists into the returned offset; a `leveloffset=` OPTION on a nested include is
  * scoped. This is the cross-file trace the editor's heading-level decorations apply when an include in
  * the open file changes the offset for the headings below it — sharing {@link walkLevelOffset} (and its
  * real conditional gating) with {@link effectiveLevelOffset} so the editor and the preview agree.
@@ -319,7 +351,8 @@ function walkLevelOffset(currentFileId: string, base: number, context: LevelOffs
  * @param arguments_.budget - The shared global fan-out budget (mutable `{ expansions }`), so the total
  *   work across all sibling traces of one walk is bounded even for a doubling diamond graph.
  * @param arguments_.start - Where the first line the include brings stands; not known by default.
- * @returns The file subtree's final persisted offset.
+ * @param arguments_.attributeList - The attribute list of the include, which may take a part of the file alone.
+ * @returns The file subtree's final persisted offset, and where the line below the include stands.
  */
 export function tracePersistedLevelOffset(arguments_: {
   fileId: string;
@@ -330,12 +363,13 @@ export function tracePersistedLevelOffset(arguments_: {
   stack: Set<string>;
   budget: { expansions: number };
   start?: LinePlace;
-}): number {
+  attributeList?: string;
+}): IncludeEnd {
   return walkLevelOffset(arguments_.fileId, arguments_.baseOffset, {
     readContent: arguments_.readContent,
     resolveInclude: arguments_.resolveInclude,
     attributes: arguments_.attributes,
     stack: arguments_.stack,
     budget: arguments_.budget,
-  }, arguments_.start ?? 'unknown');
+  }, arguments_.start ?? 'unknown', arguments_.attributeList);
 }

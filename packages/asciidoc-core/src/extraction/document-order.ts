@@ -225,6 +225,11 @@ export interface FileReading {
    * main document. By default a file on its own, which says less.
    */
   readonly firstPlace?: LinePlace;
+  /**
+   * Follows the lines from the file's first one, for a caller that tells it more or asks where the file ends.
+   * It says itself where the first line stands.
+   */
+  readonly scope?: LineScope;
 }
 
 /**
@@ -249,13 +254,13 @@ export interface FileReading {
  * @param reading - How the file is read.
  * @returns The events, in document order.
  */
-export function* documentOrderEvents(content: string, { regions, isVerbatim = false, firstPlace }: FileReading = {}): Generator<WalkEvent, undefined> {
+export function* documentOrderEvents(content: string, { regions, isVerbatim = false, firstPlace, scope: follower }: FileReading = {}): Generator<WalkEvent, undefined> {
   if (isVerbatim && !content.includes('include::')) return;
   // Verbatim/comment regions (listing/literal/passthrough/comment blocks + `//` lines): an
   // attribute-looking line or `{set:}` INSIDE one is literal sample text, so a code sample documenting
   // AsciiDoc cannot pollute scope. The preprocessor still reads the conditional and include directives
   // there, before any block is parsed, except in a comment block. A file shown as it is has no blocks.
-  const scope = isVerbatim ? null : new LineScope(firstPlace);
+  const scope = isVerbatim ? null : follower ?? new LineScope(firstPlace);
   const inlineSets = isVerbatim ? [] : [...content.matchAll(INLINE_SET_RE)];
   let nextSet = 0;
   const lines = content.split('\n');

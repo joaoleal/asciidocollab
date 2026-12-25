@@ -60,6 +60,15 @@ export class ListScope {
   }
 
   /**
+   * Whether the last line taken in belongs to a list item.
+   *
+   * @returns `false` outside every list.
+   */
+  isOpen(): boolean {
+    return this.place !== 'outside';
+  }
+
+  /**
    * Take the next line outside every delimited block in.
    *
    * @param line - The line, without its newline.

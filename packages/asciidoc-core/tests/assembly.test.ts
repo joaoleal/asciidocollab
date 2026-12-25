@@ -758,6 +758,11 @@ describe('assembleIncludes attribute-value continuation', () => {
     expect(result.content).toContain('continued two');
     expect(result.sourceMap!.lineToSource).toHaveLength(result.content.split('\n').length);
   });
+
+  it('reads the include below a path that ends in a backslash', () => {
+    const files = { 'main.adoc': ':dir: C:\\temp\\\ninclude::x.adoc[]', 'x.adoc': 'text' };
+    expect(assembleIncludes('main.adoc', deps(files)).content).toBe(':dir: C:\\temp\\\ntext');
+  });
 });
 
 describe('assembleIncludes base leveloffset', () => {
@@ -1484,7 +1489,7 @@ describe('assembleIncludes with an attribute set in a conditional on one line', 
     'x.adoc': 'Wrong',
     'ch.adoc': 'Chapter',
     'sets.adoc': 'ifndef::name[:name: ch]\nifdef::nope[:name: x]\nifdef::nope[{set:name:x}]',
-    'long.adoc': 'ifndef::name[:name: c\\]\nh',
+    'long.adoc': 'ifndef::name[:name: c \\]\nh',
   };
   const assemble = (main: string, options: AssembleIncludesOptions = {}) =>
     assembleIncludes('main.adoc', deps({ ...files, 'main.adoc': main }), options);
@@ -1520,7 +1525,7 @@ describe('assembleIncludes with an attribute set in a conditional on one line', 
   it('follows a value that goes on over the next line', () => {
     const wrapped = 'ifndef::name[:name: ch \\]\n\ninclude::{name}.adoc[]';
     expect(assemble(wrapped).content.endsWith('Chapter')).toBe(true);
-    expect(assemble('Text\n\ninclude::long.adoc[]', { showIncludes: false }).content.endsWith(':name: c\\\nh')).toBe(true);
+    expect(assemble('Text\n\ninclude::long.adoc[]', { showIncludes: false }).content.endsWith(':name: c \\\nh')).toBe(true);
   });
 
   it('returns to the heading level it sets after an include that moves it', () => {

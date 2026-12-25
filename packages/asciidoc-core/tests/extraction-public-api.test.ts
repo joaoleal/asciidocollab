@@ -74,7 +74,7 @@ const walkState = () => ({
 
 describe('tracePersistedLevelOffset', () => {
   test('an attribute-form `:leveloffset:` inside the traced file persists into the result', () => {
-    const offset = tracePersistedLevelOffset({
+    const { offset } = tracePersistedLevelOffset({
       fileId: 'child.adoc',
       baseOffset: 1,
       readContent: (id) => (id === 'child.adoc' ? ':leveloffset: +2\n== Section\n' : null),
@@ -85,7 +85,7 @@ describe('tracePersistedLevelOffset', () => {
   });
 
   test('a nested include whose target does not resolve leaves the offset at the include point', () => {
-    const offset = tracePersistedLevelOffset({
+    const { offset } = tracePersistedLevelOffset({
       fileId: 'child.adoc',
       baseOffset: 2,
       readContent: (id) => (id === 'child.adoc' ? 'include::missing.adoc[leveloffset=+5]\n' : null),
@@ -94,6 +94,35 @@ describe('tracePersistedLevelOffset', () => {
     });
     expect(offset).toBe(2);
   });
+
+  test.each([
+    ['prose', 'more\n', '', 'text'],
+    ['no line at all', '', '', 'text'],
+    ['a blank line', 'more\n\n', '', 'start'],
+    ['an entry past a blank line', '\n:x: y', '', 'start'],
+    ['the entry Asciidoctor adds for an option', 'more\n', 'leveloffset=+1', 'start'],
+    ['a line of the part it takes', 'more\n\n== A\n', 'lines=1', 'text'],
+    ['no line of the part it takes', 'more\n', 'lines=7', 'text'],
+    ['a file that ends in a blank line', 'more\ninclude::nested.adoc[]\n', '', 'start'],
+    ['a file that does not exist', 'more\ninclude::missing.adoc[]\n', '', 'unknown'],
+  ])('an include in a paragraph that ends in %s tells where the line below it stands', (_label, child, attributeList, place) => {
+    const files: Record<string, string> = { 'child.adoc': child, 'nested.adoc': 'x\n\n' };
+    const end = tracePersistedLevelOffset({
+      fileId: 'child.adoc',
+      baseOffset: 0,
+      readContent: (id) => files[id] ?? null,
+      resolveInclude: (_from, target) => target,
+      ...walkState(),
+      start: 'text',
+      attributeList,
+    });
+    expect(end.place).toBe(place);
+  });
+});
+
+test('a value goes on over the next line past a space and a backslash, not where a path ends in one', () => {
+  expect(attributeEntryLineRanges(':a: b \\\n  c\n')).toEqual([{ from: 0, to: 12 }]);
+  expect(attributeEntryLineRanges(':dir: C:\\temp\\\ntext\n')).toEqual([{ from: 0, to: 15 }]);
 });
 
 describe('verbatimRanges', () => {

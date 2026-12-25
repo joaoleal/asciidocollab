@@ -1,3 +1,4 @@
+import { VALUE_CONTINUATION_RE } from '../extraction/grammar';
 import { setextTitleLevel } from '../extraction/headings';
 import { flatGatingScope } from '../render-intrinsics';
 import { substitutePathAttributes } from '../attribute-substitution';
@@ -151,8 +152,6 @@ export interface AssembleIncludesOptions {
 // continue). Group 1 = name, group 2 = the (raw) value. Used by the assembler to detect a wrapped
 // value so its continuation lines can be joined for attribute tracking.
 const ATTR_SET_LINE_RE = /^:([A-Za-z0-9][\w-]*):[ \t]*((?:[^ \t].*)?)$/;
-// A trailing `\` (after optional whitespace) continues an attribute value onto the next line.
-const VALUE_CONTINUATION_RE = /\\[ \t]*$/;
 
 // Matches any attribute-entry line: set (`:name: value`), prefix-unset (`:!name:`), or
 // suffix-unset (`:name!:`). These are emitted verbatim in hide mode so the renderer sees them

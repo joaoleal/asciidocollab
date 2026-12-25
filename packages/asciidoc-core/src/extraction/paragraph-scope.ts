@@ -79,6 +79,16 @@ export class ParagraphScope {
     this.isWrapped = false;
   }
 
+  /**
+   * Takes in where the lines of the include just read end, once they are known. That a paragraph is over is all
+   * it learns: whether one goes on is left as uncertain as below any include.
+   *
+   * @param end - Where the line below the include stands.
+   */
+  readIncluded(end: LinePlace): void {
+    if (this.closing === null && end === 'start') this.place = 'start';
+  }
+
   /** Takes in the end of a listing, literal, passthrough or comment block that no fence of its own closed. */
   endBlock(): void {
     if (this.closing === null) return;

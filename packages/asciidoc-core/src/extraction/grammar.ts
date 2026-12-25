@@ -45,8 +45,9 @@ export const INLINE_SET_RE = /\{set:([A-Za-z0-9][\w-]*)(?:!|:([^{}]*))\}/g;
 // A soft-set precedence marker: a value ending in `@` is an overridable default (Asciidoctor
 // soft-set), so it must NOT clobber an attribute already in scope. The marker is stripped.
 export const SOFT_SET_SUFFIX = '@';
-// A trailing `\` (after optional whitespace) continues an attribute value on the next line.
-export const VALUE_CONTINUATION_RE = /\\[ \t]*$/;
+// A trailing `\` past a space continues an attribute value on the next line; one right after text, as in a
+// Windows path, is part of the value.
+export const VALUE_CONTINUATION_RE = / \\[ \t]*$/;
 // Partial-include selectors in an include directive's attribute list: `tags=`/`tag=` and `lines=`.
 // The value may be quoted; tokens are separated by `;` or `,`.
 export const INCLUDE_TAGS_RE = /\btags?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\]]+))/;

@@ -81,4 +81,12 @@ describe('asciidocFold', () => {
     const result = foldable(state, line1.from, line1.to);
     expect(result).toBeNull();
   });
+
+  test('a section folds up to the next one of its level, which an offset under the author gives', () => {
+    const state = makeState('= Doc\nAna Rita\n:leveloffset: +1\n\n= Chapter\n\ntext\n\n== Sub\n\ntext\n\n= Next\n');
+    const title = state.doc.line(1);
+    const chapter = state.doc.line(5);
+    expect(foldable(state, title.from, title.to)?.to).toBe(state.doc.line(13).to);
+    expect(foldable(state, chapter.from, chapter.to)?.to).toBe(state.doc.line(11).to);
+  });
 });

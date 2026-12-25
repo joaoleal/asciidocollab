@@ -612,3 +612,121 @@ test.each([
   const levels = computeHeadingLevels(`${above}\n:leveloffset: 1\n\n== After\n`, 0, undefined, new Map());
   expect(levels.at(-1)?.effectiveLevel).toBe(2);
 });
+
+/** The line and the effective level of each heading of a file, which may include `child.adoc` and that `sibling.adoc`. */
+function levels(main: string, child?: string, sibling = ''): number[][] {
+  const files = { 'main.adoc': main, 'child.adoc': child ?? '', 'sibling.adoc': sibling };
+  return computeHeadingLevels(main, 0, child === undefined ? undefined : makeIncludeContext(files, 'main.adoc'))
+    .map(({ line, effectiveLevel }) => [line, effectiveLevel]);
+}
+
+/** The lines of the headings of a file, which may include `child.adoc`. */
+function titles(main: string, child = ''): number[] {
+  return levels(main, child).map(([line]) => line);
+}
+
+describe('a level offset under a document header or a paragraph', () => {
+  // Every expected level is what Asciidoctor renders.
+  test.each([
+    ['under the author', '= Doc\nAna Rita\n:leveloffset: +1\n\n== After\n', [[1, 0], [5, 2]]],
+    ['right above a title, under the author and the revision', '= Doc\nAna Rita\nv1.0\n:leveloffset: +1\n== After\n', [[1, 0], [5, 2]]],
+    ['under the header of a two-line title', 'Doc\n===\n:toc:\n// note\nAna Rita\n////\nx\n////\nv1.0\n:leveloffset: +1\n== After\n', [[1, 0], [11, 2]]],
+    ['under a value that goes on over lines', '= Doc\nAna Rita\nv1.0\n:description: a \\\n  b \\\n  c\n:leveloffset: +1\n\n== After\n', [[1, 0], [9, 2]]],
+    ['under the text of a term', 'term:: text\n:leveloffset: +1\n\n== After\n', [[4, 2]]],
+    ['under the text of a later term', 'term:: text\nmore\nb:: text\n:toc:\n:leveloffset: +1\n\n== After\n', [[7, 2]]],
+    ['under the second line of a term, where it is text', 'term:: text\nmore\n:leveloffset: +1\n\n== After\n', [[5, 1]]],
+    ['under a line like a term in prose, where it is text', 'Text\na:: b\n:leveloffset: +1\n\n== After\n', [[5, 1]]],
+    ['under a term with no text, where it is text', 'term::\n:leveloffset: +1\n\n== After\n', [[4, 1]]],
+    ['in a source paragraph that begins like a term', '[source]\nstd:: x\n:leveloffset: +1\n\n== After\n', [[5, 1]]],
+    ['under a path that ends in a backslash', ':dir: C:\\temp\\\n:leveloffset: +1\n== After\n', [[3, 2]]],
+    ['under an unset entry of the header', '= Doc\nAna Rita\nv1.0\n:!toc:\n:leveloffset: +1\n== After\n', [[1, 0], [6, 2]]],
+    ['under a lone plus in prose, where it is text', 'Text\n+\n:leveloffset: +1\n\n== After\n', [[5, 1]]],
+    ['reset under the text of a term', ':leveloffset: +1\n\nterm:: text\n:leveloffset!:\n\n== After\n', [[6, 1]]],
+    ['under prose, where it is text', 'Text\n:leveloffset: +1\n\n== After\n', [[4, 1]]],
+    ['under prose below the header, where it is text', '= Doc\nAna Rita\nv1.0\nProse\n:leveloffset: +1\n\n== After\n', [[1, 0], [7, 1]]],
+    ['under a paragraph with a region in it, where it is text', 'Text\nifdef::x[]\nmore\nendif::[]\n:leveloffset: +1\n\n== After\n', [[7, 1]]],
+    ['under a list item, where it is text', '* item\n:leveloffset: +1\n\n== After\n', [[4, 1]]],
+  ])('%s', (_label, source, expected) => {
+    expect(levels(source)).toEqual(expected);
+  });
+
+  test.each([
+    ['a blank line', '\n:leveloffset: +1\n', 2],
+    ['prose and a blank line', 'more\n\n:leveloffset: +1\n', 2],
+    ['a comment block', '////\nx\n////\n:leveloffset: +1\n', 2],
+    ['an anchor', '[[a]]\n:leveloffset: +1\n', 2],
+    ['a sibling that ends in a blank line', 'include::sibling.adoc[]\n:leveloffset: +1\n', 2],
+    ['a part that ends in prose', 'more\n\nmore\n:leveloffset: +1\n', 1],
+    ['nothing', ':leveloffset: +1\n', 1],
+    ['prose', 'more\n:leveloffset: +1\n', 1],
+  ])('in a file included right under prose, below %s', (_label, child, level) => {
+    expect(levels('Text\ninclude::child.adoc[]\n\n== After\n', child, 'x\n\n')).toEqual([[4, level]]);
+  });
+
+  test('set back to none in a file included right under prose', () => {
+    expect(levels(':leveloffset: +1\n\nText\ninclude::child.adoc[]\n\n== After\n', '\n:leveloffset: 0\n')).toEqual([[6, 1]]);
+  });
+
+  test('under prose that an include brings below a term, where it is text', () => {
+    expect(levels('term:: text\ninclude::child.adoc[]\n:leveloffset: +1\n\n== After\n', 'more\n')).toEqual([[5, 1]]);
+  });
+
+  test('in a part of the file an include under prose does not take', () => {
+    expect(levels('Text\ninclude::child.adoc[lines=1]\n\n== After\n', 'more\n\n:leveloffset: +1\n')).toEqual([[4, 1]]);
+  });
+
+  test('in a file included under the author', () => {
+    expect(levels('= Doc\nAna Rita\ninclude::child.adoc[]\n\n== After\n', ':leveloffset: +1\n')).toEqual([[1, 0], [5, 2]]);
+  });
+});
+
+test('an attribute under the author in a file that goes on with the header of another opens a region', () => {
+  const files = { 'main.adoc': 'Ana Rita\n:flag:\n\nifdef::flag[]\ninclude::child.adoc[]\nendif::[]\n\n== After\n', 'child.adoc': ':leveloffset: +1\n' };
+  expect(levels(files['main.adoc'], files['child.adoc'])).toEqual([[8, 2]]);
+});
+
+describe('a title right under a document header or an include in a paragraph', () => {
+  test('is one below the author and the revision, but is itself the revision right under the author', () => {
+    expect(titles('= Doc\nAna Rita\nv1.0\n== First\n')).toEqual([1, 4]);
+    expect(titles('= Doc\nAna Rita\n:toc:\n== First\n\n== Next\n')).toEqual([1, 6]);
+    expect(titles('= Doc\nAna Rita\n[[a]]\n== First\n')).toEqual([1, 4]);
+    expect(titles('= Doc\n:!toc:\nAna Rita\n== First\n\n== Next\n')).toEqual([1, 6]);
+    expect(titles('= Doc\n[[a]]\nProse\n== First\n')).toEqual([1]);
+  });
+
+  test('is text below prose under a title that is not the document title', () => {
+    expect(titles('image::a.png[]\n\n= Part\nOne line\nmore\n== First\n')).toEqual([3]);
+    expect(titles('[preface]\n= Part\nOne line\nmore\n== First\n')).toEqual([2]);
+    expect(titles('[[top]]\n= Doc\nAna Rita\nv1.0\n== First\n')).toEqual([2, 5]);
+    expect(titles('Intro\n\n= Part\nOne line\nv1.0\n== First\n')).toEqual([3]);
+  });
+
+  test.each([
+    ['in prose', '', 'more\n', []],
+    ['in a blank line', '', 'more\n\n', [3]],
+    ['in an attribute entry past a blank line', '', '\n:x: y\n', [3]],
+    ['with nothing in it', '', '', []],
+    ['with a level of its own', 'leveloffset=+1', 'more\n', [3]],
+  ])('below an include that ends %s', (_label, options, child, lines) => {
+    expect(titles(`Text\ninclude::child.adoc[${options}]\n== After\n`, child)).toEqual(lines);
+  });
+
+  test('below a blank line that ends a list, though a value goes on above it', () => {
+    expect(titles('* item\n[[a]]\n:a: b \\\n\n== After\n')).toEqual([5]);
+  });
+
+  test('below an include in the header that ends it', () => {
+    expect(titles('= Doc\nAna Rita\ninclude::child.adoc[leveloffset=+1]\n== Two\n', '= One\n\ntext\n')).toEqual([1, 4]);
+    expect(titles('= Doc\ninclude::child.adoc[]\nProse\nmore\n== Text\n', 'Intro\n\npara\n\n')).toEqual([1]);
+    expect(titles('= Doc\ninclude::child.adoc[]\nAna Rita\nv1.0\n== First\n', ':toc:\n')).toEqual([1, 5]);
+  });
+
+  test('below a region that an entry stands above the end of', () => {
+    expect(titles('ifdef::x[]\n:a: b \\\nendif::[]\n== First\ninclude::child.adoc[]\n')).toEqual([4]);
+    expect(levels('ifdef::x[]\n:a: b \\\nendif::[]\n\n:leveloffset: +1\n\n== First\ninclude::child.adoc[]\n', '')).toEqual([[7, 2]]);
+  });
+
+  test('below an include in a list item that ends in a blank line', () => {
+    expect(titles('* item\ninclude::child.adoc[]\n== After\n', 'more\n\n')).toEqual([3]);
+  });
+});

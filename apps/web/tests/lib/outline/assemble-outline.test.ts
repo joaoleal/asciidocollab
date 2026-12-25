@@ -515,4 +515,20 @@ describe('assembleOutline levels headings by the regions it keeps them by', () =
     });
     expect(result.entries.map((entry) => entry.title)).toEqual(['With 1']);
   });
+
+  test.each([
+    ['= Book\nAna Rita\ninclude::ch.adoc[leveloffset=+1]\n', '= Chapter\n\n== Sub\n', [['Book', 0], ['Chapter', 1], ['Sub', 2]]],
+    ['= Book\nAna Rita\nv1.0\ninclude::ch.adoc[]\n', '== Chapter\n', [['Book', 0], ['Chapter', 1]]],
+    ['= Book\n\nText\ninclude::ch.adoc[]\n\n== After\n', '\n:leveloffset: +1\n', [['Book', 0], ['After', 2]]],
+  ])('the full outline levels what an include brings right under the header or a paragraph, in %j', (main, chapter, expected) => {
+    const result = assembleOutline({
+      rootPath: 'main.adoc',
+      openFilePath: 'main.adoc',
+      openFileId: 'id-main',
+      readFile: makeReader({ 'main.adoc': main, 'ch.adoc': chapter }),
+      fileIdForPath: makeFileIdForPath({ 'main.adoc': 'id-main', 'ch.adoc': 'id-ch' }),
+      scopePreference: 'full',
+    });
+    expect(result.entries.map(({ title, level }) => [title, level])).toEqual(expected);
+  });
 });
