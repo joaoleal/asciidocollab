@@ -233,6 +233,14 @@ describe('demo-project manifest integrity', () => {
     expect(DEMO_FILES.find((f) => f.isMain)?.id).toBe(DEMO_MAIN_FILE_ID);
   });
 
+  it('includes every bundled chapter in the main file, in order', async () => {
+    const chapters = await fs.readdir(path.join(DATA_DIR, 'chapters'));
+    const main = await fs.readFile(path.join(DATA_DIR, 'index.adoc'), 'utf8');
+    const included = [...main.matchAll(/^include::chapters\/(.+)\[\]$/gm)].map((match) => match[1]);
+    expect(included).toEqual(chapters.toSorted());
+    expect(DEMO_FILES.filter((f) => f.path.startsWith('/chapters/')).map((f) => f.name)).toEqual(included);
+  });
+
   it('has unique file paths', () => {
     const paths = DEMO_FILES.map((f) => f.path);
     expect(new Set(paths).size).toBe(paths.length);
@@ -454,7 +462,8 @@ describe('the text of the Guided Tour', () => {
 
   it('spells the product name one way, in the files and in the project itself', async () => {
     const sources = await Promise.all(DEMO_FILES.map((file) => fs.readFile(path.join(DATA_DIR, file.source), 'utf8')));
-    const names = [DEMO_PROJECT_NAME, ...sources].flatMap((text) => text.match(/\bascii ?do(?:c ?)?collab\b(?!\.example)/gi) ?? []);
+    const withoutAddresses = sources.map((text) => text.replaceAll(/https?:\/\/[^\s[]+/g, ''));
+    const names = [DEMO_PROJECT_NAME, ...withoutAddresses].flatMap((text) => text.match(/\bascii ?do(?:c ?)?collab\b(?!\.example)/gi) ?? []);
     expect(names.length).toBeGreaterThan(0);
     expect([...new Set(names)]).toEqual(['AsciiDoCollab']);
   });

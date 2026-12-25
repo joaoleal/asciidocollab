@@ -53,3 +53,5 @@ include::chapters/05-exporting-and-themes.adoc[]
 include::chapters/06-git-sync.adoc[]
 
 include::chapters/07-ai-agents.adoc[]
+
+include::chapters/08-administrators.adoc[]

@@ -73,6 +73,9 @@ editing, create your own project and paste in snippets you like from here.
 
 | <<ai-agents,Working with AI agents>>
 | Connecting an agent, asking it for work, and deciding on what it suggests.
+
+| <<administrators,For administrators>>
+| Letting people in, backups, and upgrades, if you run this server.
 |===
 
 Ready? Let's start with the language. Continue to
