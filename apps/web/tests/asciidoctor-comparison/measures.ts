@@ -142,11 +142,18 @@ export function readWithScanners(document: ComparisonDocument): Reading {
   };
 }
 
+/** Stands for a passthrough that is taken out, as in Asciidoctor: the marks around it still see a character. */
+const TAKEN = '\u{96}';
+
+/** What a passthrough of two or three marks leaves of a text. That of a macro stays, but a plus in it closes nothing outside. */
+const withoutMarked = (whole: string): string =>
+  whole.replaceAll(/(\+\+\+?|\$\$)[^]*?\1|pass:[a-z,-]*\[(?:\]|[^]*?[^\\]\])/g, (found) => (found.startsWith('pass:') ? found.replaceAll('+', TAKEN) : TAKEN));
+
 /** A text as the render searches it for references, without what a passthrough keeps from being markup. */
 function inlineText(text: core.MarkupText, isCompatible: boolean): string {
   const whole = text.lines.map((line) => line.text).join('\n');
   // One or two pluses are no passthrough in the compatibility mode.
-  return isCompatible ? whole.replaceAll(/(\+\+\+|\$\$)[^]*?\1/g, '') : whole.replaceAll(/(\+\+\+?|\$\$)[^]*?\1/g, '').replaceAll(/(?<=^|[^\p{L}\p{N}_;:\\])\+(?!\s)[^]+?(?<!\s)\+(?![\p{L}\p{N}_])/gmu, '');
+  return isCompatible ? whole.replaceAll(/(\+\+\+|\$\$)[^]*?\1/g, '') : withoutMarked(whole).replaceAll(/(?<=^|[^\p{L}\p{N}_;:\\])\+(?!\s)[^]+?(?<!\s)\+(?![\p{L}\p{N}_])/gmu, '');
 }
 
 /** Reads a document with the block reader, as the render reads it. */

@@ -179,7 +179,7 @@ export function unsureFaults(document: ComparisonDocument, structure: core.Docum
 const ANSWERABLE = new Set(['x', 'y', ...ENTRY_NAMES]);
 
 /** Whether giving a condition an answer is the same as setting the attribute: the document neither sets nor shows one. */
-const isDecidedOutside = ({ text, files }: ComparisonDocument): boolean => ![text, ...Object.values(files)].some((content) => /ifeval|^:|\{(?:set|counter|[xy]\})/m.test(content.replace(/\[normal\]\s+QQ.*/, '')));
+const isDecidedOutside = ({ text, files }: ComparisonDocument): boolean => ![text, ...Object.values(files)].some((content) => /ifeval|^\u{FEFF}?:|\{(?:set|counter|[xy]\})/mu.test(content.replace(/\[normal\]\s+QQ.*/, '')));
 
 /**
  * Checks that an answer to a condition reads what setting the attribute would, and that a line all readings leave out

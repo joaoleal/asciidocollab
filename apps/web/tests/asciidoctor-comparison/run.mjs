@@ -179,7 +179,7 @@ async function compare(index) {
       const reading = read(document);
       const differs = now.differences(reading, expected).filter((measure) => measured.includes(measure));
       if (name === 'scanners') count('before', differs);
-      return [name, new Set(measured.filter((measure) => reading[measure] !== null && !differs.includes(measure)))];
+      return [name, new Set(measured.filter((measure) => (reading[measure] ?? null) !== null && !differs.includes(measure)))];
     }),
   );
   for (const name of readers) {

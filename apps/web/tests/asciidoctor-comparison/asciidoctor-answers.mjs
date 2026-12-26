@@ -213,7 +213,7 @@ function shownEntries(html) {
  * @returns The measures, or why Asciidoctor has no answer.
  */
 export async function answer(document, folder) {
-  if (ENDLESS_LEVEL_OFFSET.test(document.text)) return { crash: 'a level offset without a number' };
+  if ([document.text, ...Object.values(document.files)].some((text) => ENDLESS_LEVEL_OFFSET.test(text))) return { crash: 'a level offset without a number' };
   if ([document.text, ...Object.values(document.files)].some((text) => ESCAPE_BELOW_DISCRETE_TITLE.test(text))) return { crash: 'an escaped directive below a title of no section' };
   cellDocuments = [];
   messages.clear();
