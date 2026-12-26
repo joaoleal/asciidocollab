@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 const PACKAGE = path.join(__dirname, '..');
@@ -24,6 +24,14 @@ describe('the notices of what is compiled into the engine', () => {
     for (const part of ['Lato', 'Source Code Pro', 'power_assert-2.0.3', 'test-unit-3.6.1', 'minitest-5.20.0', 'Python Software Foundation']) {
       expect(notices).toContain(part);
     }
+  });
+
+  test('come from texts that the README beside them explains', () => {
+    const vendor = path.join(PACKAGE, 'vendor');
+    const readme = readFileSync(path.join(vendor, 'README.md'), 'utf8');
+    const texts = readdirSync(vendor, { recursive: true, encoding: 'utf8' }).filter((file) => /\.txt$|LICENSE/.test(file));
+    expect(texts.length).toBeGreaterThan(0);
+    expect(texts.filter((file) => !readme.includes(`\`${path.basename(file)}\``))).toEqual([]);
   });
 
   test('state the terms of the Public Suffix List, which the license of its gem leaves out', () => {

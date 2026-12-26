@@ -56,7 +56,7 @@ const EMBEDDED = [
     package: '@mathjax/mathjax-newcm-font',
     title: 'New Computer Modern fonts',
     terms: 'GUST Font License, converted to web fonts by MathJax. Source: https://ctan.org/pkg/newcomputermodern',
-    texts: ['GUST-FONT-LICENSE'],
+    texts: ['newcomputermodern-GUST-FONT-LICENSE'],
   },
   {
     package: '@citation-js/plugin-csl',
@@ -64,14 +64,14 @@ const EMBEDDED = [
     terms:
       'Creative Commons Attribution-ShareAlike 3.0, unchanged. The authors are named in each style. ' +
       'Source: https://github.com/citation-style-language',
-    texts: ['CC-BY-SA-3.0'],
+    texts: ['citation-styles-CC-BY-SA-3.0'],
   },
   {
     package: '@img/sharp-libvips-*',
     title: 'libvips and the libraries built into it',
     terms: 'GNU Lesser General Public License 3.0, and the licenses listed here. Source: https://github.com/lovell/sharp-libvips',
     readme: true,
-    texts: ['LGPL-3.0', '../dictionaries/GPL-3.0'],
+    texts: ['libvips-LGPL-3.0', '../dictionaries/GPL-3.0'],
   },
   {
     package: 'harper.js',
@@ -109,7 +109,7 @@ const EMBEDDED = [
       'Copyright (c) 2009-2010, Design Science, Inc. (www.mathjax.org). Copyright (c) 2014-2017 Khan Academy ' +
       '(www.khanacademy.org). SIL Open Font License 1.1, the text under the fonts of the app above.',
   },
-  { package: 'citeproc', title: 'License text for citeproc', terms: 'See citeproc below.', texts: ['CPAL-1.0'] },
+  { package: 'citeproc', title: 'License text for citeproc', terms: 'See citeproc below.', texts: ['citeproc-CPAL-1.0'] },
 ];
 
 /**
@@ -178,7 +178,7 @@ function standardText({ name, license, author }) {
   if (license !== 'MIT' || holder === undefined) {
     throw new Error(`${name} has no license text. It declares ${license}. Find its text and its copyright holder.`);
   }
-  return readEmbedded('MIT').replace('{copyright}', holder);
+  return readEmbedded('../templates/MIT').replace('{copyright}', holder);
 }
 
 // Types are gone after the build. Playwright is there only because Next.js can use it in tests, and the
@@ -214,7 +214,24 @@ if (withoutText.length > 0) {
   throw new Error(`No license text for ${withoutText.map((entry) => entry.name).join(', ')}. Add it to EMBEDDED.`);
 }
 
-const section = (title, body) => `${RULE}\n${title}\n${RULE}\n\n${body}`;
+const section = (title, body) => ({ title, text: `${RULE}\n${title}\n${RULE}\n\n${body}` });
+
+/** The introduction, a list of what is in the file with the line where each part is, and the parts. */
+function withContents(introduction, sections) {
+  const entries = sections.flatMap(({ title }, index) => title.split('\n').map((name) => ({ name, index })));
+  const heading = `${introduction}\n\nWhat is in this file, by line:\n\n`;
+  let line = heading.split('\n').length + entries.length + 1;
+  const starts = sections.map(({ text }) => {
+    const start = line;
+    line += text.split('\n').length + 1;
+    return start;
+  });
+  const contents = entries
+    .toSorted((a, b) => comparable(a.name).localeCompare(comparable(b.name), 'en'))
+    .map(({ name, index }) => `${String(starts[index]).padStart(7)}  ${name}`);
+  return `${heading}${contents.join('\n')}\n\n${sections.map(({ text }) => text).join('\n\n')}\n`;
+}
+
 const readEmbedded = (name) => readFileSync(resolve(embeddedDir, `${name}.txt`), 'utf8').replaceAll('\r\n', '\n').trim();
 
 /** Where the package that an entry is about is installed. */
@@ -241,7 +258,7 @@ function commentInSource(entry) {
 const textFor = (license, holder) =>
   license === 'Apache-2.0'
     ? `Copyright ${holder}\n\n${readFileSync(resolve(here, '../../../LICENSE'), 'utf8').trim()}`
-    : readEmbedded(license).replace('{copyright}', holder);
+    : readEmbedded(`../templates/${license}`).replace('{copyright}', holder);
 
 /** What packages took over from other projects under one license, and the text of that license. */
 function takenOver(license, entries) {
@@ -362,8 +379,7 @@ for (const shipped of packages) {
   groups.set(text, [...(groups.get(text) ?? []), `${shipped.name} ${shipped.version} (${shipped.license})`]);
 }
 
-const notices = [
-  `Third-party notices for AsciiDoCollab
+const introduction = `Third-party notices for AsciiDoCollab
 
 AsciiDoCollab is licensed under the Apache License 2.0: https://github.com/asciidocollab/asciidocollab
 It includes the software below, which keeps its own licenses. These parts have a file of their own:
@@ -371,7 +387,8 @@ It includes the software below, which keeps its own licenses. These parts have a
   PDF engine             /vendor/asciidoctor-pdf/NOTICE.txt
   Spelling dictionaries  /dictionaries/NOTICE.txt
   PDF fonts and icons    the license files in /vendor/catalogue-fonts, /vendor/base14-fonts and
-                         /vendor/admonition-icons`,
+                         /vendor/admonition-icons`;
+const notices = withContents(introduction, [
   ...EMBEDDED.map((entry) =>
     section(
       `${entry.title}, in ${entry.package.replace(/-\*$/, '')}`.replace(/, in (?:citeproc|next)$/, ''),
@@ -393,16 +410,17 @@ It includes the software below, which keeps its own licenses. These parts have a
       `Foundation and of the Closure Compiler (BSD 3-Clause) and of SWC (Apache 2.0). Those texts are in this file.\n\n${statedInNext()}`,
   ),
   ...[...groups].map(([text, names]) => section(names.join('\n'), text)),
-];
+]);
 
-const unnamed = copyrightHolders(packages).filter(({ holder }) => !comparable(notices.join('\n')).includes(comparable(holder)));
+const named = comparable(notices);
+const unnamed = copyrightHolders(packages).filter(({ holder }) => !named.includes(comparable(holder)));
 if (unnamed.length > 0) {
   const list = unnamed.map(({ holder, name, file }) => `${holder}, in ${name}/${file}`);
   throw new Error(`Copyright holders that no notice names. Add them to TAKEN_OVER:\n${list.join('\n')}`);
 }
 
 mkdirSync(resolve(outputDir, 'vendor/asciidoctor-pdf'), { recursive: true });
-writeFileSync(resolve(outputDir, 'THIRD-PARTY-NOTICES.txt'), `${notices.join('\n\n')}\n`);
+writeFileSync(resolve(outputDir, 'THIRD-PARTY-NOTICES.txt'), notices);
 copyFileSync(
   resolve(here, '../../../packages/asciidoc-pdf/assets/engine-notices/NOTICE.txt'),
   resolve(outputDir, 'vendor/asciidoctor-pdf/NOTICE.txt'),
