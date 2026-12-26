@@ -461,6 +461,9 @@ folder `asciidocollab/`. In that folder, unpack it over the installation:
 ./docker/backup.sh
 ```
 
+Unpacking replaces a link to a folder with a plain folder. So if `docker` itself is a link, put the real folder in
+its place first. If `docker/git-ca` or `docker/pdf-extensions` is one, make the link again after unpacking.
+
 Go on only if the backup succeeds, because going back may need it:
 
 ```bash
@@ -482,9 +485,6 @@ a variable instead, which matters most for a restore, because it starts services
 ```bash
 export COMPOSE_FILE=docker/docker-compose.prod.yml:docker/docker-compose.egress.yml
 ```
-
-If `docker`, `docker/git-ca` or `docker/pdf-extensions` is a link to another folder, unpacking puts a plain
-folder in its place. Make the link again before you go on.
 
 **From the source:** make the backup in the same way, and go on only if it succeeds:
 
@@ -597,7 +597,8 @@ run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
 Look up first, in `CHANGELOG.md`, whether the version you leave changed the schema. The older version brings its
 older changelog.
 
-**From a release:** unpack the archive of the previous version over the installation, as for an upgrade:
+**From a release:** unpack the archive of the previous version over the installation, as for an upgrade, with the
+same care for links:
 `tar -xzpf ../asciidocollab-<previous version>.tar.gz --strip-components=1`. **From the source:** run `git checkout <previous version>`,
 then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
 images that are there, and those of the newer version would change the schema again.
