@@ -11,7 +11,7 @@
 // Runs in predev/prebuild. Output is git-ignored generated data — do not edit by hand.
 // `--out <dir>` writes somewhere else, for the tests.
 
-import { copyFileSync, globSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -251,17 +251,42 @@ function takenOver(license, entries) {
 
 /** The packages compiled into Next.js that have no license file, or no complete package.json. */
 const COMPILED_WITHOUT_TERMS = {
+  '@edge-runtime/cookies': textFor('MIT', '(c) 2024 Vercel, Inc.'),
+  '@edge-runtime/ponyfill': textFor('MIT', '(c) 2024 Vercel, Inc.'),
+  // Its files hold undici, and what undici took over.
+  '@edge-runtime/primitives': textFor(
+    'MIT',
+    [
+      '(c) 2024 Vercel, Inc.',
+      '(c) Matteo Collina and Undici contributors',
+      '(c) 2016 Jimmy Karl Roland Wärting, for formdata-polyfill',
+      '(c) 2011 Einar Otto Stangvik <einaros@gmail.com>, for ws',
+      '(c) 2013 Arnout Kazemier and contributors, for ws',
+      '(c) 2016 Luigi Pinca and contributors, for ws',
+    ].join('\nCopyright '),
+  ),
   '@modelcontextprotocol/sdk': textFor('MIT', '(c) 2024 Anthropic, PBC'),
+  '@next/font': 'Part of Next.js.',
   '@next/react-refresh-utils': 'Part of Next.js.',
   'babel-packages': 'Used only while the app is built.',
+  'client-only': textFor('MIT', '(c) Meta Platforms, Inc. and affiliates.'),
   'constants-browserify': textFor('MIT', '(c) 2013 Julian Gruber <julian@juliangruber.com>'),
   'cssnano-simple': 'Used only while the app is built.',
   'image-detector': `image-size\n\n${textFor('MIT', '© 2013-Present Aditya Yadav, http://netroy.in')}`,
   'next-devtools': 'Part of Next.js. Used only while developing.',
   'next-server': 'Part of Next.js.',
   'postcss-plugin-stub-for-cssnano-simple': 'Part of Next.js. Used only while the app is built.',
+  'server-only': textFor('MIT', '(c) Meta Platforms, Inc. and affiliates.'),
   'string-hash': 'CC0 1.0, in the public domain. Source: https://github.com/darkskyapp/string-hash',
 };
+
+/** The JavaScript files below a folder, with their text. A folder can have a name like that of a file: `hash.js`. */
+function codeIn(directory, exclude) {
+  return globSync('**/*.{js,cjs,mjs}', { cwd: directory, exclude })
+    .toSorted()
+    .filter((file) => statSync(resolve(directory, file)).isFile())
+    .map((file) => ({ file, source: readFileSync(resolve(directory, file), 'utf8') }));
+}
 
 /** The packages compiled into Next.js: each folder there, most with their license file, some a level deeper. */
 function compiledIntoNext() {
@@ -278,7 +303,7 @@ function compiledIntoNext() {
     const text =
       texts.join('\n\n') ||
       COMPILED_WITHOUT_TERMS[folder] ||
-      (manifest.license === 'MIT' ? textFor('MIT', `(c) ${person || `the authors of ${folder}`}`) : undefined);
+      (manifest.license === 'MIT' && person ? textFor('MIT', `(c) ${person}`) : undefined);
     if (text === undefined) {
       throw new Error(`${folder}, compiled into Next.js, has no license text. Add it to COMPILED_WITHOUT_TERMS.`);
     }
@@ -286,6 +311,16 @@ function compiledIntoNext() {
   }
   if (groups.size === 0) throw new Error('Next.js no longer has dist/compiled. Find where its packages are.');
   return [...groups].map(([text, names]) => `--- ${names.join(', ')}\n\n${text}`).join('\n\n');
+}
+
+/** The copyright lines in the code of Next.js: a compiled package can hold others, which have no folder. */
+function statedInNext() {
+  const root = resolve(directoryOf({ package: 'next' }), 'dist');
+  const lines = new Set();
+  for (const { source } of codeIn(root, ['esm/**'])) {
+    for (const [line] of source.matchAll(/(?:Copyright )?(?:\([cC]\)|©|Copyright) ?\d{4}[^\n\\"'`*]{3,90}/g)) lines.add(line.trim());
+  }
+  return [...lines].toSorted().join('\n');
 }
 
 /** The licenses in the folders of a package, for software it holds a copy of. Next.js has a section of its own. */
@@ -304,8 +339,7 @@ function copyrightHolders(shipped) {
   const holders = new Map();
   for (const { name, directory } of shipped) {
     if (name === 'next') continue; // its compiled packages are listed by folder
-    for (const file of globSync('**/*.{js,cjs,mjs}', { cwd: directory, exclude: ['**/node_modules/**', '**/test/**', '**/.*/**'] })) {
-      const source = readFileSync(resolve(directory, file), 'utf8');
+    for (const { file, source } of codeIn(directory, ['**/node_modules/**', '**/test/**', '**/.*/**'])) {
       for (const [, person] of source.matchAll(STATED_COPYRIGHT)) {
         const holder = person.split(/ and | All rights |[,;<|(]|\.(?: |$)/i)[0].trim();
         if (!holders.has(holder)) holders.set(holder, { holder, name, file });
@@ -353,6 +387,11 @@ It includes the software below, which keeps its own licenses. These parts have a
     section(`Code that packages took over from other projects, ${license}`, takenOver(license, entries)),
   ),
   section('The packages compiled into Next.js', compiledIntoNext()),
+  section(
+    'Copyright lines in the code of Next.js',
+    'For the smaller packages inside those above. They are under the MIT license, except the code of the Mozilla ' +
+      `Foundation and of the Closure Compiler (BSD 3-Clause) and of SWC (Apache 2.0). Those texts are in this file.\n\n${statedInNext()}`,
+  ),
   ...[...groups].map(([text, names]) => section(names.join('\n'), text)),
 ];
 

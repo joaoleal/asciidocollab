@@ -60,11 +60,12 @@ describe('the notices of the software in the web app', () => {
 
   test('give a license text for every package, and name whose it is', () => {
     expect(notices).not.toContain('{copyright}');
+    expect(notices).not.toContain('(c) the authors of');
     expect(notices).toContain('Copyright (C) 2014-present Dan Allen');
   });
 
   test('name the software inside other packages', () => {
-    for (const name of ['path-to-regexp', '@edge-runtime/cookies', 'Ariya Hidayat', 'Jason Davies', 'ammonia 4', 'cssparser 0', 'hash.js', '@modelcontextprotocol/sdk', 'image-size', 'Koen Bok', 'Luc Thevenard', 'Harry Stevens', 'Expat maintainers', 'Universite catholique de Louvain']) {
+    for (const name of ['path-to-regexp', '@edge-runtime/cookies', 'Ariya Hidayat', 'Jason Davies', 'ammonia 4', 'cssparser 0', 'hash.js', '@modelcontextprotocol/sdk', 'image-size', 'Koen Bok', 'Luc Thevenard', 'Harry Stevens', 'Expat maintainers', 'Universite catholique de Louvain', 'Undici contributors', 'Jeremiah Senkpiel']) {
       expect(notices).toContain(name);
     }
   });
