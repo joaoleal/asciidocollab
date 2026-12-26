@@ -180,7 +180,8 @@ RUN set -eu; \
 # `rm -rf` removes about 145 MB that a running service never loads. pnpm installs
 # @prisma/client's optional peers `prisma` (the CLI) and `typescript`, and the CLI
 # brings @prisma/studio-core, effect and pglite. re2's vendored C++ sources and
-# object files are only needed to compile it.
+# object files are only needed to compile it, but the licenses of RE2 and Abseil,
+# which are linked into re2, exist only there and stay.
 FROM manifests AS prod-api
 RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
     CI=true pnpm install --frozen-lockfile --prod --filter "@asciidocollab/api..."
@@ -192,8 +193,8 @@ RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=lo
            /prod/api/node_modules/@prisma/studio-core \
            /prod/api/node_modules/effect \
            /prod/api/node_modules/@electric-sql \
-           /prod/api/node_modules/re2/vendor \
-           /prod/api/node_modules/re2/build/Release/obj.target
+           /prod/api/node_modules/re2/build/Release/obj.target \
+ && find /prod/api/node_modules/re2/vendor -type f ! -name LICENSE -delete
 
 FROM manifests AS prod-collab
 RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
@@ -206,8 +207,8 @@ RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=lo
            /prod/collab/node_modules/@prisma/studio-core \
            /prod/collab/node_modules/effect \
            /prod/collab/node_modules/@electric-sql \
-           /prod/collab/node_modules/re2/vendor \
-           /prod/collab/node_modules/re2/build/Release/obj.target
+           /prod/collab/node_modules/re2/build/Release/obj.target \
+ && find /prod/collab/node_modules/re2/vendor -type f ! -name LICENSE -delete
 
 FROM manifests AS prod-git-worker
 RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=locked \
@@ -220,8 +221,8 @@ RUN --mount=type=cache,id=asciidocollab-pnpm-store,target=/pnpm/store,sharing=lo
            /prod/git-worker/node_modules/@prisma/studio-core \
            /prod/git-worker/node_modules/effect \
            /prod/git-worker/node_modules/@electric-sql \
-           /prod/git-worker/node_modules/re2/vendor \
-           /prod/git-worker/node_modules/re2/build/Release/obj.target
+           /prod/git-worker/node_modules/re2/build/Release/obj.target \
+ && find /prod/git-worker/node_modules/re2/vendor -type f ! -name LICENSE -delete
 
 # The MCP server depends on `shared` only: no Prisma client, nothing to remove.
 FROM manifests AS prod-mcp
@@ -247,6 +248,9 @@ ENV NODE_ENV=production
 # (SMTP, breach checks).
 # tini runs as PID 1: it forwards signals to Node and reaps zombie processes.
 RUN apk add --no-cache openssl ca-certificates tini libc6-compat
+# Our own license, and the notices of the packages that have no license file. The
+# others keep theirs in node_modules.
+COPY LICENSE docker/THIRD-PARTY-NOTICES.txt /app/
 # Non-root by default, so a stage without a USER line of its own is not a root
 # container. A stage that needs root must switch to it and back to `node`.
 USER node

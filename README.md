@@ -116,3 +116,6 @@ Pull requests are not accepted yet. [CONTRIBUTING.md](CONTRIBUTING.md) says how 
 ## License
 
 [Apache License 2.0](LICENSE)
+
+AsciiDoCollab includes software by other authors under their own licenses, among them spelling dictionaries under the
+GPL. Every installation lists them at `/THIRD-PARTY-NOTICES.txt`.

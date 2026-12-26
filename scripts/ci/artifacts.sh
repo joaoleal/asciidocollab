@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gem-derived committed artifacts — drift checks.
 #
-# Five committed artifacts in this repository are a MECHANICAL DERIVATION of the vendored
+# Six committed artifacts in this repository are a MECHANICAL DERIVATION of the vendored
 # Asciidoctor-PDF gem closure, and each one has a `--check` mode that re-derives it and compares:
 #
 #   packages/asciidoc-pdf/assets/catalogue/     check:catalogue-fonts   the gem's own typefaces, converted
@@ -9,8 +9,9 @@
 #   packages/asciidoc-pdf/assets/base14/        check:base14-fonts      prawn's base-14 stand-ins + AFM metrics
 #   packages/asciidoc-pdf/assets/rouge/         check:rouge-palette     rouge's taxonomy, lexers and theme styles
 #   packages/shared/src/render-config/*.ts      check:theme-descriptors theme keys, seed theme, page sizes
+#   packages/asciidoc-pdf/assets/engine-notices/ check:engine-notices   the licenses of what the engine contains
 #
-# WHY THIS SCRIPT EXISTS. All five ran ONLY as `run:` lines inside the `pdf-wasm` job in
+# WHY THIS SCRIPT EXISTS. The first five ran ONLY as `run:` lines inside the `pdf-wasm` job in
 # .github/workflows/ci.yml, and nowhere else — no local gate invoked any of them at any opt-in level.
 # That contradicts the convention ci.yml states about itself in several places: scripts/ci/*.sh is the
 # single source of truth for what a job does, so a green local gate means a green CI job. It was
@@ -25,7 +26,7 @@
 # was written to end. scripts/ci/gate.sh builds the tree when it is not there; CI runs this inside `pdf-wasm`, right
 # after that job built the tree, so there the prerequisite always holds.
 #
-# NOT gated on RUN_WASM. The checks are cheap (~6 s for all five) and none of them needs the 69 MB
+# NOT gated on RUN_WASM. The checks are cheap (~6 s for all six) and none of them needs the 69 MB
 # compiled engine — only the gem SOURCES beside it. Putting them behind the opt-in wasm build would
 # have left the routine local gate not running them, which is the state this replaces.
 #
@@ -113,6 +114,9 @@ run_check() {
 run_check "Catalogue fonts vs the gem" @asciidocollab/asciidoc-pdf check:catalogue-fonts
 
 run_check "Admonition icons vs the gem" @asciidocollab/asciidoc-pdf check:admonition-icons
+
+# The notices the web app serves beside the engine. Stale ones would omit the license of a gem we ship.
+run_check "Engine notices vs the gems" @asciidocollab/asciidoc-pdf check:engine-notices
 
 # The base-14 stand-ins. Their metrics are read live out of prawn's AFM files, which live in the same
 # vendored gem tree, so a gem bump that moved one shows up here rather than as a preview that quietly

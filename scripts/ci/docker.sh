@@ -229,6 +229,25 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 [ "$mcp_statuses" = "429 429" ] \
   || die "mcp believed an X-Forwarded-For from a caller other than Caddy, or not Caddy's (direct, edge): $mcp_statuses"
 
+step "Checking that every image has the licenses, and the web image its notices …"
+for target in "${TARGETS[@]}"; do
+  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:latest" /app/LICENSE | cmp -s - LICENSE \
+    || die "The $target image does not have our LICENSE."
+  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:latest" /app/THIRD-PARTY-NOTICES.txt | cmp -s - docker/THIRD-PARTY-NOTICES.txt \
+    || die "The $target image does not have the notices of its packages."
+done
+for target in api collab git-worker; do
+  for library in re2 abseil-cpp; do
+    docker run --rm --entrypoint test "$IMAGE_PREFIX/$target:latest" -s "/app/node_modules/re2/vendor/$library/LICENSE" \
+      || die "The $target image does not have the license of $library, which is compiled into re2."
+  done
+done
+for notice in THIRD-PARTY-NOTICES.txt dictionaries/NOTICE.txt vendor/asciidoctor-pdf/NOTICE.txt; do
+  # Read whole: `grep -q` stops at the first match, and pipefail would report the wget it cuts off.
+  body="$(compose exec -T caddy wget -qO- --no-check-certificate "https://stack-check.internal/$notice" 2>/dev/null || true)"
+  grep -qi "license" <<<"$body" || die "The web app does not serve /$notice."
+done
+
 step "Checking that the first user can export a PDF …"
 PRODUCTION_STACK_HOST=stack-check.internal PRODUCTION_STACK_ADDRESS="$(compose port caddy 443)" \
   pnpm --filter @asciidocollab/web run production-images

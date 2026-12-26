@@ -77,15 +77,15 @@ if (DOCBLOCK_EXCLUDED.length > 0) {
 // matching inside Stryker's sandbox copy, where the absolute prefix differs.
 // Suites that read a real asset from OUTSIDE this package by a path relative to the package root
 // (`packages/asciidoc-pdf/assets/fonts/*.woff2`, the generated print-highlight CSS, the hljs language
-// map). Stryker runs from `.stryker-tmp/sandbox-XXXX/`, which holds apps/web only, so those paths
+// map, the license check in `scripts/lib` at the repository root). Stryker runs from `.stryker-tmp/sandbox-XXXX/`, which holds apps/web only, so those paths
 // resolve inside the sandbox and the reads fail with ENOENT — taking the whole dry run down with them.
 //
-// None of the three exercises anything in either mutate glob (they cover print-preview, styles and
-// the render worker), so dropping them costs no kill signal for the mutated files. Listed explicitly
-// rather than pattern-matched so that adding a fourth is a deliberate act, and announced below for
+// None of them exercises anything in either mutate glob, so dropping them costs no kill signal for the mutated files. Listed explicitly
+// rather than pattern-matched so that adding another is a deliberate act, and announced below for
 // the same reason the docblock exclusions are.
 const SANDBOX_UNREACHABLE_ASSET_TESTS = [
   'tests/lib/print-preview/font-metrics.test.ts',
+  'tests/lib/third-party-notices.test.ts',
   'tests/playwright-config-contract.test.ts',
   'tests/styles/print-highlight-generated.test.ts',
   'tests/workers/hljs-language-map.test.ts',

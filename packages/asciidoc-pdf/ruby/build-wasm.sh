@@ -110,7 +110,28 @@ if [ -n "$native_hits" ]; then
 fi
 echo "    OK — no host-loaded native extensions found."
 
-# ── 2b. Drop the host CRuby headers so the wasm compile below uses the wasm headers ───────────────
+# ── 2a. Replace the hyphenation patterns we may not distribute ────────────────────────────────────
+# The gem's files for these languages allow non-commercial use only, or don't say that they may be
+# distributed; shims/text-hyphen holds openly licensed ones. A gem that no longer has a file where we expect it stops the build, so the old
+# patterns cannot ship.
+echo "==> Replacing the hyphenation patterns we may not distribute"
+hyphen_languages="$(echo "$GEM_VENDOR_DIR"/ruby/*/gems/text-hyphen-*/lib/text/hyphen/language)"
+for patterns in "$RUBY_DIR"/shims/text-hyphen/*.rb; do
+  file="$(basename "$patterns")"
+  [ -f "$hyphen_languages/1.9/$file" ] || { echo "ERROR: no $hyphen_languages/1.9/$file to replace." >&2; exit 2; }
+  cp "$patterns" "$hyphen_languages/1.9/$file"
+  # Its copy for Ruby 1.8, which nothing loads.
+  rm -f "$hyphen_languages/1.8/$file"
+done
+# Norwegian has no permission either, and the gem cannot load it: it asks for an alias named "NO NOR".
+rm -f "${hyphen_languages:?}"/{,1.8/,1.9/}no{,1,2}.rb
+
+# ── 2b. Drop the tests and examples of the gems ───────────────────────────────────────────────────
+# The engine never loads them, and they bring files with terms of their own, such as a font.
+echo "==> Removing the tests and examples of the gems"
+rm -rf "${GEM_VENDOR_DIR:?}"/ruby/*/gems/*/{spec,test,examples}
+
+# ── 2c. Drop the host CRuby headers so the wasm compile below uses the wasm headers ───────────────
 # LOAD-BEARING (verified by experiment) — do not drop. The js host bridge is the one gem with a C
 # extension, and it is compiled TWICE against different Ruby headers: for the host during the
 # `bundle install` above (Bundler compiles native extensions as it vendors, and mkmf needs the host

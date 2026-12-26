@@ -33,19 +33,11 @@ const ENGINE_VERSION = '2.34.5';
  */
 export type GraphvizRenderer = (source: string) => Promise<string>;
 
-/**
- * Single interop adapter over `@hpcc-js/wasm`: the loaded engine's published type re-exports an
- * unresolved sub-package here, so it surfaces as `any`. We pin it to this one narrow surface — the
- * synchronous DOT-to-SVG method — and touch the untyped engine nowhere else.
- */
-interface GraphvizWasmEngine {
-  dot(source: string): string;
-}
-
 /** Drives the real Graphviz WASM engine; only runnable in a browser/worker (loads WebAssembly). */
 const defaultGraphvizRenderer: GraphvizRenderer = async (source) => {
-  const { Graphviz } = await import('@hpcc-js/wasm');
-  const engine: GraphvizWasmEngine = await Graphviz.load();
+  // The package's index would add its other engines to the bundle: DuckDB, Zstandard and Expat.
+  const { Graphviz } = await import('@hpcc-js/wasm/graphviz');
+  const engine = await Graphviz.load();
   return engine.dot(source);
 };
 
