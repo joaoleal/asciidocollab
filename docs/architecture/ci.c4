@@ -113,7 +113,7 @@ model {
     unit = job 'Unit tests' {
       style { icon bootstrap:clipboard-check }
       summary 'Apps and packages, with coverage.'
-      description 'Three runners side by side: the API, the web app, and the packages with the smaller servers. The tests that measure time run alone at the end of the third. One more job, the required check, passes only when all three did.'
+      description 'Four runners side by side: the API, the web app, the smaller servers (collab, git-worker and mcp), and the packages. The tests that measure time run alone at the end of the fourth. One more job, the required check, passes only when all four did.'
     }
     integration = job 'Integration tests' {
       style { icon bootstrap:database }

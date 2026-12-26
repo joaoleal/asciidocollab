@@ -5,9 +5,11 @@
 # Usage:  scripts/ci/unit.sh                      every group, side by side when the machine has room
 #         scripts/ci/unit.sh packages timing      only these groups, one after the other
 #
-# Groups: api · web · packages (every other package) · timing (the tests that measure time, alone).
-# CI gives each group a machine of its own; together they must stay all four, which
-# scripts/ci/unit.sh run without arguments is.
+# Groups: api · web · git-worker · collab · mcp (one app each) · packages (the packages, except
+# asciidoc-core and infrastructure) · timing (asciidoc-core, and the tests that measure time). collab,
+# mcp and timing run with nothing beside them; infrastructure is Job 3 (integration.sh). CI divides the
+# groups over several machines (.github/workflows/ci.yml): together its jobs must name all of them, as
+# this script does without arguments.
 #
 # The number of Jest workers follows the free cores and memory (scripts/lib/test-workers.mjs);
 # TEST_WORKERS=<n> sets it by hand.
@@ -47,7 +49,6 @@ unit_web() {
 }
 
 unit_packages() {
-  local rest
   step "Primitives unit tests with coverage …"
   (cd packages/primitives && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
 
@@ -62,11 +63,29 @@ unit_packages() {
 
   step "Asciidoc-pdf unit tests with coverage …"
   (cd packages/asciidoc-pdf && npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS")
+}
 
+unit_git_worker() {
+  local rest
   # Runs under ESM, so it needs --experimental-vm-modules (its own `test` script sets it).
   step "Git-worker unit tests with coverage …"
   rest="$(without_timing apps/git-worker)"
   (cd apps/git-worker && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --maxWorkers="$WORKERS" $rest)
+}
+
+# The collaboration server and the MCP server run under ESM, so they need --experimental-vm-modules
+# (their own `test` scripts set it). Some of their tests race a timer and count towards the
+# coverage, so each runs whole, on one worker with nothing beside it (scripts/ci/timing-tests.json).
+unit_collab() {
+  step "Collaboration server unit tests with coverage …"
+  (cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
+}
+
+# The parity suite starts the real server and an agent interface stand-in on loopback ports, so it needs
+# nothing from outside.
+unit_mcp() {
+  step "MCP server unit tests with coverage …"
+  (cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
 }
 
 # Wall-clock limits, which other work on the machine would break without the code having become slower.
@@ -86,15 +105,6 @@ unit_timing() {
   step "Asciidoc-core unit tests with coverage …"
   (cd packages/asciidoc-core && npx jest "${COVERAGE[@]}" --runInBand)
 
-  # The collaboration server and the MCP server run under ESM, so they need --experimental-vm-modules
-  # (their own `test` scripts set it). The MCP parity suite starts the real server and an agent interface
-  # stand-in on loopback ports, so it needs nothing from outside.
-  step "Collaboration server unit tests with coverage …"
-  (cd apps/collab && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
-
-  step "MCP server unit tests with coverage …"
-  (cd apps/mcp && NODE_OPTIONS=--experimental-vm-modules npx jest "${COVERAGE[@]}" --runInBand)
-
   step "The single files that measure time …"
   NODE_OPTIONS=--experimental-vm-modules timing_alone apps/api
   NODE_OPTIONS=--experimental-vm-modules timing_alone apps/git-worker
@@ -110,8 +120,8 @@ timing_alone() {
 
 for group in "$@"; do
   case "$group" in
-    api|web|packages|timing) ;;
-    *) echo "Unknown group \"$group\": use api, web, packages or timing." >&2; exit 1 ;;
+    api|web|git-worker|collab|mcp|packages|timing) ;;
+    *) echo "Unknown group \"$group\": use api, web, git-worker, collab, mcp, packages or timing." >&2; exit 1 ;;
   esac
 done
 
@@ -126,14 +136,16 @@ if [ "$#" -eq 0 ]; then
   CI_ALREADY_BUILT=1 run_together \
     "api:5:$ROOT/scripts/ci/unit.sh api" \
     "web:3:$ROOT/scripts/ci/unit.sh web" \
-    "packages:2:$ROOT/scripts/ci/unit.sh packages"
+    "packages:2:$ROOT/scripts/ci/unit.sh packages git-worker"
   unit_timing
+  unit_collab
+  unit_mcp
   ok "All unit tests passed."
   exit 0
 fi
 
 for group in "$@"; do
   WORKERS="$(node scripts/lib/test-workers.mjs)"
-  "unit_$group"
+  "unit_${group//-/_}"
 done
 ok "Unit tests passed: $*."
