@@ -1,58 +1,113 @@
 import { expect, test } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { CAST, backstage, prepareCast, sessionOf, stageProject } from './cast';
 import { Clip, type Layout } from './recorder';
-import { dressPreview, edgeOf, lineWith, openFile } from './stage';
+import { dressPreview, edgeOf, lineWith, nudgePreview, openFile } from './stage';
 
 const FILE = '03-from-source-to-page.adoc';
 
 /** Two of these windows fill the frame side by side, at their real size. */
 const WINDOW = { width: 924, height: 1000 };
 
-/** Text in the chapter that Ana Rita writes after: the paragraph above the diagram of the model. */
-const SENTENCE = 'a section holds blocks, and a block holds text.';
-/** The line of that diagram Peter writes after. */
-const NODE = 'path [label="Paragraph"];';
+/** The sentence Ana Rita writes after. */
+const SENTENCE = 'Every chapter starts as a draft.';
+/** The line of the diagram Peter writes after. */
+const FLOW = 'Draft --> Review';
 
 /**
- * What Peter adds there: two boxes, each then given its colour. They go under boxes that are there
- * already, since a wider diagram would not fit the pane. Each line is set whole: a half-typed one is
- * a syntax error, which the preview would report.
+ * The page of the clip, in place of the chapter's own text: plain text around a diagram anyone can read
+ * at a glance, in the middle of the preview, and enough below it to scroll a little.
  */
-const ADDED = ['path -> Text;', 'Text [fillcolor=gold];', 'list -> Item;', 'Item [fillcolor=salmon];'];
+const PAGE = `== Writing together
 
-/**
- * Opens the chapter with the diagram of the model in the middle of the preview, the file tree put away
- * and the caret at the end of a line. The preview does not follow the caret: it would put the paragraph
- * or the diagram being edited at its top edge, where a change is easy to miss.
- */
-async function openAtModel(page: Page, caretLine: string): Promise<void> {
+Several people write this guide, each from their own desk.
+
+=== From draft to page
+
+${SENTENCE}
+
+[mermaid]
+....
+graph TD
+  ${FLOW}
+....
+
+=== After that
+
+Readers see the new page the same day.
+They can read it on the web, or print it as a book.
+
+=== When something changes
+
+Nobody has to wait for a turn.
+Open the page, fix the sentence, and carry on.
+
+* Small fixes go out at once.
+* New chapters are read by two people.
+* Pictures and tables are checked on paper too.
+
+=== Who to ask
+
+Every chapter has an owner, and their name is on its first page.
+`;
+
+/** What Peter types in the diagram, one after the other: a third box, then a colour for two of them. */
+const CHANGES = [' --> Publish', '\n  style Review fill:gold', '\n  style Publish fill:lightgreen'];
+
+/** Opens the chapter with the file tree put away. */
+async function open(page: Page): Promise<void> {
   await openFile(page, FILE, 'From source to page');
   await dressPreview(page);
+  // Each person scrolls their preview by themselves: following the caret would undo that, and put the
+  // paragraph or diagram being edited at the top edge, where a change is easy to miss.
   await page.getByRole('button', { name: 'disable scroll sync' }).click();
   await page.getByRole('button', { name: 'collapse sidebar' }).click();
-  await placeAt(page.locator('.cm-scroller').first(), lineWith(page, SENTENCE), 0.05);
-  const end = await edgeOf(lineWith(page, caretLine), 'end');
-  await page.mouse.click(end.x, end.y);
-  await page.keyboard.press('End');
-  // The click brings its line to the top of the preview, and the diagram is drawn when it comes near:
-  // both move the page, so it is placed once they are over.
-  await page.waitForTimeout(3000);
-  const preview = page.getByTestId('preview-scroll-container');
-  await placeAt(preview, preview.locator('p').filter({ hasText: SENTENCE }), 0.25);
-  await page.waitForTimeout(500);
 }
 
-/** Scrolls a pane until `target` starts at `share` of its height. */
-async function placeAt(pane: Locator, target: Locator, share: number): Promise<void> {
-  // The editor only draws the lines near what it shows, so go down until the line exists.
-  for (let turn = 0; turn < 40 && (await target.count()) === 0; turn++) {
-    await pane.evaluate((element) => { element.scrollTop += 200; });
-    await pane.page().waitForTimeout(50);
+/** Puts the caret at the end of a line, off camera. */
+async function placeCaret(page: Page, text: string): Promise<void> {
+  const end = await edgeOf(lineWith(page, text), 'end');
+  await page.mouse.click(end.x, end.y);
+  await page.keyboard.press('End');
+}
+
+/** Puts the preview at a height, off camera. */
+async function scrollPreviewTo(page: Page, top: number): Promise<void> {
+  await page.getByTestId('preview-scroll-container').evaluate((element, height) => { element.scrollTop = height; }, top);
+}
+
+/** Counts the preview's refreshes, and the diagrams it could not draw, from now on. */
+async function watchPreview(page: Page): Promise<void> {
+  await page.getByTestId('preview-scroll-container').evaluate((element) => {
+    element.dataset.refreshes = '0';
+    new MutationObserver(() => {
+      element.dataset.refreshes = String(Number(element.dataset.refreshes) + 1);
+      if (element.querySelector('[data-diagram-failed]')) element.dataset.broken = 'true';
+    }).observe(element, { subtree: true, childList: true, characterData: true, attributeFilter: ['data-diagram-failed'] });
+  });
+}
+
+/** Waits until the preview refreshes, or for a moment when nothing is left to refresh. */
+async function nextRefresh(page: Page): Promise<void> {
+  const preview = page.getByTestId('preview-scroll-container');
+  const before = await preview.getAttribute('data-refreshes');
+  for (let turn = 0; turn < 15; turn++) {
+    if ((await preview.getAttribute('data-refreshes')) !== before) return;
+    await page.waitForTimeout(20);
   }
-  const [frame, box] = [await pane.boundingBox(), await target.boundingBox()];
-  if (!frame || !box) throw new Error(`Nothing to scroll to: ${target.toString()}`);
-  await pane.evaluate((element, by) => { element.scrollTop += by; }, box.y - frame.y - frame.height * share);
+}
+
+/**
+ * Types a change in the diagram. A half-typed one is a syntax error, and the preview would show the
+ * diagram's source instead of the drawing. It refreshes in a pause, or some time after the last
+ * refresh, so the change is typed in one go right after one.
+ */
+async function changeDiagram(page: Page, change: string): Promise<void> {
+  await nextRefresh(page);
+  for (const character of change) {
+    await (character === '\n' ? page.keyboard.press('Enter') : page.keyboard.type(character));
+    await page.waitForTimeout(45);
+  }
 }
 
 test('hero', async ({ browser }) => {
@@ -66,23 +121,45 @@ test('hero', async ({ browser }) => {
   const clip = new Clip('hero', WINDOW);
   const ana = await clip.addActor(browser, 'Ana Rita', sessionOf(CAST.anaRita), url);
   const peter = await clip.addActor(browser, 'Peter', sessionOf(CAST.peter), url);
-  await Promise.all([openAtModel(ana.page, SENTENCE), openAtModel(peter.page, NODE)]);
-  await expect(lineWith(ana.page, NODE)).toBeVisible();
+  await Promise.all([open(ana.page), open(peter.page)]);
+  await ana.page.locator('.cm-content').first().click();
+  await ana.page.keyboard.press('Control+a');
+  await ana.page.keyboard.insertText(PAGE);
+  await expect(lineWith(peter.page, FLOW)).toBeVisible();
+  await Promise.all([placeCaret(ana.page, SENTENCE), placeCaret(peter.page, FLOW)]);
+  // The preview draws the new page, and the grammar checker reads it.
+  await ana.page.waitForTimeout(4000);
+  await Promise.all([scrollPreviewTo(ana.page, 0), scrollPreviewTo(peter.page, 130)]);
+  await ana.page.waitForTimeout(500);
+
+  await Promise.all([watchPreview(ana.page), watchPreview(peter.page)]);
 
   const both: Layout = { kind: 'split', actors: ['Ana Rita', 'Peter'] };
   await clip.start();
   await clip.step('s1', both, async () => {
     // Both keep working until the end: the clip loops, and a still stretch looks like a stopped video.
+    // Each scrolls their own preview, at another moment than the other: these are two people, not a mirror.
     await Promise.all([
-      ana.type(' Here is a short one, drawn as a tree. Each box is a part.'),
-      peter.page.waitForTimeout(300).then(async () => {
-        for (const line of ADDED) {
-          await peter.type('\n');
-          await peter.page.keyboard.insertText(line);
-          await peter.page.waitForTimeout(1300);
-        }
-      }),
+      (async () => {
+        await ana.type(' Someone else reads it before it goes out.');
+        await nudgePreview(ana, -150);
+        await ana.type(' Mistakes are found early, and fixed on the spot.');
+      })(),
+      (async () => {
+        const [box, first, second] = CHANGES;
+        await changeDiagram(peter.page, box);
+        await peter.page.waitForTimeout(300);
+        await nudgePreview(peter, 110);
+        await changeDiagram(peter.page, first);
+        await peter.page.waitForTimeout(350);
+        await changeDiagram(peter.page, second);
+        await peter.page.waitForTimeout(200);
+        await nudgePreview(peter, -70);
+      })(),
     ]);
   });
+  for (const { page } of [ana, peter]) {
+    await expect(page.getByTestId('preview-scroll-container'), 'the preview caught a half-typed diagram: record again').not.toHaveAttribute('data-broken');
+  }
   await clip.finish();
 });
