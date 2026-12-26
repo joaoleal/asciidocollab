@@ -96,6 +96,7 @@ chmod 644 "$STACK"/pki/*.key
 # The archive's compose file may differ from the one in the repository only in where the images come from.
 settings() { docker compose --env-file "$STACK/.env" --project-directory "$STACK" -f "$1" config --format json | node -e '
   const config = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  delete config["x-build"];
   for (const service of Object.values(config.services)) { delete service.build; if (service.image.startsWith("asciidocollab")) delete service.image; }
   console.log(JSON.stringify(config));'; }
 # Assigned first, because a failure inside a comparison would go unnoticed.

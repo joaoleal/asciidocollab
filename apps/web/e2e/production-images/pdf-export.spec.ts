@@ -23,8 +23,12 @@ test('the first user of a new installation exports the Guided Tour as a PDF', as
   await page.getByRole('button', { name: TEST_USER.displayName }).click();
   await expect(page.getByRole('menuitem', { name: `Version ${packageManifest.version}`, exact: true })).toBeVisible();
   const licenses = await page.getByRole('menuitem', { name: 'Licenses' }).getAttribute('href');
-  const notices = await page.request.get(licenses ?? 'missing');
-  expect(notices.status()).toBe(200);
+  // Fetched by the page, because only the browser knows the address of the stack.
+  const status = await page.evaluate(async (url) => {
+    const response = await fetch(url);
+    return response.status;
+  }, licenses ?? '/missing');
+  expect(status).toBe(200);
   await page.keyboard.press('Escape');
 
   await page.getByRole('link', { name: /guided tour/i }).first().click();

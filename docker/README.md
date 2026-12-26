@@ -506,27 +506,28 @@ Subsequent upgrades then work normally. A fresh install needs none of this.
 
 #### Moving from a source build to a release
 
-The data is in Docker volumes, which the release uses too. Only your settings have to move.
-
-In the clone, get the current scripts, because an old clone has no `docker/backup.sh`, and make a backup.
-Go on only if it succeeds:
-
-```bash
-git pull
-./docker/generate-secrets.sh
-./docker/backup.sh
-```
-
-Stop the installation and make room for the release, which has the same folder name:
+The data is in Docker volumes, which the release uses too. Only your settings have to move. Download and check
+the archive as in [Deploy](#2-deploy), next to your clone, `asciidocollab/`. The release has the same folder
+name, so rename the clone first:
 
 ```bash
-cd ..
-docker compose -f asciidocollab/docker/docker-compose.prod.yml stop
 mv asciidocollab asciidocollab-source
 tar -xzf asciidocollab-0.9.0.tar.gz
 sudo cp -a asciidocollab-source/docker/{.env,pki,git-ca,pdf-extensions} asciidocollab/docker/
 cd asciidocollab
 ./docker/generate-secrets.sh
+```
+
+An old clone has no `docker/git-ca`, so `cp` may say that it is missing. Everything else has to be copied.
+
+Make a backup. It needs the container of the git worker, which an old installation doesn't have, so the
+first command creates it if it is missing. From here until the last step nobody can reach the site. Go on
+only if the backup succeeds:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml create --no-recreate git-worker
+./docker/backup.sh
+docker compose -f docker/docker-compose.prod.yml stop
 ```
 
 Before 0.9.0, a change to the database schema rewrote the first migration, and `migrate` does not apply that
@@ -552,8 +553,10 @@ SQL
 docker compose -f docker/docker-compose.prod.yml up -d
 ```
 
-Your earlier backups are in `asciidocollab-source/docker/backups/`. Move them before you delete that folder,
-and change the path of a backup that cron runs.
+A backup made before the move, the one above included, holds the old schema. After you restore one, compare and
+apply again as above.
+
+Earlier backups are in `asciidocollab-source/docker/backups/`. Move them before you delete that folder.
 
 ### Changing the domain
 
