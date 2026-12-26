@@ -64,7 +64,7 @@ describe('the notices of the software in the web app', () => {
   });
 
   test('name the software inside other packages', () => {
-    for (const name of ['path-to-regexp', '@edge-runtime/cookies', 'Ariya Hidayat', 'Jason Davies', 'ammonia 4', 'cssparser 0']) {
+    for (const name of ['path-to-regexp', '@edge-runtime/cookies', 'Ariya Hidayat', 'Jason Davies', 'ammonia 4', 'cssparser 0', 'hash.js', '@modelcontextprotocol/sdk', 'image-size', 'Koen Bok', 'Luc Thevenard', 'Harry Stevens', 'Expat maintainers']) {
       expect(notices).toContain(name);
     }
   });

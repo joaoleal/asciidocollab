@@ -21,6 +21,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({ options: { out: { type: 'string' } } });
 const outputDir = values.out ? resolve(values.out) : resolve(here, '../public');
 const embeddedDir = resolve(here, '../third-party/embedded');
+/** "Copyright (c) 2014 Somebody" at the start of a line of a comment; the name begins with a capital. */
+const STATED_COPYRIGHT =
+  /^[ \t]*(?:\/\/|\/?\*+!?)?[ \t]*(?:Copyright|COPYRIGHT)(?: ?(?:\([cC]\)|©))?:?[ \t]*(?:\d{4}[\d ,–-]*(?:present)?[ ,]*)?(?:by )?(\p{Lu}[^\n]{2,80})/gmu;
 const RULE = '='.repeat(80);
 
 /**
@@ -93,14 +96,11 @@ const EMBEDDED = [
     comment: ['build/vega-wordcloud.js', 'Jason Davies'],
   },
   {
-    package: 'cytoscape',
-    title: 'Thenable',
-    terms: 'Copyright (c) 2013-2014 Ralf S. Engelschall, http://engelschall.com. MIT, the text under cytoscape below.',
-  },
-  {
-    package: 'd3-array',
-    title: 'quickselect',
-    terms: 'Copyright 2018 Vladimir Agafonkin. ISC, the text under d3-array below.',
+    package: '@mixmark-io/domino',
+    title: 'Error names and messages of the W3C DOM specification',
+    terms:
+      'Copyright © 2011 W3C® (MIT, ERCIM, Keio), All Rights Reserved. ' +
+      'http://www.w3.org/Consortium/Legal/2002/copyright-documents-20021231',
   },
   {
     package: 'katex',
@@ -111,6 +111,51 @@ const EMBEDDED = [
   },
   { package: 'citeproc', title: 'License text for citeproc', terms: 'See citeproc below.', texts: ['CPAL-1.0'] },
 ];
+
+/**
+ * Code that a package took over from another project, which the package's own license file does not name,
+ * by the license of that code: the package, what it took over, and whose copyright it is.
+ */
+const TAKEN_OVER = {
+  MIT: [
+    ['@hpcc-js/wasm', 'Expat, inside Graphviz', '(c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, (c) 2001-2026 Expat maintainers'],
+    ['@mathjax/src', 'ASCIIMathML', '(c) 2014 Peter Jipsen and other ASCIIMathML.js contributors'],
+    ['@mixmark-io/domino', 'the style parser of Angular', '(c) 2010-2026 Google LLC'],
+    ['@radix-ui/primitive', 'Ariakit', '(c) AriaKit'],
+    ['cytoscape', 'Thenable', '(c) 2013-2014 Ralf S. Engelschall, http://engelschall.com'],
+    ['cytoscape', 'the spring physics of Framer.js', '(c) 2014 Koen Bok'],
+    ['cytoscape', 'a generator of Bezier curves', 'Gaetan Renaudeau'],
+    ['cytoscape', 'the event object of jQuery', 'OpenJS Foundation and other contributors, https://openjsf.org/'],
+    ['highlight.js', 'the WebAssembly language of Prism', '(c) 2012 Lea Verou'],
+    ['layout-base', 'layout-base', '2007-present i-Vis Research Group, Bilkent University'],
+    ['react-dom', 'MurmurHash3', '(c) 2011 Gary Court'],
+    ['styled-jsx', 'big number arithmetic', '(c) 2018 Michael Mclaughlin <M8ch88l@gmail.com>'],
+    ['turndown', 'collapse-whitespace', '(c) 2014 Luc Thevenard <lucthevenard@gmail.com>'],
+    ['vega-lite', 'fast-deep-equal and fast-json-stable-stringify', '(c) 2017 Evgeny Poberezkin, (c) 2013 James Halliday'],
+    ['vega-statistics', 'regression-js', '(c) Tom Alexander <me@tomalexander.co.nz>'],
+    ['vega-util', 'hashlru', "(c) 2016 'Dominic Tarr'"],
+    ['zod', 'the card number check of Valibot', '(c) Fabian Hiller'],
+  ],
+  ISC: [
+    ['d3-array', 'quickselect', '2018 Vladimir Agafonkin'],
+    ['vega-time', 'time-grain-detector', 'Paul Rosenzweig'],
+  ],
+  'BSD-3-Clause': [
+    ['source-map-js', 'the Base64 numbers of the Closure Compiler', '2011 The Closure Compiler Authors'],
+    ['vega-statistics', 'd3-regression', '(c) 2019-2026 Harry Stevens'],
+    ['vega-statistics', 'science.js', '(c) 2026 Jason Davies'],
+  ],
+  'Apache-2.0': [
+    ['@img/sharp-*', 'sharp', '2013 Lovell Fuller and others'],
+    ['@mathjax/src', 'MathJax', '(c) 2009-2026 The MathJax Consortium, (c) 2018-2026 Omar Al-Ithawi, 2025 Volker Sorge'],
+    ['dompurify', 'DOMPurify', '(c) Cure53 and other contributors'],
+    ['katex', 'the escaping of React', 'Facebook, Inc.'],
+    ['mhchemparser', 'mhchem', '(c) 2015-2023 Martin Hensel'],
+    ['sharp', 'its type definitions', '2017 François Nguyen and others'],
+    ['vega-statistics', 'the inverse error function of Apache Commons Math', 'The Apache Software Foundation'],
+    ['zod', 'the traversal of a schema, https://gist.github.com/jaens/7e15ae1984bb338c86eb5e452dee3010', 'Jaen'],
+  ],
+};
 
 /** Who holds the copyright of a package that ships no license file, by the license in its repository. */
 const COPYRIGHT = {
@@ -145,9 +190,13 @@ const problems = unreviewed(packages);
 if (problems.length > 0) {
   throw new Error(`${problems.join('\n')}\nReview them in scripts/lib/third-party-licenses.mjs.`);
 }
-const absent = EMBEDDED.filter((entry) => !packages.some((shipped) => matches(entry.package, shipped.name)));
+const described = [
+  ...EMBEDDED,
+  ...Object.values(TAKEN_OVER).flatMap((entries) => entries.map(([name]) => ({ package: name }))),
+];
+const absent = described.filter((entry) => !packages.some((shipped) => matches(entry.package, shipped.name)));
 if (absent.length > 0) {
-  throw new Error(`No longer shipped: ${absent.map((entry) => entry.package).join(', ')}. Update EMBEDDED.`);
+  throw new Error(`No longer shipped: ${absent.map((entry) => entry.package).join(', ')}. Update EMBEDDED and TAKEN_OVER.`);
 }
 const outdated = EMBEDDED.filter(
   (entry) => entry.version && !packages.some((shipped) => shipped.name === entry.package && shipped.version === entry.version),
@@ -188,31 +237,74 @@ function commentInSource(entry) {
   return comment[1].trim();
 }
 
-/** The packages compiled into Next.js without a license file or a complete package.json. */
+/** The text of a license that we have as a template, naming whose copyright it is. */
+const textFor = (license, holder) =>
+  license === 'Apache-2.0'
+    ? `Copyright ${holder}\n\n${readFileSync(resolve(here, '../../../LICENSE'), 'utf8').trim()}`
+    : readEmbedded(license).replace('{copyright}', holder);
+
+/** What packages took over from other projects under one license, and the text of that license. */
+function takenOver(license, entries) {
+  const list = entries.map(([name, title, holder]) => `  ${name.replace(/-\*$/, '')}: ${title}\n    Copyright ${holder}`);
+  return `${list.join('\n')}\n\n${textFor(license, 'the holders named above')}`;
+}
+
+/** The packages compiled into Next.js that have no license file, or no complete package.json. */
 const COMPILED_WITHOUT_TERMS = {
+  '@modelcontextprotocol/sdk': textFor('MIT', '(c) 2024 Anthropic, PBC'),
+  '@next/react-refresh-utils': 'Part of Next.js.',
   'babel-packages': 'Used only while the app is built.',
-  'constants-browserify': readEmbedded('MIT').replace('{copyright}', '(c) 2013 Julian Gruber <julian@juliangruber.com>'),
+  'constants-browserify': textFor('MIT', '(c) 2013 Julian Gruber <julian@juliangruber.com>'),
+  'cssnano-simple': 'Used only while the app is built.',
+  'image-detector': `image-size\n\n${textFor('MIT', '© 2013-Present Aditya Yadav, http://netroy.in')}`,
+  'next-devtools': 'Part of Next.js. Used only while developing.',
+  'next-server': 'Part of Next.js.',
+  'postcss-plugin-stub-for-cssnano-simple': 'Part of Next.js. Used only while the app is built.',
   'string-hash': 'CC0 1.0, in the public domain. Source: https://github.com/darkskyapp/string-hash',
 };
 
-/** The packages compiled into Next.js. Each is in a folder of its own, most with their license file. */
+/** The packages compiled into Next.js: each folder there, most with their license file, some a level deeper. */
 function compiledIntoNext() {
   const root = resolve(directoryOf({ package: 'next' }), 'dist/compiled');
   const groups = new Map();
-  for (const path of globSync(['*/package.json', '@*/*/package.json'], { cwd: root }).toSorted()) {
-    const directory = resolve(root, dirname(path));
-    const { name = dirname(path), license, author } = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8'));
-    const person = typeof author === 'string' ? author : author?.name;
+  const folders = globSync(['*/', '@*/*/'], { cwd: root }).filter((folder) => !/^@[^/]*\/?$/.test(folder));
+  for (const folder of folders.map((path) => path.replace(/\/$/, '')).toSorted()) {
+    const manifests = globSync('**/package.json', { cwd: resolve(root, folder) });
+    const texts = [...new Set(manifests.flatMap((path) => licenseTexts(resolve(root, folder, dirname(path)))))];
+    const manifest = manifests.includes('package.json')
+      ? JSON.parse(readFileSync(resolve(root, folder, 'package.json'), 'utf8'))
+      : {};
+    const person = typeof manifest.author === 'string' ? manifest.author : manifest.author?.name;
     const text =
-      licenseTexts(directory).join('\n\n') ||
-      (license === 'MIT'
-        ? readEmbedded('MIT').replace('{copyright}', `(c) ${person ?? `the authors of ${name}`}`)
-        : COMPILED_WITHOUT_TERMS[name]);
-    if (text === undefined) throw new Error(`${name}, compiled into Next.js, has no license text. It declares ${license}.`);
-    groups.set(text, [...(groups.get(text) ?? []), name]);
+      texts.join('\n\n') ||
+      COMPILED_WITHOUT_TERMS[folder] ||
+      (manifest.license === 'MIT' ? textFor('MIT', `(c) ${person || `the authors of ${folder}`}`) : undefined);
+    if (text === undefined) {
+      throw new Error(`${folder}, compiled into Next.js, has no license text. Add it to COMPILED_WITHOUT_TERMS.`);
+    }
+    groups.set(text, [...(groups.get(text) ?? []), folder]);
   }
   if (groups.size === 0) throw new Error('Next.js no longer has dist/compiled. Find where its packages are.');
   return [...groups].map(([text, names]) => `--- ${names.join(', ')}\n\n${text}`).join('\n\n');
+}
+
+/** A name without case, accents and spacing, to compare two spellings of it. */
+const comparable = (text) => text.normalize('NFD').replaceAll(/[^\p{L}\d]/gu, '').toLowerCase();
+
+/** Whose copyright the comments in the code of the packages state, each once. */
+function copyrightHolders(shipped) {
+  const holders = new Map();
+  for (const { name, directory } of shipped) {
+    if (name === 'next') continue; // its compiled packages are listed by folder
+    for (const file of globSync('**/*.{js,cjs,mjs}', { cwd: directory, exclude: ['**/node_modules/**', '**/test/**', '**/.*/**'] })) {
+      const source = readFileSync(resolve(directory, file), 'utf8');
+      for (const [, person] of source.matchAll(STATED_COPYRIGHT)) {
+        const holder = person.split(/ and | All rights |[,;<|(]|\.(?: |$)/i)[0].trim();
+        if (!holders.has(holder)) holders.set(holder, { holder, name, file });
+      }
+    }
+  }
+  return [...holders.values()];
 }
 
 // Many packages share a text word for word (one author, one license), so each is printed once, under
@@ -249,9 +341,18 @@ It includes the software below, which keeps its own licenses. These parts have a
       ].join('\n\n'),
     ),
   ),
+  ...Object.entries(TAKEN_OVER).map(([license, entries]) =>
+    section(`Code that packages took over from other projects, ${license}`, takenOver(license, entries)),
+  ),
   section('The packages compiled into Next.js', compiledIntoNext()),
   ...[...groups].map(([text, names]) => section(names.join('\n'), text)),
 ];
+
+const unnamed = copyrightHolders(packages).filter(({ holder }) => !comparable(notices.join('\n')).includes(comparable(holder)));
+if (unnamed.length > 0) {
+  const list = unnamed.map(({ holder, name, file }) => `${holder}, in ${name}/${file}`);
+  throw new Error(`Copyright holders that no notice names. Add them to TAKEN_OVER:\n${list.join('\n')}`);
+}
 
 mkdirSync(resolve(outputDir, 'vendor/asciidoctor-pdf'), { recursive: true });
 writeFileSync(resolve(outputDir, 'THIRD-PARTY-NOTICES.txt'), `${notices.join('\n\n')}\n`);

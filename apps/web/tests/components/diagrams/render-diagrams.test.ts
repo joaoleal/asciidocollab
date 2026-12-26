@@ -330,7 +330,7 @@ describe('renderDiagrams', () => {
 
 /** Install a `@hpcc-js/wasm` whose Graphviz engine returns `svg`, or fails to load. */
 function mockGraphvizWasm(svg: string | Error): void {
-  jest.doMock('@hpcc-js/wasm', () => ({
+  jest.doMock('@hpcc-js/wasm/graphviz', () => ({
     __esModule: true,
     Graphviz: {
       load: async () => {
@@ -350,7 +350,7 @@ describe('renderDiagrams — bundled engines', () => {
     jest.dontMock('mermaid');
     jest.dontMock('vega');
     jest.dontMock('vega-lite');
-    jest.dontMock('@hpcc-js/wasm');
+    jest.dontMock('@hpcc-js/wasm/graphviz');
   });
 
   it('drives the bundled mermaid engine and sanitizes its output with the svg profile', async () => {

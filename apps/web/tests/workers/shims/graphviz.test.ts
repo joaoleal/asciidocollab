@@ -76,12 +76,12 @@ describe('graphviz diagram shim — bundled WASM engine', () => {
   });
 
   afterEach(() => {
-    jest.dontMock('@hpcc-js/wasm');
+    jest.dontMock('@hpcc-js/wasm/graphviz');
   });
 
   it('loads the WASM engine and hands it the DOT source unchanged', async () => {
     const seen: string[] = [];
-    jest.doMock('@hpcc-js/wasm', () => ({
+    jest.doMock('@hpcc-js/wasm/graphviz', () => ({
       __esModule: true,
       Graphviz: {
         load: async () => ({
@@ -104,7 +104,7 @@ describe('graphviz diagram shim — bundled WASM engine', () => {
   });
 
   it('reports a WASM engine that will not load as a malformed-diagram diagnostic', async () => {
-    jest.doMock('@hpcc-js/wasm', () => ({
+    jest.doMock('@hpcc-js/wasm/graphviz', () => ({
       __esModule: true,
       Graphviz: {
         load: async () => {
