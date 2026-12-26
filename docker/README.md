@@ -450,15 +450,16 @@ Stop the old installation first: both would use the same address and email accou
 
 ### Upgrading
 
-Read what changed in [`CHANGELOG.md`](../CHANGELOG.md) first. Make a backup, then get the new version.
+Read first what changed, in the
+[newest changelog](https://github.com/asciidocollab/asciidocollab/blob/main/CHANGELOG.md): the one you have
+doesn't know the new version yet. Make a backup, then get the new version.
 
-**From a release:** download and check the archive of the new version as in [Deploy](#2-deploy), and unpack
-it over the installation, from the folder that holds `asciidocollab/`:
+**From a release:** download and check the archive of the new version as in [Deploy](#2-deploy), next to the
+folder `asciidocollab/`. In that folder, unpack it over the installation:
 
 ```bash
-./asciidocollab/docker/backup.sh
-tar -xzf asciidocollab-<new version>.tar.gz
-cd asciidocollab
+./docker/backup.sh
+tar -xzf ../asciidocollab-<new version>.tar.gz --strip-components=1
 ./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
 docker compose -f docker/docker-compose.prod.yml up -d
 docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the new Caddyfile
@@ -467,8 +468,8 @@ docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the ne
 The archive has no `docker/.env`, `docker/pki/`, backups, CA certificates or PDF extensions, so yours stay.
 It replaces every file that came with the previous version, among them `docker-compose.prod.yml` and
 `Caddyfile`. Keep your own changes to the stack in a second compose file.
-If `docker/git-ca` or `docker/pdf-extensions` is a link to another folder, unpacking puts a plain folder in
-its place, so make the link again.
+If `docker`, `docker/git-ca` or `docker/pdf-extensions` is a link to another folder, unpacking puts a plain
+folder in its place. Make the link again before you go on.
 
 **From the source:**
 
@@ -567,13 +568,16 @@ run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
 
 ### Rollback
 
-**From a release:** unpack the archive of the previous version over the installation, from the folder that
-holds `asciidocollab/`, and go into that folder. **From the source:** run `git checkout <previous version>`,
+Look up first, in `CHANGELOG.md`, whether the version you leave changed the schema. The older version brings its
+older changelog.
+
+**From a release:** unpack the archive of the previous version over the installation, as for an upgrade:
+`tar -xzf ../asciidocollab-<previous version>.tar.gz --strip-components=1`. **From the source:** run `git checkout <previous version>`,
 then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
 images that are there, and those of the newer version would change the schema again.
 
-Schema changes do not roll back by themselves. If the version you leave changed the schema, which
-`CHANGELOG.md` says, put back the backup you made before the upgrade. What was written since is lost:
+Schema changes do not roll back by themselves. If the version you leave changed the schema,
+put back the backup you made before the upgrade. What was written since is lost:
 
 ```bash
 ./docker/restore.sh docker/backups/<date and time>    # only if the schema changed

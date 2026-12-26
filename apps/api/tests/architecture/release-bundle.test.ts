@@ -79,7 +79,7 @@ describe('the archive of a release', () => {
     writeFileSync(path.join(folder, 'docker/.env'), 'SECRET=kept');
     writeFileSync(path.join(folder, 'docker/git-ca/mine.crt'), 'kept');
     writeFileSync(path.join(folder, 'docker/Caddyfile'), 'of the old version');
-    unpack('out', '1.2.3');
+    execFileSync('tar', ['-xzf', '../asciidocollab-1.2.3.tar.gz', '--strip-components=1'], { cwd: folder });
     expect(read(folder, 'docker/.env')).toBe('SECRET=kept');
     expect(read(folder, 'docker/git-ca/mine.crt')).toBe('kept');
     expect(read(folder, 'docker/Caddyfile')).toBe(read(REPO, 'docker/Caddyfile'));
