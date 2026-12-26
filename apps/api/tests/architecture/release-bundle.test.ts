@@ -98,6 +98,13 @@ describe('the archive of a release', () => {
     expect(missing).toEqual([]);
   });
 
+  it('is readable for the containers when it is unpacked as the guide says, whatever the umask', () => {
+    build('out', '--version', '1.2.3');
+    const command = /^tar (-\w+) "asciidocollab-\$version/m.exec(read(REPO, 'docker/README.md'));
+    execFileSync('sh', ['-c', `umask 077 && tar ${command?.[1]} asciidocollab-1.2.3.tar.gz`], { cwd: path.join(work, 'out') });
+    expect(statSync(path.join(work, 'out/asciidocollab/docker/Caddyfile')).mode & 0o777).toBe(0o644);
+  });
+
   it('has the same bytes each time, and a checksum that holds', () => {
     build('one', '--version', '1.2.3');
     build('two', '--version', '1.2.3');

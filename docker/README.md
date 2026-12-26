@@ -43,7 +43,7 @@ version=0.9.0
 curl -fLO "https://github.com/asciidocollab/asciidocollab/releases/download/v$version/asciidocollab-$version.tar.gz"
 curl -fLO "https://github.com/asciidocollab/asciidocollab/releases/download/v$version/asciidocollab-$version.tar.gz.sha256"
 sha256sum --check "asciidocollab-$version.tar.gz.sha256"
-tar -xzf "asciidocollab-$version.tar.gz"
+tar -xzpf "asciidocollab-$version.tar.gz"
 cd asciidocollab
 ```
 
@@ -459,7 +459,12 @@ folder `asciidocollab/`. In that folder, unpack it over the installation:
 
 ```bash
 ./docker/backup.sh
-tar -xzf ../asciidocollab-<new version>.tar.gz --strip-components=1
+```
+
+Go on only if the backup succeeds, because going back may need it:
+
+```bash
+tar -xzpf ../asciidocollab-<new version>.tar.gz --strip-components=1
 ./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
 docker compose -f docker/docker-compose.prod.yml up -d
 docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the new Caddyfile
@@ -468,13 +473,22 @@ docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the ne
 The archive has no `docker/.env`, `docker/pki/`, backups, CA certificates or PDF extensions, so yours stay.
 It replaces every file that came with the previous version, among them `docker-compose.prod.yml` and
 `Caddyfile`. Keep your own changes to the stack in a second compose file.
+
+**If you have a second compose file**, such as the one of the [egress policy](git-worker-egress-policy.md), add it
+with its own `-f` after `-f docker/docker-compose.prod.yml` in every command of this guide. A command without it
+starts the stack without your changes, and says nothing about it. `backup.sh` and `restore.sh` read the files from
+a variable instead, which matters most for a restore, because it starts services:
+
+```bash
+export COMPOSE_FILE=docker/docker-compose.prod.yml:docker/docker-compose.egress.yml
+```
+
 If `docker`, `docker/git-ca` or `docker/pdf-extensions` is a link to another folder, unpacking puts a plain
 folder in its place. Make the link again before you go on.
 
-**From the source:**
+**From the source:** make the backup in the same way, and go on only if it succeeds:
 
 ```bash
-./docker/backup.sh
 git pull
 ./docker/generate-secrets.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
@@ -513,13 +527,15 @@ name, so rename the clone first:
 
 ```bash
 mv asciidocollab asciidocollab-source
-tar -xzf asciidocollab-0.9.0.tar.gz
+tar -xzpf asciidocollab-0.9.0.tar.gz
 sudo cp -a asciidocollab-source/docker/{.env,pki,git-ca,pdf-extensions} asciidocollab/docker/
 cd asciidocollab
 ./docker/generate-secrets.sh
 ```
 
-An old clone has no `docker/git-ca`, so `cp` may say that it is missing. Everything else has to be copied.
+An old clone has no `docker/git-ca`, so `cp` may say that it is missing. Everything else has to be copied. Copy your
+own compose files too, with the files they mount, such as `docker-compose.egress.yml` and
+`git-egress-allowlist.acl`, and add them with `-f` to every command below.
 
 Make a backup. It needs the container of the git worker, which an old installation doesn't have, so the
 first command creates it if it is missing. From here until the last step nobody can reach the site. Go on
@@ -572,7 +588,7 @@ Look up first, in `CHANGELOG.md`, whether the version you leave changed the sche
 older changelog.
 
 **From a release:** unpack the archive of the previous version over the installation, as for an upgrade:
-`tar -xzf ../asciidocollab-<previous version>.tar.gz --strip-components=1`. **From the source:** run `git checkout <previous version>`,
+`tar -xzpf ../asciidocollab-<previous version>.tar.gz --strip-components=1`. **From the source:** run `git checkout <previous version>`,
 then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
 images that are there, and those of the newer version would change the schema again.
 
