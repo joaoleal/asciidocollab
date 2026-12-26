@@ -56,7 +56,7 @@ function licenseTexts(crate) {
 const groups = new Map();
 for (const crate of crates) {
   const body = licenseTexts(crate).join('\n\n');
-  const people = crate.authors.map((author) => author.replace(/\s*<.*/, '')).join(', ');
+  const people = crate.authors.map((author) => author.split('<')[0].trim()).join(', ');
   const text = body || `No license file in the crate.${people === '' ? '' : ` Authors: ${people}.`} The texts of the MIT License and the Apache License 2.0 are in this file.`;
   if (body === '' && !/MIT|Apache-2\.0/.test(crate.license)) throw new Error(`${crate.name} is under ${crate.license} and has no text.`);
   groups.set(text, [...(groups.get(text) ?? []), `${crate.name} ${crate.version} (${crate.license})`]);
