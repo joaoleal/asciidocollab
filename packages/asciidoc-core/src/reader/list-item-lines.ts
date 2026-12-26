@@ -91,7 +91,7 @@ class ItemLines {
     if (this.continuation !== 'joins') return this.endBefore([fence]);
     const { terminator = '', context = 'open' } = fenceOf(fence.text) ?? {};
     const block = this.reader.takeUntil({ terminator, keepsComments: true });
-    if (block.last === undefined) this.recorder.addUnclosed(fence, context);
+    if (block.last === undefined) this.recorder.addFenced(fence, { context, terminator }, block.last);
     this.lines.push(fence);
     this.addAll(block.lines);
     if (block.last !== undefined) this.lines.push(block.last);

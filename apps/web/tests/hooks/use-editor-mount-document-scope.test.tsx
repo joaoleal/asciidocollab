@@ -98,6 +98,7 @@ function fakeIndex(
     resolveAttribute: () => 'unresolved',
     gatingAttributes: () => empty,
     regionStart: () => empty,
+    unsetAbove: () => new Set(),
     inheritedOffset: () => 0,
     verbatimPaths: () => [],
     pathOf: (fileId: string) => fileId,

@@ -199,4 +199,32 @@ describe('include directives', () => {
   it('name a file by the characters an attribute stands for', () => {
     expect(eventsOf('include', 'include::c{plus}{plus}.adoc[]', { files: { 'c++.adoc': 'x' } })).toMatchObject([{ outcome: 'read' }]);
   });
+
+  it('tell the host which files are open', () => {
+    const files: Record<string, string> = { 'a.adoc': '|===\na|\ninclude::b.adoc[]\n|===', 'b.adoc': 'include::c.adoc[]' };
+    const asked: string[] = [];
+    readStructure('include::a.adoc[]\ninclude::c.adoc[]', {
+      file: 'main',
+      resolveInclude: (target, from, open) => {
+        asked.push(`${target} from ${from} in ${[...open].join(' ')}`);
+        return { file: target, content: files[target] ?? '' };
+      },
+    });
+    expect(asked).toEqual(['a.adoc from main in main', 'b.adoc from a.adoc in a.adoc main', 'c.adoc from b.adoc in b.adoc a.adoc main', 'c.adoc from main in main']);
+  });
+
+  it.each([
+    [{ 'a.adoc': 'include::a.adoc[]' }, ['main', 'a.adoc main', 'a.adoc main', 'a.adoc main']],
+    [{ 'a.adoc': 'include::b.adoc[]', 'b.adoc': 'include::a.adoc[]' }, ['main', 'a.adoc main', 'b.adoc a.adoc main', 'a.adoc main']],
+  ])('tell the host of the first file as well where others include each other, as in %j', (files: Record<string, string>, expected) => {
+    const asked: string[] = [];
+    readStructure('include::a.adoc[]', {
+      file: 'main',
+      resolveInclude: (target, _from, open) => {
+        asked.push([...open].join(' '));
+        return asked.length === expected.length ? 'missing' : { file: target, content: files[target] ?? '' };
+      },
+    });
+    expect(asked).toEqual(expected);
+  });
 });

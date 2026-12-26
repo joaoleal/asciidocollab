@@ -1,6 +1,8 @@
 import type { EditorView } from '@codemirror/view';
+import { readStructure } from '@asciidocollab/asciidoc-core';
 import { asciidocDiagnosticsSource, computeDiagnostics } from '@/lib/codemirror/asciidoc-diagnostics';
 import { buildProjectSymbolIndex, makeIncludeResolver } from '@/lib/codemirror/asciidoc-symbol-index';
+import { readOptionsFor } from '@/lib/codemirror/read-options';
 
 function indexFor(files: Record<string, { path: string; content: string }>, root: string) {
   const pathToId = Object.fromEntries(Object.entries(files).map(([id, f]) => [f.path, id]));
@@ -10,6 +12,21 @@ function indexFor(files: Record<string, { path: string; content: string }>, root
     makeIncludeResolver((id) => files[id]?.path ?? null, (p) => pathToId[p] ?? null),
   );
 }
+
+/** The blocks reported as never closed, each as `LINE FENCE`. */
+function unclosedIn(content: string, others: Record<string, { path: string; content: string }> = {}, file = 'a', root = 'a'): string[] {
+  const index = indexFor({ ...others, [file]: { path: `${file}.adoc`, content } }, root);
+  return computeDiagnostics(index, file, content)
+    .filter(({ code }) => code === 'unterminated-block')
+    .map(({ message, range }) => {
+      const fence = content.slice(range.from, range.to);
+      expect(message).toBe(`Unterminated block: ${fence}`);
+      return `${content.slice(0, range.from).split('\n').length} ${fence}`;
+    });
+}
+
+/** A main file that sets some attributes and includes `ch.adoc`. */
+const mainFileWith = (entries: string) => ({ main: { path: 'main.adoc', content: `= Book\n${entries}\ninclude::ch.adoc[]\n` } });
 
 describe('computeDiagnostics', () => {
   test('flags an unknown xref', () => {
@@ -116,6 +133,77 @@ describe('computeDiagnostics', () => {
     expect(computeDiagnostics(index, 'a', content).some((d) => d.code === 'unterminated-block')).toBe(false);
   });
 
+  test.each([
+    ['a longer line of dashes in a listing', '----\nname\n-------\nAda\n----\n'],
+    ['a line of dashes in a source paragraph', '[source]\nname\n-------\nAda\n\nText\n'],
+    ['fences in a comment block', '////\n----\n====\n////\n'],
+    ['a title underlined with dashes', 'Title\n-----\n\nText\n'],
+    ['a fence below a cell, which the table ends', '|===\n|a\n\n....\n|===\n'],
+    ['a listing whose first fence depends on a condition', 'ifdef::x[]\n[source,ruby]\n----\nendif::[]\nifndef::x[]\n[source]\n----\nendif::[]\ncode\n----\n'],
+    ['a block that opens and closes under the same condition', 'ifdef::x[]\n====\nendif::[]\ntext\nifdef::x[]\n====\nendif::[]\n'],
+  ])('does not flag %s', (_, content) => {
+    expect(unclosedIn(content)).toEqual([]);
+  });
+
+  test.each([
+    ['----\ncode\n', ['1 ----']], ['text\n\n|===\n|a\n', ['3 |===']], ['```ruby\nputs 1\n', ['1 ```ruby']], ['--\na\n', ['1 --']], ['====\n----\nx\n====\n', ['2 ----']],
+    ['* a\n+\n----\nx\n', ['3 ----']], ['|===\na|b\n\n----\nc\n|===\n', ['4 ----']],
+  ])('flags each block of %j that is never closed', (content, expected) => {
+    expect(unclosedIn(content)).toEqual(expected);
+  });
+
+  test('flags a block that is never closed in a region the preview leaves out', () => {
+    expect(unclosedIn('ifdef::backend-pdf[]\n----\ncode\nendif::[]\n\nText\n')).toEqual(['2 ----']);
+  });
+
+  test('knows a block that an included file closes', () => {
+    const others = { b: { path: 'b.adoc', content: 'code\n----\n' }, c: { path: 'c.adoc', content: '----\ncode\n' } };
+    expect(unclosedIn('----\ninclude::b.adoc[]\n\nText\n', others)).toEqual([]);
+    // The one in the included file is flagged there.
+    expect(unclosedIn('include::c.adoc[]\n\nText\n', others)).toEqual([]);
+  });
+
+  test('reads a chapter with the attributes the main file gives it', () => {
+    const chapter = 'ifdef::code[]\n----\nendif::[]\ncode\nifdef::print[]\n----\nendif::[]\n';
+    expect(unclosedIn(chapter, mainFileWith(':code:\n'), 'ch', 'main')).toEqual(['2 ----']);
+    expect(unclosedIn(chapter, mainFileWith(':code:\n:print:\n'), 'ch', 'main')).toEqual([]);
+  });
+
+  test.each([
+    ['a default the main file has unset', ':figure-caption!:\n', '', 'ifndef::figure-caption[]'],
+    ['the title the preview always shows', '', ':showtitle!:\n:notitle:\n\n', 'ifdef::showtitle[]'],
+    ['the page the preview puts nowhere', '', '', 'ifdef::embedded[]'],
+  ])('decides a condition of a chapter by %s', (_, entries, start, condition) => {
+    expect(unclosedIn(`${start}----\ncode\n${condition}\n----\nendif::[]\n`, mainFileWith(entries), 'ch', 'main')).toEqual([]);
+  });
+
+  test('takes no fence below an author line for unclosed in a document the main file shows in a listing', () => {
+    const article = '= Article\nAna Rita\n:draft:\n\n----\ncode\nifdef::draft[]\n----\nendif::[]\n';
+    expect(unclosedIn(article, { main: { path: 'main.adoc', content: '----\ninclude::article.adoc[]\n----\n' } }, 'article', 'main')).toEqual([]);
+  });
+
+  test('takes no fence below an author line for unclosed in a document the main file does not include', () => {
+    const article = '= Article\nAna Rita\n:draft:\n\n----\ncode\nifdef::draft[]\n----\nendif::[]\n';
+    expect(unclosedIn(article, mainFileWith(''), 'article', 'main')).toEqual([]);
+  });
+
+  test('reads the lines below the title of a chapter as its preview does', () => {
+    const chapter = '= Installing\nAna Rita\n:draft:\n\n----\nsome code\nifdef::draft[]\n----\nendif::[]\n';
+    const including = (options: string) => ({ main: { path: 'main.adoc', content: `= Book\n\ninclude::ch.adoc[${options}]\n` } });
+    expect(unclosedIn(chapter, including(''), 'ch', 'main')).toEqual([]);
+    // Below a section the third line is text, so the entry in it sets nothing.
+    expect(unclosedIn(chapter, including('leveloffset=1'), 'ch', 'main')).toEqual(['5 ----']);
+  });
+
+  test('does not go round files that include each other', () => {
+    const others = { b: { path: 'b.adoc', content: 'include::a.adoc[]\ninclude::a.adoc[]\n' } };
+    const content = 'include::b.adoc[]\ninclude::b.adoc[]\n\n----\ncode\n';
+    const { file, resolveInclude } = readOptionsFor(indexFor({ ...others, a: { path: 'a.adoc', content } }, 'a'), 'a');
+    const { events } = readStructure(content, { file, resolveInclude });
+    expect(events.filter((event) => event.type === 'include').map(({ outcome }) => outcome)).toEqual(['read', 'missing', 'missing', 'read', 'missing', 'missing']);
+    expect(unclosedIn(content, others)).toEqual(['4 ----']);
+  });
+
   test('a duplicate id defined across two files is only flagged in the linted file', () => {
     // The same anchor id is defined in both files; computeDiagnostics for `a`
     // reports only `a`'s occurrence (the other file's duplicate is filtered out).
@@ -204,6 +292,12 @@ describe('asciidocDiagnosticsSource current-file fallback', () => {
     expect(messages).toContain('Unknown cross-reference: ghost');
     expect(messages).toContain('Undefined attribute: undef');
     expect(messages.some((m) => m.startsWith('Unterminated block:'))).toBe(true);
+  });
+
+  test('says of no block that it is not closed where an include nobody has read yet could decide that', () => {
+    const source = asciidocDiagnosticsSource();
+    expect(source(fakeView('include::attributes.adoc[]\n\n----\ncode\nifdef::print[]\n----\nendif::[]\n')).map((d) => d.message)).not.toContain('Unterminated block: ----');
+    expect(source(fakeView('include::attributes.adoc[]\n\n----\ncode\n')).map((d) => d.message)).toContain('Unterminated block: ----');
   });
 
   test('an explicit null-returning getter also uses the current-file fallback', () => {

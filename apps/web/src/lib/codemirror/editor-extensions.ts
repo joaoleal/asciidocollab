@@ -6,7 +6,7 @@ import { search, searchKeymap } from '@codemirror/search';
 import { autocompletion } from '@codemirror/autocomplete';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { lineNumbersWithFold } from '@/lib/codemirror/line-fold-gutter';
-import { linter, lintGutter } from '@codemirror/lint';
+import { lintGutter } from '@codemirror/lint';
 import { showMinimap } from '@replit/codemirror-minimap';
 import { blameExtension } from '@/lib/codemirror/blame-gutter';
 import { asciidoc } from '@/lib/codemirror/asciidoc-language';
@@ -23,7 +23,7 @@ import { asciidocSourceHighlight } from '@/lib/codemirror/asciidoc-source-highli
 import { foldPersistence } from '@/lib/codemirror/asciidoc-fold-persist';
 import { autoWrapInputHandler } from '@/lib/codemirror/asciidoc-format-keymap';
 import { asciidocPasteHandlers } from '@/lib/codemirror/asciidoc-paste';
-import { asciidocDiagnosticsSource } from '@/lib/codemirror/asciidoc-diagnostics';
+import { asciidocDiagnostics } from '@/lib/codemirror/asciidoc-diagnostics';
 import {
   createAttributeCompletionSource,
   createXrefCompletionSource,
@@ -280,7 +280,7 @@ export function buildEditorExtensions(options: BuildEditorExtensionsOptions): Ex
     // which also empties the spell-check compartment while grammar is active (research R8).
     compartments.grammar.of(createGrammarLinter(grammarLinterDeps)),
     ...forAsciiDocument(
-      linter(asciidocDiagnosticsSource(projectIndexAccessor)),
+      asciidocDiagnostics(projectIndexAccessor),
       // Effective heading-level styling: raw level + in-file :leveloffset:.
       // Inherited (cross-file) offset is wired from the symbol index.
       asciidocHeadingLevels(getInheritedOffset, getIncludeContext, getRegionStartScope),

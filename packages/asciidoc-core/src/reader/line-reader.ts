@@ -212,8 +212,9 @@ export class LineReader {
   }
 
   /** Takes the comment lines and blocks of comment that stand here, up to the first line that is something else. */
-  takeComments(): { readonly lines: readonly SourceLine[]; readonly unclosed: SourceLine | null } {
+  takeComments(): { readonly lines: readonly SourceLine[]; readonly blocks: ReadonlyArray<readonly [SourceLine, SourceLine | undefined]> } {
     const lines: SourceLine[] = [];
+    const blocks: Array<readonly [SourceLine, SourceLine | undefined]> = [];
     for (let line = this.peek(); line?.text.startsWith('//') === true; line = this.peek()) {
       const isFence = isCommentFence(line.text);
       if (line.text.startsWith('///') && !isFence) break;
@@ -222,10 +223,10 @@ export class LineReader {
       if (!isFence) continue;
       const block = this.takeUntil({ terminator: line.text, isAsWritten: true, keepsComments: true });
       for (const inner of block.lines) lines.push(inner);
-      if (block.last === undefined) return { lines, unclosed: line };
-      lines.push(block.last);
+      blocks.push([line, block.last]);
+      if (block.last !== undefined) lines.push(block.last);
     }
-    return { lines, unclosed: null };
+    return { lines, blocks };
   }
 
   /** Takes the lines that begin with two slashes, whatever follows (`Reader.skipLineComments`). */

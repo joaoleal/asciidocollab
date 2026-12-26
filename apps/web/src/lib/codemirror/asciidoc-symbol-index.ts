@@ -26,6 +26,9 @@ import type { DocumentTree, ProjectSymbol, Reference } from '@asciidocollab/shar
 // effects keyed on it (the rename seed, and any future consumer) don't churn every ~250ms rebuild.
 const EMPTY_INHERITED_ATTRIBUTES: ReadonlyMap<string, string> = new Map();
 
+/** What the files around one have unset when none of them unsets anything. */
+const NO_NAMES: ReadonlySet<string> = new Set();
+
 /**
  * Client projection over the shared `asciidoc-model`. This is a
  * read-only cache derived from the shared extraction + include-graph rules — NOT
@@ -135,6 +138,14 @@ export interface ProjectSymbolIndex {
    * @returns The attributes (lowercase name → value), for conditional regions only.
    */
   regionStart(fileId: string): ReadonlyMap<string, string>;
+  /**
+   * The attributes the files around one unset above its include. Those every document starts with are missing in it then,
+   * such as the caption of figures.
+   *
+   * @param fileId - The file whose top to describe.
+   * @returns Their names, in small letters.
+   */
+  unsetAbove(fileId: string): ReadonlySet<string>;
   /**
    * The level offset a file inherits along the include path.
    *
@@ -255,6 +266,8 @@ export function buildProjectSymbolIndex(
     );
   };
 
+  const unsetAbove = (fileId: string): ReadonlySet<string> => graphFor(RENDER_INTRINSIC_ATTRIBUTES, projectAttributes()).inheritedUnsets.get(fileId) ?? NO_NAMES;
+
   // The parsed parts of the files includes take, shared by every scope this index answers (each
   // preview render, completion and link click asks): an included chapter is parsed once per index
   // instance, not once per question. It lives as long as the content it read.
@@ -353,6 +366,7 @@ export function buildProjectSymbolIndex(
     },
     gatingAttributes: () => renderGatingAttributes(RENDER_INTRINSIC_ATTRIBUTES, projectAttributes()),
     regionStart,
+    unsetAbove,
     resolveXref: (target) =>
       resolveReference({ kind: 'xref', target, fileId: rootFileId, range: { from: 0, to: 0 } }, symbols),
     resolveAttribute: (name) =>

@@ -22,6 +22,14 @@ const MAX_COPIED_LINES = 100_000;
 /** What became of the lines at a block: a paragraph, which a list item can take into its text, another block, or none. */
 type ReadBlock = 'paragraph' | 'other' | null;
 
+/** How a block starts. */
+interface BlockStart {
+  /** Whether the render shows the title above it, or gives it to the block below. */
+  readonly title?: 'shown' | 'hidden' | 'below';
+  /** Whether it is part of the item above it, so that nothing above it counts. */
+  readonly isFolded?: boolean;
+}
+
 /** Where a block stands, as far as it changes how it is read. */
 interface BlockPosition {
   /** Right under a list item without a text so far, where nearly everything is that text. */
@@ -131,7 +139,7 @@ export class BlockReader {
     const isSpecial = attributes.doctype === 'book' && Boolean(above.style) && above.style !== 'abstract' && !/^sect\d$/.test(above.style ?? '');
     const level = Math.max(isSpecial ? 1 : 0, title.level + attributes.levelOffset);
     this.introductions.startSection(level);
-    this.startBlock(above, { hidesTitle: true });
+    this.startBlock(above, { title: 'below' });
     this.linesAbove.readTitle(reader, title, above, 'section', level);
     const below = new BlockAttributes();
     below.title = above.title;
@@ -206,7 +214,7 @@ export class BlockReader {
     const { text } = line;
     if (isBreak(text) && (!isTextOnly || isIndented(text))) {
       recorder.mark(line, 'break');
-      this.startBlock(above, { hidesTitle: true });
+      this.startBlock(above, { title: 'hidden' });
       return 'other';
     }
     const macro = isIndented(text) ? null : blockMacroOf(text);
@@ -221,7 +229,8 @@ export class BlockReader {
       above.clear();
       return null;
     }
-    this.startBlock(above);
+    const isLeftOut = macro.name === 'toc' && !(attributes.has('toc') && attributes.get('toc-placement') === 'macro');
+    this.startBlock(above, { title: isLeftOut ? 'hidden' : 'shown' });
     // The title of an image is not replaced before the whole document is read.
     if (macro.name === 'image') above.title = null;
     return 'other';
@@ -231,18 +240,20 @@ export class BlockReader {
     if (above.style !== 'discrete' && above.style !== 'float') return false;
     const title = titleOf(line.text, reader.peekBelow()?.text);
     if (title === null) return false;
-    this.startBlock(above, { hidesTitle: true });
+    this.startBlock(above, { title: 'hidden' });
     above.title = null;
     this.linesAbove.readTitle(reader, title, above, 'discrete', Math.max(0, title.level + this.context.attributes.levelOffset));
     return true;
   }
 
   /** Notes what the lines above a block give it, now that it is known to be one. */
-  private startBlock(above: BlockAttributes, { hidesTitle = false, isFolded = false } = {}): void {
+  private startBlock(above: BlockAttributes, { title = 'shown', isFolded = false }: BlockStart = {}): void {
     const { recorder, isNested } = this.context;
     if (!isFolded) for (const entry of above.entries) this.shown.replay(entry);
     if (above.id?.place) recorder.add({ type: 'anchor', id: above.id.id, place: above.id.place, isTarget: !isFolded, isNested });
-    if (above.title !== null && !hidesTitle && !isFolded) this.addEarlyMarkup([above.title], TITLE_SUBSTITUTIONS);
+    if (above.title === null || title === 'below' || isFolded) return;
+    const noted = this.addEarlyMarkup([above.title], TITLE_SUBSTITUTIONS);
+    if (noted !== null) noted.isShown = title === 'shown';
   }
 
   // ── Text ──────────────────────────────────────────────────────────────────
@@ -398,7 +409,7 @@ export class BlockReader {
     else if (style !== null && ADMONITIONS.has(style) && fence.styles.has('admonition')) context = 'admonition';
     const isComment = context === 'comment';
     const { lines, comments, last } = reader.takeUntil({ terminator: fence.terminator, isAsWritten: isComment, keepsComments: context !== 'table' });
-    if (last === undefined) recorder.addUnclosed(line, fence.context);
+    recorder.addFenced(line, fence, last);
     if (context === 'table') recorder.addTable(lines, last);
     recorder.markAll(comments, 'comment');
     for (const fenceLine of [line, last]) recorder.mark(fenceLine, isComment ? 'comment' : 'fence');
@@ -421,7 +432,7 @@ export class BlockReader {
   private readContent(kind: string, above: BlockAttributes, read: () => void): void {
     const { recorder, depth } = this.context;
     const point = recorder.checkpoint();
-    this.startBlock(above, { hidesTitle: kind === 'pass' });
+    this.startBlock(above, { title: kind === 'pass' ? 'hidden' : 'shown' });
     const isLeftOut = this.introductions.leavesOut(kind, this.depth > depth);
     if (!isLeftOut) {
       read();

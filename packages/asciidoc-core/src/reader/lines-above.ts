@@ -139,7 +139,7 @@ export class LinesAboveReader {
     if (isTextOnly || !isCommentFence(line.text)) return false;
     reader.take();
     const { lines, last } = reader.takeUntil({ terminator: line.text, isAsWritten: true, keepsComments: true });
-    this.noteComments([line, ...lines], last === undefined ? line : null);
+    this.noteComments([line, ...lines], [[line, last]]);
     if (last !== undefined) {
       recorder.mark(last, 'comment');
       reader.putBack([last]);
@@ -148,14 +148,14 @@ export class LinesAboveReader {
   }
 
   private takeComments(reader: LineReader): void {
-    const { lines, unclosed } = reader.takeComments();
-    this.noteComments(lines, unclosed);
+    const { lines, blocks } = reader.takeComments();
+    this.noteComments(lines, blocks);
   }
 
-  private noteComments(lines: readonly SourceLine[], unclosed: SourceLine | null): void {
+  private noteComments(lines: readonly SourceLine[], blocks: ReadonlyArray<readonly [SourceLine, SourceLine | undefined]>): void {
     const { recorder } = this.context;
     recorder.markAll(lines, 'comment');
-    if (unclosed !== null) recorder.addUnclosed(unclosed, 'comment');
+    for (const [fence, last] of blocks) recorder.addFenced(fence, { context: 'comment', terminator: fence.text }, last);
   }
 
   /** Reads an entry with the lines its value is wrapped over (`Parser.processAttributeEntry`). */

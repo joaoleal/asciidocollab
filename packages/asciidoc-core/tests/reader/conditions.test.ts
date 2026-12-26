@@ -64,8 +64,8 @@ describe('conditional directives', () => {
 
   it('are named with the regions they leave out', () => {
     expect(read('ifdef::a+b[]\nx\nendif::[]\nifeval::[1 == 2]\ny\nendif::[]').skippedRegions).toEqual([
-      { needs: new Map([['a', true], ['b', true]]), place: { file: 'main.adoc', line: 1, from: 0, to: 12 }, files: new Set(['main.adoc']) },
-      { needs: new Map([['1 == 2', true]]), place: { file: 'main.adoc', line: 4, from: 25, to: 41 }, files: new Set(['main.adoc']) },
+      { needs: new Map([['a', true], ['b', true]]), place: { file: 'main.adoc', line: 1, from: 0, to: 12 }, files: new Set(['main.adoc']), end: { file: 'main.adoc', line: 3, from: 15, to: 24 } },
+      { needs: new Map([['1 == 2', true]]), place: { file: 'main.adoc', line: 4, from: 25, to: 41 }, files: new Set(['main.adoc']), end: { file: 'main.adoc', line: 6, from: 44, to: 53 } },
     ]);
   });
 });

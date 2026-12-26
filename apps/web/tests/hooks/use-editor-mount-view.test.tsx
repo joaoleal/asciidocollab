@@ -1,14 +1,15 @@
 import { useEffect } from 'react';
-import { render, act } from '@testing-library/react';
+import { render, act, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { Compartment } from '@codemirror/state';
-import { forceLinting } from '@codemirror/lint';
+import { diagnosticCount, forceLinting } from '@codemirror/lint';
 import { startCompletion, currentCompletions } from '@codemirror/autocomplete';
 import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { useEditorMount } from '@/hooks/use-editor-mount';
 import { collabExtensions } from '@/components/editor/editor-collab-extensions';
 import { answerSuggestionCommand } from '@/lib/codemirror/suggestion-bar';
+import { buildProjectSymbolIndex } from '@/lib/codemirror/asciidoc-symbol-index';
 import { setSuggestionsEffect } from '@/lib/codemirror/suggestion-decorations';
 
 // The generated lezer parser (`asciidoc-parser.js`) ships as ESM and is not loadable under the
@@ -1267,7 +1268,7 @@ function tooltipDomText(view: EditorView, tooltip: HoverTooltip): string {
 function fakeProjectIndex(resolves: boolean): import('@/lib/codemirror/asciidoc-symbol-index').ProjectSymbolIndex {
   const symbol = { fileId: 'f1', kind: 'anchor', name: 'sec', range: { from: 0, to: 0 } };
   return {
-    tree: { rootId: 'f1', nodes: {} },
+    tree: { rootFileId: 'f1', nodes: ['f1'], verbatimNodes: [], edges: [], unresolved: [] },
     activeFileId: 'f1',
     symbols: [],
     references: [],
@@ -1287,6 +1288,28 @@ function fakeProjectIndex(resolves: boolean): import('@/lib/codemirror/asciidoc-
     lineOf: () => 7,
   } as unknown as import('@/lib/codemirror/asciidoc-symbol-index').ProjectSymbolIndex;
 }
+
+describe('useEditorMount diagnostics', () => {
+  test('are asked for again when the project index is there, without an edit', async () => {
+    const content = '----\ninclude::code.adoc[]\n';
+    const files: Record<string, string> = { open: content, 'code.adoc': 'run\n----\n' };
+    const index = buildProjectSymbolIndex('open', (id) => files[id] ?? null, (_from, target) => target);
+    const loaded: { index: typeof index | null } = { index: null };
+    const options = baseOptions({ content, getProjectIndex: () => loaded.index });
+    const rendered = mount(options);
+    const view = rendered.getView();
+    const expectMarks = (isAsExpected: (count: number) => boolean): Promise<void> => waitFor(() => {
+      act(() => { forceLinting(view); });
+      expect(isAsExpected(diagnosticCount(view.state))).toBe(true);
+    }, { timeout: 4000 });
+    await expectMarks((count) => count > 0);
+
+    loaded.index = index;
+    rendered.rerender(options);
+    await expectMarks((count) => count === 0);
+    rendered.unmount();
+  });
+});
 
 describe('useEditorMount Ctrl+click hover tooltip source', () => {
   test('returns an index-backed xref preview when an xref sits under the cursor', () => {

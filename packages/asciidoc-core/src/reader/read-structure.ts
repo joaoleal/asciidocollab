@@ -53,7 +53,7 @@ export function readStructure(content: string, options: ReadOptions): DocumentSt
     recorder.markAll(skipped, 'unread');
     attributes.setFromHeader('front-matter', skipped.slice(1, -1).map((line) => line.text).join('\n'));
   }
-  const context = { attributes, recorder, resolveInclude, answers: options.answers ?? NO_ANSWERS, spent: { includes: 0, characters: 0, copiedCells: 0, copiedLines: 0 }, isNested: false, depth: 0 };
+  const context = { attributes, recorder, resolveInclude, answers: options.answers ?? NO_ANSWERS, includedFrom: new Map<string, string>(), spent: { includes: 0, characters: 0, copiedCells: 0, copiedLines: 0 }, timesIncluded: new Map<string, number>(), isNested: false, depth: 0 };
   const shown = new BlockReader(context).readDocument(new Preprocessor(withoutBlankEnd(read), context), start === 'document');
   return recorder.finish(attributes, shown);
 }
@@ -62,7 +62,7 @@ export function readStructure(content: string, options: ReadOptions): DocumentSt
 const MAX_READINGS = 16;
 
 /** After how many lines it is not read for one more region alone, as a long book would take too long to read that often. */
-const MAX_LINES_READ = 100_000;
+export const MAX_LINES_READ = 100_000;
 
 /** How often it is read after that, with as many of the regions left at once as go together. */
 const MAX_READINGS_TOGETHER = 4;
@@ -97,8 +97,11 @@ function needsTogether(regions: readonly SkippedRegion[]): ConditionAnswers {
   return together;
 }
 
+/** Reads a document with some answers given. */
+export const readWith = (answers: ConditionAnswers, content: string, options: ReadOptions): Reading => ({ ...readStructure(content, { ...options, answers }), answers });
+
 /** Tells sets of answers apart. */
-const keyOf = (answers: ConditionAnswers): string => [...answers].map(([name, answer]) => `${name}\t${answer}`).toSorted().join('\n');
+export const keyOf = (answers: ConditionAnswers): string => [...answers].map(([name, answer]) => `${name}\t${answer}`).toSorted().join('\n');
 
 /**
  * Reads a document as often as it takes for every conditional region to be read once: as the render does, and then
@@ -111,21 +114,19 @@ const keyOf = (answers: ConditionAnswers): string => [...answers].map(([name, an
  */
 export function readEveryRegion(content: string, options: ReadOptions): RegionReadings {
   const { file, answers: start = NO_ANSWERS } = options;
-  const first: Reading = { ...readStructure(content, options), answers: start };
+  const read = (answers: ConditionAnswers): Reading => readWith(answers, content, options);
+  const first = read(start);
   const readings = [first];
-  const isSkipped = (structure: DocumentStructure, line: number): boolean => structure.lines.get(file)?.[line - 1] === 'skipped';
   let unreadLines = (first.lines.get(file) ?? []).flatMap((kind, index) => (kind === 'skipped' ? [index + 1] : []));
   const tried = new Set([keyOf(start)]);
   const queue = [first];
-  const mayHelp = ({ files, place }: SkippedRegion): boolean => files.has(file) && (place.file !== file || unreadLines.some((line) => line >= place.line));
   let linesRead = first.lineCount;
-  const readWith = (answers: ConditionAnswers): Reading => {
-    const reading: Reading = { ...readStructure(content, { ...options, answers }), answers };
+  const mayHelp = ({ files, place }: SkippedRegion): boolean => files.has(file) && (place.file !== file || unreadLines.some((line) => line >= place.line));
+  const add = (reading: Reading): void => {
     linesRead += reading.lineCount;
-    const left = unreadLines.filter((line) => isSkipped(reading, line));
+    const left = unreadLines.filter((line) => !readsLine(reading, file, line));
     if (left.length < unreadLines.length) readings.push(reading);
     unreadLines = left;
-    return reading;
   };
   // Region by region first, as those that are read together can be variants of each other.
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
@@ -135,17 +136,31 @@ export function readEveryRegion(content: string, options: ReadOptions): RegionRe
       const key = keyOf(answers);
       if (tried.has(key)) continue;
       tried.add(key);
-      queue.push(readWith(answers));
+      const reading = read(answers);
+      add(reading);
+      queue.push(reading);
     }
   }
-  let last = first;
-  for (let count = 0; count < MAX_READINGS_TOGETHER && unreadLines.length > 0 && linesRead <= MAX_LINES_READ_TOGETHER; count++) {
-    const needs = needsTogether(last.skippedRegions.filter((region) => mayHelp(region)));
-    if (needs.size === 0) break;
-    last = readWith(new Map([...last.answers, ...needs]));
+  for (const reading of linesRead > MAX_LINES_READ_TOGETHER ? [] : readTogether(first, read, mayHelp)) {
+    add(reading);
+    if (linesRead > MAX_LINES_READ_TOGETHER) break;
   }
   return { readings, unreadLines };
 }
+
+/** Reads on with as many of the regions left at once as go together, a few times, as those can have others in them. */
+function* readTogether(start: Reading, read: (answers: ConditionAnswers) => Reading, isWanted: (region: SkippedRegion) => boolean): Generator<Reading> {
+  let last = start;
+  for (let count = 0; count < MAX_READINGS_TOGETHER; count++) {
+    const needs = needsTogether(last.skippedRegions.filter((region) => isWanted(region)));
+    if (needs.size === 0) return;
+    last = read(new Map([...last.answers, ...needs]));
+    yield last;
+  }
+}
+
+/** Whether a reading has a line of a file, and no condition leaves it out. */
+export const readsLine = (reading: DocumentStructure, file: string, line: number): boolean => reading.lines.get(file)?.[line - 1] !== 'skipped';
 
 /**
  * For each file with an include whose text is not known, the line of the first one. An include of such a file is one too.

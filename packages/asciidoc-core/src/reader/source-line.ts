@@ -11,6 +11,8 @@ export interface SourceLine {
   readonly number: number;
   /** The offset in the file, in UTF-16 units, of the first character of `text` that stands there. */
   readonly from: number;
+  /** How often the file was included before, where it was. */
+  readonly repeat?: number;
   /** How many blanks the reader put in front of that character, as the `indent` of an include asks. */
   readonly added?: number;
   /**
@@ -127,11 +129,26 @@ export function offsetIn(line: SourceLine, index: number): number {
  * @returns The part, which knows its own offset.
  */
 export function partOf(line: SourceLine, start: number, end = line.text.length): SourceLine {
-  if (line.span !== undefined) return { text: line.text.slice(start, end), file: line.file, number: line.number, from: line.from, span: line.span };
-  const part = { text: line.text.slice(start, end), file: line.file, number: line.number, from: offsetIn(line, start) };
+  const { file, number, repeat, span } = line;
+  const text = line.text.slice(start, end);
+  const own = { text, file, number, ...(repeat !== undefined && { repeat }) };
+  if (span !== undefined) return { ...own, from: line.from, span };
+  const part = { ...own, from: offsetIn(line, start) };
   const added = Math.min(part.text.length, Math.max(0, (line.added ?? 0) - start));
   const gaps = line.gaps?.slice(gapsUpTo(line.gaps, start), gapsUpTo(line.gaps, end - 1)).map((gap) => gap - start) ?? [];
   return { ...part, ...(added > 0 && { added }), ...(gaps.length > 0 && { gaps }) };
+}
+
+/**
+ * What the reader makes of a line where it is no part of it.
+ *
+ * @param line - Where it is read.
+ * @param text - What is read in its place.
+ * @returns A line of which every part stands for the whole one.
+ */
+export function withText(line: SourceLine, text: string): SourceLine {
+  const { file, number, from, repeat } = line;
+  return { text, file, number, from, span: line.text.length, ...(repeat !== undefined && { repeat }) };
 }
 
 /**

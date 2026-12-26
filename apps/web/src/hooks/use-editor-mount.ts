@@ -5,6 +5,7 @@ import { useEffect, useRef, useCallback, useState } from 'react';
 import { EditorState, Compartment, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { refreshHeadingLevelsEffect } from '@/lib/codemirror/asciidoc-heading-levels';
+import { refreshDiagnosticsEffect } from '@/lib/codemirror/asciidoc-diagnostics';
 import { refreshAttributeFoldEffect } from '@/lib/codemirror/asciidoc-attribute-fold';
 import { setInheritedAttributesEffect } from '@/lib/codemirror/inherited-attributes-field';
 import { contentChangedRefreshEffect } from '@/lib/codemirror/rename-suggestion/rename-suggestion-effects';
@@ -770,6 +771,12 @@ export function useEditorMount({
     });
     try { onOutlineChangeReference.current(view.state.field(outlineField)); } catch { /* field not installed */ }
   }, [resolvedScope, inheritedAttributes]);
+
+  // The diagnostics depend on the other files as well, so they can change when the index is there or was built anew.
+  const projectIndex = projectIndexAccessor();
+  useEffect(() => {
+    if (projectIndex !== null) viewReference.current?.dispatch({ effects: refreshDiagnosticsEffect.of(null) });
+  }, [projectIndex]);
 
   // A collaborator changed some project file: nudge the rename-suggestion plugin to re-query its
   // usage/collision counts for a visible offer. Skips the initial mount (nonce 0/undefined).

@@ -550,6 +550,7 @@ model {
 
     web.browser.renderWorker -> asciidocollab.asciidocCore.assembly 'assembles includes with'
     web.browser.symbolIndex -> asciidocollab.asciidocCore.extraction 'finds references with'
+    web.browser.symbolIndex -> asciidocollab.asciidocCore.reader 'reads the blocks of a document with'
     web.browser.pdfWorker -> asciidocollab.asciidocCore.assembly 'assembles includes with'
     web.browser.pdfWorker -> asciidocollab.asciidocPdf.pipeline 'prepares the document with'
     web.browser.pdfWorker -> asciidocollab.asciidocPdf.extensions 'mounts extensions with'

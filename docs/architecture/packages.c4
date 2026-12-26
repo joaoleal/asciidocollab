@@ -42,8 +42,8 @@ model {
         description '''
           Reads a document block by block, as Asciidoctor does, and says what
           each line is and where titles, ids, entries, includes and inline
-          markup stand. No feature uses it yet: it is there to take the place
-          of the line rules in the other modules.
+          markup stand. It takes the place of the line rules in the other
+          modules, feature by feature.
         '''
       }
 

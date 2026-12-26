@@ -98,6 +98,8 @@ describe('an AsciiDoc cell', () => {
   it('is read without the quotes of comma separated data', () => {
     expect(kindsOf('[format=csv,cols="1,1a"]\n|===\na,"* x ""y"""\n|===')).toEqual(['attributes', 'fence', 'item', 'fence']);
     expect(shownTextsOf('[format=csv,cols="1,1a"]\n|===\na,"* x ""y"""\n|===')).toEqual(['a', 'x "y"']);
+    expect(kindsOf('[cols="1a"]\n,===\n"\n x y\n"\n,===')).toEqual(['attributes', 'fence', 'table', 'text', 'table', 'fence']);
+    expect(kindsOf('[cols="1a"]\n|===\n|\n x y\n|===')).toEqual(['attributes', 'fence', 'table', 'verbatim', 'fence']);
   });
 
   it('cannot change what the document has set, and changes nothing around it', () => {

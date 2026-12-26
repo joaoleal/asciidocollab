@@ -171,15 +171,18 @@ function withoutQuotes(lines: readonly SourceLine[]): readonly SourceLine[] {
   });
 }
 
-/** The lines of the document in an AsciiDoc cell: without blank ones around them, and without an indent in the first. */
-function documentLines(cell: readonly SourceLine[]): SourceLine[] {
+/**
+ * The lines of the document in an AsciiDoc cell, without blank ones around them. The first one keeps its indent only
+ * where it stands below the separator of a cell, and not in comma separated data.
+ */
+function documentLines(cell: readonly SourceLine[], isBelowSeparator: boolean): SourceLine[] {
   const lines = [...cell];
   while (isBlankText(lines.at(-1))) lines.pop();
   const last = lines.at(-1);
   if (last !== undefined) lines[lines.length - 1] = partOf(last, 0, last.text.trimEnd().length);
   const [first] = lines;
   if (first === undefined) return lines;
-  if (first.text === '') return lines.slice(lines.findIndex((line) => line.text !== ''));
+  if (first.text === '' && isBelowSeparator) return lines.slice(lines.findIndex((line) => line.text !== ''));
   while (isBlankText(lines[0])) lines.shift();
   const [inked] = lines;
   if (inked !== undefined) lines[0] = partOf(inked, inked.text.length - inked.text.trimStart().length);
@@ -274,7 +277,7 @@ class TableScanner {
           continue;
         }
         const value = this.format === 'csv' ? withoutQuotes(cell.lines) : cell.lines;
-        const lines = content === 'asciidoc' ? documentLines(value) : value;
+        const lines = content === 'asciidoc' ? documentLines(value, this.format === 'psv') : value;
         const copy = { lines, content, shown: cell.isShown ? 1 : 0, dropped: cell.isShown ? 0 : 1 };
         copies.set(cell.lines, [...before, copy]);
         finished.push(copy);

@@ -1,6 +1,6 @@
 import type { ConditionAnswers } from './conditions';
 import type { DocumentAttributes } from './document-attributes';
-import type { FenceContext } from './line-grammar';
+import type { Fence, FenceContext } from './line-grammar';
 import { offsetIn, type SourceLine } from './source-line';
 import { readsMarkup, type Substitution } from './substitutions';
 
@@ -14,6 +14,8 @@ export interface Place {
   readonly from: number;
   /** Behind the last character. */
   readonly to: number;
+  /** How often the file was included before, where it was. */
+  readonly repeat?: number;
 }
 
 /** What a line of a file is to the reader. A line that is several things is the last of them it was read as. */
@@ -109,6 +111,8 @@ export interface IncludeEvent {
   readonly target: string;
   /** The name of the file that was read, or null where none was. */
   readonly file: string | null;
+  /** How often that file was included before. */
+  readonly repeat: number;
   /** The line of the directive. */
   readonly place: Place;
   /** `unavailable`: its lines are not known, so that nothing below it is certain. `text`: it stays in the text. */
@@ -125,6 +129,16 @@ export interface UnclosedEvent {
   readonly context: FenceContext;
   /** The line that opens it. */
   readonly place: Place;
+}
+
+/** A delimited block. */
+export interface FencedBlock {
+  /** The line that closes it. */
+  readonly terminator: string;
+  /** Where its first fence stands. */
+  readonly opening: Place;
+  /** Where its last one stands, or null where nothing closes it. */
+  readonly closing: Place | null;
 }
 
 /** Something found in a document. */
@@ -163,6 +177,18 @@ export interface SkippedRegion {
   readonly needs: ConditionAnswers;
   /** The files it leaves lines out of. One that an included file opens and does not close goes on behind the include. */
   readonly files: ReadonlySet<string>;
+  /** The line of the directive that ends it, or null where it goes on to the end or into another file. */
+  readonly end: Place | null;
+}
+
+/** A condition that is met, whose lines are read. */
+export interface ReadRegion {
+  /** The line of the directive. */
+  readonly place: Place;
+  /** What conditions have to find for the lines to be left out. */
+  readonly opposite: ConditionAnswers;
+  /** The line of the directive that ends it, or null where it goes on to the end or into another file. */
+  readonly end: Place | null;
 }
 
 /** What the lines of a document are, and what stands in them, in the order the render reads them. */
@@ -171,12 +197,16 @@ export interface DocumentStructure {
   readonly lines: ReadonlyMap<string, readonly LineKind[]>;
   /** Titles, ids, entries, includes and blocks that are never closed. */
   readonly events: readonly StructureEvent[];
+  /** The delimited blocks. */
+  readonly blocks: readonly FencedBlock[];
   /** Where to look for references and other inline markup. */
   readonly markup: readonly MarkupText[];
   /** By file, the numbers of lines that an include below them, whose text is not known, could make something else of. */
   readonly doubtfulLines: ReadonlyMap<string, ReadonlySet<number>>;
   /** What a reading with other attributes would show. */
   readonly skippedRegions: readonly SkippedRegion[];
+  /** What a reading with other attributes would leave out. */
+  readonly readRegions: readonly ReadRegion[];
   /** The attributes where the document ends, as a condition there would see them. */
   readonly attributes: ReadonlyMap<string, string>;
   /** The attributes where the document ends, as a paragraph below its last line would show them. */
@@ -202,10 +232,14 @@ function textLines(lines: readonly SourceLine[]): readonly TextLine[] {
 export interface Checkpoint {
   /** How many there were. */
   readonly events: number;
+  /** How many delimited blocks there were. */
+  readonly blocks: number;
   /** How many texts there were. */
   readonly markup: number;
   /** How many there were by then. */
   readonly skippedRegions: number;
+  /** How many regions had been read by then. */
+  readonly readRegions: number;
 }
 
 /** Collects what the reader finds. Lines the reader made up itself have no file and leave no trace. */
@@ -213,13 +247,15 @@ export class StructureRecorder {
   private readonly kinds = new Map<string, LineKind[]>();
   private readonly events: Array<Changeable<AnchorEvent> | Exclude<StructureEvent, AnchorEvent>> = [];
   private readonly markup: Array<Changeable<MarkupText>> = [];
-  private readonly skippedRegions: SkippedRegion[] = [];
+  private readonly skippedRegions: Array<Changeable<SkippedRegion>> = [];
+  private readonly readRegions: Array<Changeable<ReadRegion>> = [];
   private readonly doubtfulLines = new Map<string, Set<number>>();
   private lineCount = 0;
   /** Where the includes stand whose text is not known. */
   private readonly unknown: Place[] = [];
-  /** The fences of the blocks noted as never closed, each with the number of its event. */
-  private readonly unclosed = new Map<SourceLine, number>();
+  private readonly blocks: FencedBlock[] = [];
+  /** The first fences of the blocks, each with the number of its block. */
+  private readonly fences = new Map<SourceLine, number>();
 
   /**
    * Makes room for the lines of a file, which stay as they are when it is read once more.
@@ -298,12 +334,19 @@ export class StructureRecorder {
     }
   }
 
-  /** Notes that a block is never closed, once, although the lines of a list item are gone through more than once. */
-  addUnclosed(line: SourceLine, context: FenceContext): void {
-    const place = placeOf(line);
-    if (place === null || this.unclosed.has(line)) return;
-    this.unclosed.set(line, this.events.length);
-    this.events.push({ type: 'unclosed', context, place });
+  /**
+   * Notes a delimited block, once, although the lines of a list item are gone through more than once.
+   *
+   * @param line - The fence that opens it.
+   * @param fence - What that opens.
+   * @param last - The fence that closes it, if one does.
+   */
+  addFenced(line: SourceLine, { context, terminator }: Pick<Fence, 'context' | 'terminator'>, last: SourceLine | undefined): void {
+    const opening = placeOf(line);
+    if (opening === null || this.fences.has(line)) return;
+    this.fences.set(line, this.blocks.length);
+    this.blocks.push({ terminator, opening, closing: last === undefined ? null : placeOf(last) });
+    if (last === undefined) this.events.push({ type: 'unclosed', context, place: opening });
   }
 
   /**
@@ -331,9 +374,24 @@ export class StructureRecorder {
    * Notes a condition that is not met.
    *
    * @param region - Where it starts and what it asks for.
+   * @returns The same, whose end is noted once that is reached.
    */
-  addSkippedRegion(region: SkippedRegion): void {
-    this.skippedRegions.push(region);
+  addSkippedRegion(region: SkippedRegion): Changeable<SkippedRegion> {
+    const noted = { ...region };
+    this.skippedRegions.push(noted);
+    return noted;
+  }
+
+  /**
+   * Notes a region whose lines are read.
+   *
+   * @param region - Where it starts and what would leave it out.
+   * @returns The same, whose end is noted once that is reached.
+   */
+  addReadRegion(region: ReadRegion): Changeable<ReadRegion> {
+    const noted = { ...region };
+    this.readRegions.push(noted);
+    return noted;
   }
 
   /**
@@ -342,7 +400,7 @@ export class StructureRecorder {
    * @returns The point to go back to or to hide from.
    */
   checkpoint(): Checkpoint {
-    return { events: this.events.length, markup: this.markup.length, skippedRegions: this.skippedRegions.length };
+    return { events: this.events.length, blocks: this.blocks.length, markup: this.markup.length, skippedRegions: this.skippedRegions.length, readRegions: this.readRegions.length };
   }
 
   /** Forgets what was found since a point, because the lines are read again. */
@@ -350,7 +408,9 @@ export class StructureRecorder {
     this.events.length = point.events;
     this.markup.length = point.markup;
     this.skippedRegions.length = point.skippedRegions;
-    for (const [line, event] of this.unclosed) if (event >= point.events) this.unclosed.delete(line);
+    this.readRegions.length = point.readRegions;
+    this.blocks.length = point.blocks;
+    for (const [line, block] of this.fences) if (block >= point.blocks) this.fences.delete(line);
   }
 
   /** Notes that the render shows nothing of the text found since a point. */
@@ -371,8 +431,8 @@ export class StructureRecorder {
    * @returns The structure of the document.
    */
   finish(attributes: DocumentAttributes, shownAttributes: DocumentAttributes): DocumentStructure {
-    const { kinds, events, markup, skippedRegions, doubtfulLines, lineCount } = this;
-    return { lines: kinds, events, markup, doubtfulLines, skippedRegions, attributes: attributes.all, shownAttributes: shownAttributes.all, lineCount };
+    const { kinds, events, blocks, markup, skippedRegions, readRegions, doubtfulLines, lineCount } = this;
+    return { lines: kinds, events, blocks, markup, doubtfulLines, skippedRegions, readRegions, attributes: attributes.all, shownAttributes: shownAttributes.all, lineCount };
   }
 }
 
@@ -385,8 +445,10 @@ export class StructureRecorder {
  * @returns The place, or null for a line the reader made up.
  */
 export function placeOf(line: SourceLine, start = 0, end = line.text.length): Place | null {
-  if (line.file !== null && line.span !== undefined) return { file: line.file, line: line.number, from: line.from, to: line.from + line.span };
-  return line.file === null ? null : { file: line.file, line: line.number, ...rangeIn(line, start, end) };
+  const { file, number, from, span, repeat } = line;
+  if (file === null) return null;
+  const range = span === undefined ? rangeIn(line, start, end) : { from, to: from + span };
+  return { file, line: number, ...range, ...(repeat !== undefined && { repeat }) };
 }
 
 /** The offsets of a part of a line. Blanks the reader put in stand nowhere. */

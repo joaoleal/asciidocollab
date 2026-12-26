@@ -1,7 +1,7 @@
 import { readAttributeList, type ListedAttributes, type ListedValue } from './attribute-list';
 import type { DocumentAttributes, StoredAttribute } from './document-attributes';
 import type { BlockAnchor } from './line-grammar';
-import { partOf, type SourceLine } from './source-line';
+import { partOf, withText, type SourceLine } from './source-line';
 import { placeOf, type Place } from './structure';
 
 /** An id and where it stands, which is null for a line the reader made up. */
@@ -15,7 +15,7 @@ export interface PlacedId {
 /** A value in a list, with the place of the whole line unless its characters stand there as they are. */
 function valueIn(line: SourceLine, start: number | null, value: string): SourceLine {
   const part = start === null ? null : partOf(line, start, start + value.length);
-  return part?.text === value ? part : { text: value, file: line.file, number: line.number, from: line.from, span: line.text.length };
+  return part?.text === value ? part : withText(line, value);
 }
 
 /** What the lines above a block say about it, collected until the block is read. */

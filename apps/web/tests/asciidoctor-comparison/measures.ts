@@ -226,6 +226,9 @@ const STYLED_AS: Readonly<Record<string, readonly string[]>> = {
   pass: ['stem', 'latexmath', 'asciimath'],
 };
 
+/** If a warning can be about the same block as the one before it. The second time it can have the name of what its style makes of the block. */
+const isNamedAgain = (name: string | undefined, before: string | undefined): boolean => name !== undefined && before !== undefined && (name === before || STYLED_AS[before]?.includes(name) === true);
+
 /**
  * Whether the blocks that are never closed are those Asciidoctor warns of. It says some of them only on the console,
  * because the readers it gives the lines of a list item know no other place for a warning.
@@ -233,7 +236,7 @@ const STYLED_AS: Readonly<Record<string, readonly string[]>> = {
 function sameUnclosed(found: readonly string[], logged: readonly string[], onConsole: readonly string[]): boolean {
   // A block that may be of an included file as well has a question mark, and may be left out. So may one that is named
   // twice: Asciidoctor goes through some lines of a list item once more.
-  const isOptional = (count: number): boolean => logged[count]?.endsWith('?') === true || (count > 0 && onConsole.length > 0 && logged[count] === logged[count - 1]);
+  const isOptional = (count: number): boolean => logged[count]?.endsWith('?') === true || (onConsole.length > 0 && isNamedAgain(logged[count], logged[count - 1]));
   const withOptional = (count: number): number[] => (isOptional(count) ? [count, ...withOptional(count + 1)] : [count]);
   // How many of the warnings can be accounted for so far, as a block may be named in either place.
   let counts = new Set(withOptional(0));

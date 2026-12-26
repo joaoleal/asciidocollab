@@ -72,6 +72,16 @@ export function holdsDirectives(path: string): boolean {
   return DIRECTIVE_FILE_RE.test(path);
 }
 
+/**
+ * Tells whether a file is a document itself, and not a sample of code or text.
+ *
+ * @param path - The file's path or the include target that names it.
+ * @returns False for a `.txt` file, although its directives count.
+ */
+export function isAsciiDocument(path: string): boolean {
+  return holdsDirectives(path) && !path.endsWith('.txt');
+}
+
 /** How deep includes may nest. */
 export const MAX_INCLUDE_DEPTH = 64;
 

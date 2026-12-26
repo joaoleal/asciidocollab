@@ -196,6 +196,16 @@ describe('attributes as the text sees them', () => {
     expect(read('[subs=attributes]\n+{set:x:1}+').shownAttributes.has('x')).toBe(true);
   });
 
+  it.each(["'''", '<<<', '++++\na\n++++', '[discrete]\n== a', 'toc::[]'])('keep the text of a title that the render drops above %j', (block) => {
+    const texts = read(`.T <<x>>\n${block}`).markup.filter(({ lines }) => lines[0]?.text === 'T <<x>>');
+    expect(texts.map(({ isShown }) => isShown)).toEqual([false]);
+  });
+
+  it('show the title of a table of contents where it stands in the text', () => {
+    expect(shownTextsOf('= D\n:toc: macro\n\n.T\ntoc::[]')).toEqual(['D', 'T']);
+    expect(shownTextsOf('= D\n:toc:\n\n.T\ntoc::[]')).toEqual(['D']);
+  });
+
   it.each(['* a', 'a::\nb', '<1> a', '|===\n|a\n|===', '====\na\n====', "'''", '++++\na\n++++', '[pass]\na', 'toc::[]', 'a', '> a', '[quote]\na'])('are set by a title above %j', (block) => {
     expect(titlesOf(`.T {counter:x}\n${block}\n\nb\n\nifdef::x[]\n== Yes\nendif::[]`)).toEqual(['section 1 Yes']);
   });

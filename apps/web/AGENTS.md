@@ -89,8 +89,8 @@ duplicates when refetch beats SSE delivery.
 
 **Comparison with Asciidoctor** (`tests/asciidoctor-comparison`): whatever reads the structure of AsciiDoc, here or in
 `packages/asciidoc-core`, is compared with the installed Asciidoctor on invented documents. The short run is part of the
-suite; `known-differences.json` lists what each reader still gets wrong: `scanners` is what the features ask today,
-`reader` the block reader in `packages/asciidoc-core/src/reader`, which no feature asks yet. A change to a reader, or an
+suite; `known-differences.json` lists what each reader still gets wrong: `scanners` is what most features ask today,
+`reader` the block reader in `packages/asciidoc-core/src/reader`, which the warnings of unclosed blocks ask. A change to a reader, or an
 upgrade of Asciidoctor, also gets a long run by hand, whose options `run.mjs` explains. What Asciidoctor keeps to itself,
 such as the lines its conditions leave out, is learned through calls `asciidoctor-watch.mjs` puts into its source, which
 an upgrade can move:
