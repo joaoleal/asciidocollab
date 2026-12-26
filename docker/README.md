@@ -524,8 +524,9 @@ Subsequent upgrades then work normally. A fresh install needs none of this.
 
 #### Moving from a source build to a release
 
-The data is in Docker volumes, which the release uses too. Only your settings have to move. Download and check
-the archive as in [Deploy](#2-deploy), next to your clone, `asciidocollab/`. The release has the same folder
+The data is in Docker volumes, which the release uses too. Only your settings have to move.
+**Move to 0.9.0, also when there is a newer release, and [upgrade](#upgrading) from there.** The comparison of the
+database below is only right for 0.9.0. Download and check its archive as in [Deploy](#2-deploy), next to your clone, `asciidocollab/`. The release has the same folder
 name, so rename the clone first:
 
 ```bash
@@ -582,7 +583,7 @@ installation first deployed with `db push` also needs its
 docker compose -f docker/docker-compose.prod.yml up -d
 ```
 
-A backup made before the move, the one above included, holds the old schema. `restore.sh` starts the services, so
+A backup made before the move, the one above included, holds the old schema, so restore it with 0.9.0 too. `restore.sh` starts the services, so
 after you restore such a backup, stop them at once with `docker compose -f docker/docker-compose.prod.yml stop`. Then
 compare, apply and start again as above.
 
