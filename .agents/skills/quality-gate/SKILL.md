@@ -19,7 +19,7 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 
 ```bash
 ./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · licenses · AI tooling · audit · migration drift
-./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|packages|timing` for one group
+./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|git-worker|collab|mcp|packages|timing` for one group
 ./scripts/ci/integration.sh         # Job 3: integration tests via Testcontainers (needs Job 1)
 ./scripts/ci/security.sh            # Job 4: security scan — Semgrep · zizmor · gitleaks · OSV-Scanner (High+) · knip
 ./scripts/ci/e2e-local.sh           # Job 5: E2E on an isolated stack (needs Jobs 2+3, requires Docker)
