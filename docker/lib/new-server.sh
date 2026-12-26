@@ -67,7 +67,7 @@ These steps will run:
 
 It uses the same address and email account as the installation in the backup. If that one still runs, stop
 it before you go on. To change the address, afterwards run ./docker/generate-secrets.sh --domain <address>
-and docker compose -f docker/docker-compose.prod.yml up -d.
+and docker compose -f docker/docker-compose.prod.yml up -d, with a -f for each compose file of your own.
 
 TEXT
 }

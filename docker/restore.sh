@@ -210,7 +210,7 @@ report_failure() {
   if [ "$status" -eq 0 ]; then exit 0; fi
   if [ -n "$RESTORED" ]; then
     echo "FATAL: everything is restored, but not every service started. Do not restore again: fix what the output above says and run
-       docker compose -f docker/docker-compose.prod.yml up -d" >&2
+       docker compose -f docker/docker-compose.prod.yml up -d    (with a -f for each compose file of your own)" >&2
   elif [ -n "$SET_UP" ]; then
     echo "FATAL: the setup did not finish. Fix what the output above says and run the same command again; it goes on with the setup." >&2
   else

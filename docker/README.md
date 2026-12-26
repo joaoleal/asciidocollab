@@ -557,6 +557,8 @@ docker compose -f docker/docker-compose.prod.yml run --rm -T migrate node_module
 less schema-update.sql
 ```
 
+An empty file means that the comparison failed; without changes, it says `This is an empty migration`.
+
 Apply it, and add the one index that this comparison doesn't cover:
 
 ```bash
@@ -567,11 +569,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS "GitOperation_one_active_per_project"
   ON "GitOperation" ("projectId")
   WHERE "state" IN ('QUEUED', 'RUNNING', 'AWAITING_CONFLICT');
 SQL
+```
+
+If one of them fails, nothing of that command was applied. Find the cause and repeat it before you go on. An
+installation first deployed with `db push` also needs its
+[baseline](#upgrading-an-instance-first-deployed-with-db-push) now. Then start the release:
+
+```bash
 docker compose -f docker/docker-compose.prod.yml up -d
 ```
 
-A backup made before the move, the one above included, holds the old schema. After you restore one, compare and
-apply again as above.
+A backup made before the move, the one above included, holds the old schema. `restore.sh` starts the services, so
+after you restore such a backup, stop them at once with `docker compose -f docker/docker-compose.prod.yml stop`. Then
+compare, apply and start again as above.
 
 Earlier backups are in `asciidocollab-source/docker/backups/`. Move them before you delete that folder.
 
