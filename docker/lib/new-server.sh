@@ -60,8 +60,7 @@ These steps will run:
      and put your CA certificates and PDF extensions in docker/git-ca/ and docker/pdf-extensions/")
   2. Create the internal certificates in docker/pki/$([ "$(id -u)" = "$CONTAINER_UID" ] || echo ",
      and give their keys to user $CONTAINER_UID, whom the containers run as")
-  3. Build the Docker images here, because no ready-made ones are published yet. This takes about half
-     an hour the first time, most of it for the PDF engine in the web image.
+  3. $(images_step)
   4. Restore: ${CHOSEN[*]}${missing:+
      The backup was made without: $missing}
   5. Start the installation, which then answers at https://$(setting_in_backup ADC_DOMAIN)
@@ -73,15 +72,31 @@ and docker compose -f docker/docker-compose.prod.yml up -d.
 TEXT
 }
 
+# A release names published images; in a checkout of the code the compose file builds them.
+images_step() {
+  if builds_images; then
+    echo "Build the Docker images here. This takes about half an hour the first time, most of it for the"
+    echo "     PDF engine in the web image."
+  else
+    echo "Download the Docker images."
+  fi
+}
+
+builds_images() { compose config --no-interpolate | grep -q '^    build:'; }
+
 set_up_new_server() {
   create_settings
-  build_images
+  get_images
   create_containers
 }
 
-build_images() {
-  say "building the images"
-  compose build
+get_images() {
+  if builds_images; then
+    say "building the images"
+    compose build
+  fi
+  say "downloading the images that are not here yet"
+  compose pull --policy missing --ignore-buildable
 }
 
 # An unfinished setup keeps its docker/.env, to which generate-secrets.sh may have added settings.

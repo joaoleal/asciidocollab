@@ -1,6 +1,7 @@
 # Deploying AsciiDoCollab
 
-Everything Docker-related lives in this folder:
+Everything Docker-related lives in this folder. An installation from a release has no `Dockerfile`, and no
+compose files for development and tests.
 
 | File                          | Purpose                                                               |
 |-------------------------------|-----------------------------------------------------------------------|
@@ -15,8 +16,9 @@ Everything Docker-related lives in this folder:
 
 ## 1. Requirements
 
-- An x86-64 host with Docker Engine 24+ and the Compose v2 and buildx plugins.
-  On ARM64, Docker has to emulate x86-64 for one part of the build, the PDF engine:
+- An x86-64 host with Docker Engine 24+ and the Compose v2 plugin, and the buildx plugin if you build the
+  images from the source. The images of a release are for x86-64 only.
+  On ARM64, build from the source. Docker has to emulate x86-64 for one part of that, the PDF engine:
   Docker Desktop does; on a Linux server, install the emulation first with
   `docker run --privileged --rm tonistiigi/binfmt --install amd64`. We don't test ARM64.
 - A domain name with an A/AAAA record pointing at the host. A fixed IP or a
@@ -26,14 +28,35 @@ Everything Docker-related lives in this folder:
 - An SMTP account. Email is required: account verification, invitations
   and password resets all depend on it, and the api refuses to start without a
   sender address.
-- Roughly 4 GB RAM and 15 GB disk to start, most of it for building the images. Project storage grows with use.
+- Roughly 4 GB RAM and 15 GB disk to start. Most of the disk is for building the images, which a release
+  doesn't need. Project storage grows with use.
 
 ## 2. Deploy
 
-```bash
-git clone <this repository>
-cd asciidocollab
+There are two ways to get the files and the images. After that, everything in this guide works the same.
 
+**From a release**, which has ready-made images. The [releases page](https://github.com/asciidocollab/asciidocollab/releases)
+lists the versions; until 0.9.0 is on it, build from the source.
+
+```bash
+version=0.9.0
+curl -fLO "https://github.com/asciidocollab/asciidocollab/releases/download/v$version/asciidocollab-$version.tar.gz"
+curl -fLO "https://github.com/asciidocollab/asciidocollab/releases/download/v$version/asciidocollab-$version.tar.gz.sha256"
+sha256sum --check "asciidocollab-$version.tar.gz.sha256"
+tar -xzf "asciidocollab-$version.tar.gz"
+cd asciidocollab
+```
+
+**From the source**, which builds the images on your host:
+
+```bash
+git clone https://github.com/asciidocollab/asciidocollab.git
+cd asciidocollab
+```
+
+Then, in that folder:
+
+```bash
 # Generates docker/.env (0600) and docker/pki/ (internal CA + mTLS keypairs).
 # Both are gitignored. Safe to re-run; it will not overwrite existing files.
 ./docker/generate-secrets.sh --domain docs.example.com --acme-email ops@example.com
@@ -41,11 +64,12 @@ cd asciidocollab
 # Add your SMTP details, the only values you must fill in by hand.
 $EDITOR docker/.env
 
-docker compose -f docker/docker-compose.prod.yml up -d --build
+docker compose -f docker/docker-compose.prod.yml up -d            # from a release
+docker compose -f docker/docker-compose.prod.yml up -d --build    # from the source
 ```
 
-The first build takes about half an hour, because it compiles the PDF engine. Docker keeps the
-result, and compiles it again only when an upgrade changes the engine or you empty the build cache.
+The first build from the source takes about half an hour, because it compiles the PDF engine. Docker
+keeps the result, and compiles it again only when an upgrade changes the engine or you empty the build cache.
 
 Caddy obtains a certificate on first start; the first request may take a few
 seconds. Watch progress with:
@@ -65,7 +89,7 @@ air-gapped network. Give the generator the address instead of a domain:
 
 ```bash
 ./docker/generate-secrets.sh --domain 192.168.1.10
-docker compose -f docker/docker-compose.prod.yml up -d --build
+docker compose -f docker/docker-compose.prod.yml up -d    # add --build when you build from the source
 ```
 
 Let's Encrypt cannot issue a certificate for an IP or a name that does not
@@ -405,17 +429,16 @@ Try a restore on another machine before you need one.
 
 #### Moving to a new server
 
-Clone the repository there and restore a backup that has `env`, `database` and `project-files`:
+Unpack the release there, or clone the repository, as in [Deploy](#2-deploy). Use the version that made
+the backup, and upgrade afterwards. Then restore a backup that has `env`, `database` and `project-files`:
 
 ```bash
-git clone <this repository>
-cd asciidocollab
 ./docker/restore.sh /mnt/backup/2026-12-24-031500
 ```
 
 Without a `docker/.env`, the script sets up a production installation before it restores the data. It
-creates `docker/.env` from the backup, and `docker/pki/`. Then it builds the images, with the PDF engine in
-the web image, because no ready-made images are published yet. It lists these steps first, with the address
+creates `docker/.env` from the backup, and `docker/pki/`. Then it downloads the images of the
+release, or builds them in a clone of the repository. It lists these steps first, with the address
 the installation will have, and starts only after you type `set up`. In a script of your own, `--yes` does
 that only together with `--new-server`.
 
@@ -427,11 +450,32 @@ Stop the old installation first: both would use the same address and email accou
 
 ### Upgrading
 
+Read what changed in [`CHANGELOG.md`](../CHANGELOG.md) first. Make a backup, then get the new version.
+
+**From a release:** download and check the archive of the new version as in [Deploy](#2-deploy), and unpack
+it over the installation, from the folder that holds `asciidocollab/`:
+
+```bash
+./asciidocollab/docker/backup.sh
+tar -xzf asciidocollab-<new version>.tar.gz
+cd asciidocollab
+./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
+docker compose -f docker/docker-compose.prod.yml up -d
+docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the new Caddyfile
+```
+
+The archive has no `docker/.env`, `docker/pki/`, backups, CA certificates or PDF extensions, so yours stay.
+It replaces every file that came with the previous version, among them `docker-compose.prod.yml` and
+`Caddyfile`. Keep your own changes to the stack in a second compose file.
+
+**From the source:**
+
 ```bash
 ./docker/backup.sh
 git pull
-./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
+./docker/generate-secrets.sh
 docker compose -f docker/docker-compose.prod.yml up -d --build
+docker compose -f docker/docker-compose.prod.yml restart caddy
 ```
 
 `docker compose` stops with `run ./docker/generate-secrets.sh again to add it` when the new version needs a
@@ -458,6 +502,47 @@ docker compose -f docker/docker-compose.prod.yml run --rm --entrypoint sh migrat
 That records the baseline migration as already applied without running its SQL.
 Subsequent upgrades then work normally. A fresh install needs none of this.
 
+#### Moving from a source build to a release
+
+The data is in Docker volumes, which the release uses too. Only your settings have to move. Go to the
+folder that holds the clone, `asciidocollab/`, and make room for the release, which has the same folder name:
+
+```bash
+./asciidocollab/docker/backup.sh
+docker compose -f asciidocollab/docker/docker-compose.prod.yml stop
+mv asciidocollab asciidocollab-source
+tar -xzf asciidocollab-0.9.0.tar.gz
+sudo cp -a asciidocollab-source/docker/{.env,pki,git-ca,pdf-extensions} asciidocollab/docker/
+cd asciidocollab
+./docker/generate-secrets.sh
+```
+
+Before 0.9.0, a change to the database schema rewrote the first migration, and `migrate` does not apply that
+one twice. So compare your database with the schema of the release, once, and look at what will change:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d postgres
+docker compose -f docker/docker-compose.prod.yml run --rm -T migrate node_modules/.bin/prisma \
+  migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > schema-update.sql
+less schema-update.sql
+```
+
+Apply it, and add the one index that this comparison doesn't cover:
+
+```bash
+psql="docker compose -f docker/docker-compose.prod.yml exec -T postgres psql -U asciidocollab -d asciidocollab -v ON_ERROR_STOP=1"
+$psql --single-transaction < schema-update.sql
+$psql <<'SQL'
+CREATE UNIQUE INDEX IF NOT EXISTS "GitOperation_one_active_per_project"
+  ON "GitOperation" ("projectId")
+  WHERE "state" IN ('QUEUED', 'RUNNING', 'AWAITING_CONFLICT');
+SQL
+docker compose -f docker/docker-compose.prod.yml up -d
+```
+
+Your earlier backups are in `asciidocollab-source/docker/backups/`. Move them before you delete that folder,
+and change the path of a backup that cron runs.
+
 ### Changing the domain
 
 The web image works on any domain, because the browser calls the API and the
@@ -467,13 +552,22 @@ run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
 
 ### Rollback
 
+**From a release:** unpack the archive of the previous version over the installation, from the folder that
+holds `asciidocollab/`. **From the source:** run `git checkout <previous version>`.
+
+Schema changes do not roll back by themselves. If the version you leave changed the schema, which
+`CHANGELOG.md` says, put back the backup you made before the upgrade. What was written since is lost:
+
 ```bash
-git checkout <previous-tag>
-docker compose -f docker/docker-compose.prod.yml up -d --build
+./docker/restore.sh docker/backups/<date and time>    # only if the schema changed
 ```
 
-Schema changes do not roll back automatically. If the release changed the schema,
-also restore the backup you took before the upgrade, with `./docker/restore.sh`.
+Then start the previous version, with `--build` if you build from the source:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d
+docker compose -f docker/docker-compose.prod.yml restart caddy
+```
 
 ### Logs and status
 

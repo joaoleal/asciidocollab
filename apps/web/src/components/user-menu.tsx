@@ -8,7 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { User, Settings, ShieldCheck, ScrollText, LogOut, Bot } from 'lucide-react';
+import { User, Settings, ShieldCheck, ScrollText, LogOut, Bot, Tag, Scale } from 'lucide-react';
 import Link from 'next/link';
 import { Avatar } from '@/components/avatar';
 import { useSignOut } from '@/hooks/use-sign-out';
@@ -101,6 +101,23 @@ export function UserMenu({ profile }: UserMenuProperties) {
             >
               <GithubIcon />
               GitHub
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <a
+              href="https://github.com/asciidocollab/asciidocollab/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="cursor-pointer gap-2"
+            >
+              <Tag className="h-4 w-4 shrink-0" />
+              Version {process.env.NEXT_PUBLIC_APP_VERSION}
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" className="cursor-pointer gap-2">
+              <Scale className="h-4 w-4 shrink-0" />
+              Licenses
             </a>
           </DropdownMenuItem>
           <DropdownMenuItem

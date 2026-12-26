@@ -363,5 +363,9 @@ if [ "$EXISTING" -eq 0 ]; then
   echo "Next:"
   echo "  1. Set your SMTP details in $ENV_FILE (email is required for signup and password reset)."
   echo "  2. Point your domain's DNS A/AAAA record at this host."
-  echo "  3. docker compose -f docker/docker-compose.prod.yml up -d --build (about half an hour the first time)"
+  if grep -q '^    build:' "$COMPOSE_FILE"; then
+    echo "  3. docker compose -f docker/docker-compose.prod.yml up -d --build (about half an hour the first time)"
+  else
+    echo "  3. docker compose -f docker/docker-compose.prod.yml up -d"
+  fi
 fi

@@ -67,6 +67,22 @@ describe('UserMenu', () => {
     expect(githubLink).toHaveAttribute('target', '_blank');
   });
 
+  test('shows the version it was built with, linked to the releases', () => {
+    const before = process.env.NEXT_PUBLIC_APP_VERSION;
+    process.env.NEXT_PUBLIC_APP_VERSION = '1.2.3';
+    render(<UserMenu profile={regularProfile} />);
+    process.env.NEXT_PUBLIC_APP_VERSION = before;
+    expect(screen.getByRole('link', { name: 'Version 1.2.3' })).toHaveAttribute(
+      'href',
+      'https://github.com/asciidocollab/asciidocollab/releases',
+    );
+  });
+
+  test('links to the licenses of the packages', () => {
+    render(<UserMenu profile={regularProfile} />);
+    expect(screen.getByRole('link', { name: 'Licenses' })).toHaveAttribute('href', '/THIRD-PARTY-NOTICES.txt');
+  });
+
   test('Log Out triggers logout and redirects', async () => {
     render(<UserMenu profile={regularProfile} />);
     fireEvent.click(screen.getByText(/log out/i));

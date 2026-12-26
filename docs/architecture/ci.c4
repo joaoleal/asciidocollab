@@ -123,7 +123,7 @@ model {
     docker = job 'Docker images' {
       style { icon tech:docker }
       summary 'The production images build and start.'
-      description 'Builds every production target (migrate, api, collab, git-worker, mcp and web), then starts the production stack and waits for every health check. Also checks that /mcp asks for a token, that a caller cannot choose the client address the API sees, and that the first user can export a PDF in a real browser. Everything else about behaviour is for end to end. It builds the PDF engine itself, as a server that builds its own images does, and keeps it in a cache of its own.'
+      description 'Builds every production target (migrate, api, collab, git-worker, mcp and web), then starts the production stack from the archive that a release publishes and waits for every health check. Also checks that /mcp asks for a token, that a caller cannot choose the client address the API sees, and that the first user can export a PDF in a real browser. Everything else about behaviour is for end to end. It builds the PDF engine itself, as a server that builds its own images does, and keeps it in a cache of its own.'
     }
     pdfWasm = job 'PDF engine build' {
       style { icon tech:ruby }

@@ -3,6 +3,8 @@ const path = require('path');
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The version that the account menu shows. Every package has the same one.
+  env: { NEXT_PUBLIC_APP_VERSION: require('./package.json').version },
   // Keep the dev server's build dir SEPARATE from the production build's.
   //
   // Both used to be `.next`: `next dev` keeps its Turbopack cache in `.next/dev` while `next build`
