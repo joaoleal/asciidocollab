@@ -82,7 +82,8 @@ images_step() {
   fi
 }
 
-builds_images() { compose config --no-interpolate | grep -q '^    build:'; }
+# Not `grep -q`, which stops reading at the first match: the pipe then fails under `pipefail`.
+builds_images() { compose config --no-interpolate | grep '^    build:' > /dev/null; }
 
 set_up_new_server() {
   create_settings
