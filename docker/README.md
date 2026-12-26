@@ -448,6 +448,10 @@ so. Then start them with `docker compose ... up -d` and don't restore again.
 
 Stop the old installation first: both would use the same address and email account.
 
+A backup doesn't hold compose files of your own. If you have some, such as the one of the
+[egress policy](git-worker-egress-policy.md), copy them with the files they mount, and set `COMPOSE_FILE` before the
+restore, as [Upgrading](#upgrading) shows. Without them the installation starts without your changes.
+
 ### Upgrading
 
 Read first what changed, in the
