@@ -38,8 +38,8 @@ with four weeks of history from Ana Rita and Peter.
 
 Ana Rita and Peter side by side on the same short page, each in a whole window with the app's header. Ana Rita types a
 sentence while Peter adds a box to the small diagram under it (Draft, Review, Publish) and colours two of them, and both
-previews update. Each scrolls their own preview at a different moment, so they read as two people. Every change is typed, lands in the middle of the preview, and one follows the other until the clip
-ends. No narration, no captions.
+previews update. Each scrolls their own preview at a different moment, so they read as two people. Every change is
+typed, lands in the middle of the preview, and one follows the other until the clip ends. No narration, no captions.
 
 ## 2. Writing (about 55 s)
 
