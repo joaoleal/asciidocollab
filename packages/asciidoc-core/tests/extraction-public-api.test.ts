@@ -5,7 +5,6 @@ import {
   attributeEntryLineRanges,
   resolveAttributeReferences,
   resolveAttributeScope,
-  resolveAttributeScopesAt,
   IncludedPartsCache,
   renderGatingAttributes,
   MAX_INCLUDED_EVENTS,
@@ -282,29 +281,29 @@ describe('resolveAttributeScope with missing content', () => {
   });
 });
 
-describe('resolveAttributeScopesAt', () => {
+describe('the attributes at positions of one file', () => {
   const content = ':imagesdir: images\n\nimage::a.png[]\n\n:imagesdir: other\n\nimage::b.png[]\n';
   const first = content.indexOf('image::a.png');
   const second = content.indexOf('image::b.png');
 
   test('gives each position the value defined above it, in the order the positions were asked', () => {
-    const [atSecond, atFirst] = resolveAttributeScopesAt(content, [second, first]);
+    const [atSecond, atFirst] = resolveRenderedAttributeScopesAt(content, [second, first], {});
     expect(atFirst.get('imagesdir')).toBe('images');
     expect(atSecond.get('imagesdir')).toBe('other');
   });
 
   test('starts from the seed, which a definition in the file replaces', () => {
-    const [atStart, atFirst] = resolveAttributeScopesAt(content, [0, first], new Map([['ImagesDir', 'project']]));
+    const [atStart, atFirst] = resolveRenderedAttributeScopesAt(content, [0, first], { inherited: new Map([['ImagesDir', 'project']]) });
     expect(atStart.get('imagesdir')).toBe('project');
     expect(atFirst.get('imagesdir')).toBe('images');
   });
 
   test('ignores a definition inside a verbatim block and an unset removes the value', () => {
     const text = '----\n:imagesdir: hidden\n----\n:imagesdir!:\nimage::a.png[]\n';
-    const [scope] = resolveAttributeScopesAt(text, [text.indexOf('image::')], new Map([['imagesdir', 'seeded']]));
+    const [scope] = resolveRenderedAttributeScopesAt(text, [text.indexOf('image::')], { inherited: new Map([['imagesdir', 'seeded']]) });
     expect(scope.has('imagesdir')).toBe(false);
     const verbatimOnly = '----\n:imagesdir: hidden\n----\nx\n';
-    const [kept] = resolveAttributeScopesAt(verbatimOnly, [verbatimOnly.indexOf('x')], new Map([['imagesdir', 'seeded']]));
+    const [kept] = resolveRenderedAttributeScopesAt(verbatimOnly, [verbatimOnly.indexOf('x')], { inherited: new Map([['imagesdir', 'seeded']]) });
     expect(kept.get('imagesdir')).toBe('seeded');
   });
 });

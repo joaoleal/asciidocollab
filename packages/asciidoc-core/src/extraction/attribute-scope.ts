@@ -7,7 +7,7 @@
  * (`@asciidocollab/domain`) and the editor (`apps/web`).
  */
 import type { ResolvedAttributeScope } from '../types';
-import { ATTR_REF_RE, ATTR_DEF_VALUE_RE } from './grammar';
+import { ATTR_REF_RE } from './grammar';
 import { verbatimRanges, isCommentStyle, isInRanges } from './text-ranges';
 import { documentOrderEvents, eventsBefore, applyAttributeEvent, applyOwnAttributes, ownAttributeFold, attributeEntryValueRanges, stripReservedAttributes, RESERVED_LEVELOFFSET, type RegionDecisions, type RegionWalk, type WalkEvent } from './document-order';
 import { includedLines } from './level-offset';
@@ -47,40 +47,12 @@ function inheritedAttributeSeed(arguments_: ProjectScopeArguments): { seed: Read
 }
 
 /**
- * Extract attribute name→value definitions (`:name: value`) from a file, in
- * document order, with names downcased (Asciidoctor treats them case-insensitively).
- * Unset definitions (`:name!:`) are skipped. Used to resolve `{attr}` references in
- * include/image targets; later definitions override earlier ones when merged.
- *
- * @param content - The file's full text.
- * @returns The ordered list of attribute definitions.
- */
-export function extractAttributeDefinitions(content: string): Array<{ name: string; value: string }> {
-  const definitions: Array<{ name: string; value: string }> = [];
-  for (const match of content.matchAll(ATTR_DEF_VALUE_RE)) {
-    // ATTR_DEF_VALUE_RE captures the raw line tail; trim surrounding spaces/tabs (only — a trailing
-    // `\r` from CRLF files is intentionally kept). Done with an index walk rather than
-    // `/^[ \t]+/`/`/[ \t]+$/` replaces: the trailing anchored trim is quadratic on all-whitespace
-    // input (ReDoS), whereas this is linear and behaviour-identical (a final `\r` blocks the
-    // trailing walk, so spaces before it and the `\r` are preserved, exactly as `$` did).
-    const raw = match[2];
-    let start = 0;
-    let end = raw.length;
-    while (start < end && (raw[start] === ' ' || raw[start] === '\t')) start++;
-    while (end > start && (raw[end - 1] === ' ' || raw[end - 1] === '\t')) end--;
-    definitions.push({ name: match[1].toLowerCase(), value: raw.slice(start, end) });
-  }
-  return definitions;
-}
-
-/**
  * The file's OWN net attribute scope (lowercase name → value) after applying every attribute event
  * in document order: `:name: value` entries, inline `{set:name:value}` assignments, prefix/suffix
  * unsets, soft-set defaults, and wrapped values — with nested `{ref}`s expanded against the values
  * defined so far (Asciidoctor's definition-time resolution).
  *
- * Unlike {@link extractAttributeDefinitions} (a `:name:`-only ordered list used for raw path
- * substitution), this is the authoritative own-file contribution for the symbol index's project-wide
+ * This is the authoritative own-file contribution for the symbol index's project-wide
  * `attributes` view and the own-part of `effectiveAttributes` — so a `{set:}`-defined attribute is
  * recognized in the editor exactly like a `:name:` entry. It reuses the SAME document-order
  * model as the include-graph inheritance walk, keeping a file's own definitions consistent with what
@@ -495,39 +467,6 @@ function attributeFolder(
   return { apply: folderFor([], includes.fileId, true).apply, complete: () => !unaffordable && !unaffordableInSkipped };
 }
 
-/**
- * The attribute scope in effect at each of several positions in one file, in a single document-order
- * pass. A position sees the `seed` (what the file inherits) plus every definition that starts before
- * it, so an `:imagesdir:` changed halfway through a file applies only to the macros below the change,
- * as Asciidoctor applies it.
- *
- * @param content - The file's full text.
- * @param positions - Character offsets into `content`, in any order.
- * @param seed - Attributes in effect before the file's first line (lowercase name → value).
- * @param includes - Reads the files this one includes, so a value an included file sets applies below
- *   its include; without it only the file's own lines count.
- * @returns One attribute map per position, in the order of `positions`.
- */
-export function resolveAttributeScopesAt(
-  content: string,
-  positions: readonly number[],
-  seed: ReadonlyMap<string, string> = new Map(),
-  includes?: IncludedFileReader,
-): Array<ReadonlyMap<string, string>> {
-  return scopesAt(content, positions, seed, includes, new Set());
-}
-
-/** {@link resolveAttributeScopesAt}, starting with the names the file's includers unset. */
-function scopesAt(
-  content: string,
-  positions: readonly number[],
-  seed: ReadonlyMap<string, string>,
-  includes: IncludedFileReader | undefined,
-  unsets: Set<string>,
-): Array<ReadonlyMap<string, string>> {
-  return positionsAt(content, positions, seed, includes, unsets).map(({ scope }) => scope);
-}
-
 /** {@link attributeFolder}, also deciding the file's own regions, so a position knows whether it is shown. */
 function regionWalk(attributes: Map<string, string>, includes: IncludedFileReader | undefined, unsets: Set<string>): RegionWalk & AttributeFold {
   const fold = attributeFolder(attributes, includes, unsets);
@@ -541,7 +480,12 @@ function regionWalk(attributes: Map<string, string>, includes: IncludedFileReade
   return { apply, isActive: () => regions.isActive(), complete: fold.complete };
 }
 
-/** {@link scopesAt}, also telling whether the render shows each position. */
+/**
+ * The attribute scope in effect at each of several positions in one file, in a single document-order
+ * pass, and whether the render shows each. A position sees the `seed` (what the file inherits) plus every
+ * definition that starts before it, so an `:imagesdir:` changed halfway through a file applies only to the
+ * macros below the change, as Asciidoctor applies it.
+ */
 function positionsAt(
   content: string,
   positions: readonly number[],
@@ -602,8 +546,7 @@ export function resolveRenderedAttributeScopesAt(
   positions: readonly number[],
   start: DocumentStartAttributes,
 ): Array<ReadonlyMap<string, string>> {
-  const { seed, unsets } = documentStart(start);
-  return scopesAt(content, positions, seed, start.includes, unsets);
+  return resolveRenderedPositionsAt(content, positions, start).map(({ scope }) => scope);
 }
 
 /** The attributes a position is rendered with, and whether the render shows it at all. */

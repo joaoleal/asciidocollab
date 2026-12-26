@@ -40,12 +40,10 @@ export {
 export { applyLineAttributes, attributeEntryLineRanges } from './document-order';
 export { extractReferences, extractSymbols, resolveReference, definitionSymbols } from './references';
 export {
-  extractAttributeDefinitions,
   extractOwnAttributes,
   conditionalAttributePositions,
   resolveAttributeReferences,
   resolveAttributeScope,
-  resolveAttributeScopesAt,
   resolveRenderedAttributeScopesAt,
   resolveRenderedPositionsAt,
   withoutSkippedBlocks,

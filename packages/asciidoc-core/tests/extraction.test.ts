@@ -3,7 +3,6 @@ import {
   IncludedPartsCache,
   extractReferences,
   extractSymbols,
-  extractAttributeDefinitions,
   extractOwnAttributes,
   resolveReference,
   buildIncludeGraph,
@@ -158,16 +157,6 @@ describe('extractSymbols', () => {
     expect(named).not.toContain('anchor:fake-anchor');
     expect(named).not.toContain('attribute:fakeattr');
     expect(named).not.toContain('anchor:commentanchor');
-  });
-});
-
-describe('extractAttributeDefinitions', () => {
-  test('captures name→value pairs, downcased, skipping unset definitions', () => {
-    const defs = extractAttributeDefinitions(':PartsDir: shared/parts\n:empty:\n:draft!:\nbody\n');
-    expect(defs).toEqual([
-      { name: 'partsdir', value: 'shared/parts' },
-      { name: 'empty', value: '' },
-    ]);
   });
 });
 

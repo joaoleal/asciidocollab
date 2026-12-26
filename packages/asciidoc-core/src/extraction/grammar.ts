@@ -30,15 +30,10 @@ export function anchorId(match: RegExpMatchArray): string | undefined {
 }
 // The name an attribute entry starts with; group 2 marks an unset.
 export const ATTR_DEF_RE = /^:([A-Za-z0-9][\w-]*)(!?):/;
-// Attribute definition WITH its value: `:name: value` (an unset `:name!:` does not match). Group 2
-// captures the raw remainder of the line; the caller trims surrounding spaces/tabs. Capturing the
-// whole tail (rather than a `[ \t]*(value)[ \t]*$` sandwich) keeps matching linear — the two
-// whitespace runs around an optional value are a polynomial-ReDoS shape flagged by CodeQL.
-export const ATTR_DEF_VALUE_RE = /^:([A-Za-z0-9][\w-]*):(.*)$/gm;
 // A single attribute-entry LINE (anchored, not global): a set `:name: value`, a prefix unset
 // `:!name:`, or a suffix unset `:name!:`. Group 1/3 = name (set / suffix-unset), group 2 = value,
 // group 4 = prefix-unset name. Used by the line-scanning event builder so wrapping continuation
-// (a trailing `\`) and unset can be handled, which the global value regex cannot express.
+// (a trailing `\`) and unset can be handled.
 export const ATTR_ENTRY_LINE_RE = /^:([A-Za-z0-9][\w-]*):[ \t]*([^ \t\n][^\n]*|)$|^:!([A-Za-z0-9][\w-]*):[ \t]*$|^:([A-Za-z0-9][\w-]*)!:[ \t]*$/;
 // Inline attribute assignment in body text: `{set:name:value}` (set) or `{set:name!}` (unset).
 export const INLINE_SET_RE = /\{set:([A-Za-z0-9][\w-]*)(?:!|:([^{}]*))\}/g;
