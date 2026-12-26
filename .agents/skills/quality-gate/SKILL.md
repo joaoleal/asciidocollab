@@ -45,7 +45,7 @@ it is in CI.
 free, Jobs 2-4 run side by side, otherwise in turn. `TEST_WORKERS=<n>` sets the count by hand, `PLAYWRIGHT_WORKERS=<n>`
 the e2e one (at most three otherwise). A test that puts a limit on elapsed time goes in
 `scripts/ci/timing-tests.json`, which runs alone; Job 1 fails when one is missing there. CI spreads the unit groups
-over three runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
+over four runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
 wait for the unit tests before it starts e2e.
 
 **Directive — "run all quality gates" / "run the quality gates" ALWAYS includes Job 4 (the security scan above).**
