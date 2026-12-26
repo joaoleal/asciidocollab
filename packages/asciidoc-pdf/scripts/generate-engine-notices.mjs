@@ -43,7 +43,7 @@ const DATA_WITH_OWN_TERMS = {
     file: 'data/list.txt',
     says: 'Mozilla Public',
     terms: 'The Public Suffix List, under the Mozilla Public License 2.0. Source: https://publicsuffix.org/list/',
-    license: '../../apps/web/third-party/dictionaries/MPL-2.0.txt',
+    license: 'vendor/publicsuffix/MPL-2.0.txt',
   },
 };
 
@@ -69,8 +69,17 @@ function licenseFiles(gem) {
     .filter((entry) => entry.isFile())
     .map((entry) => relative(gem, join(entry.parentPath, entry.name)).split('\\').join('/'))
     .filter((path) => /^(?:mit-)?(?:licen[cs]e|copying|bsdl$|notice|about-|gplv\d$|mustread)/i.test(basename(path)))
-    .filter((path) => !/^(?:spec|test|lib)\//.test(path))
+    .filter((path) => !/^(?:spec|test)\/|\.rb$/.test(path))
     .toSorted(byCodeUnit);
+}
+
+/** Fonts of a gem that no license file covers: none in the font's folder or in one above it, the gem's own aside. */
+function fontsWithoutLicense(gem, files) {
+  const covered = files.map((file) => dirname(file)).filter((folder) => folder !== '.');
+  return readdirSync(gem, { recursive: true })
+    .map((path) => path.split('\\').join('/'))
+    .filter((path) => /\.(?:ttf|ttc|otf|woff2?|pf[ab]|afm)$/i.test(path))
+    .filter((path) => !covered.some((folder) => path.startsWith(`${folder}/`)));
 }
 
 /**
@@ -139,7 +148,10 @@ https://github.com/asciidocollab/asciidocollab.`,
       continue;
     }
     const parts = files.map((file) => [file, readGemFile(join(directory, file))]);
-    if (Object.hasOwn(EXTRA_LICENSES, name)) {
+    const [covered] = Object.hasOwn(EXTRA_LICENSES, name) ? EXTRA_LICENSES[name] : [];
+    const unlicensed = fontsWithoutLicense(directory, files).filter((font) => font !== covered);
+    if (unlicensed.length > 0) throw new Error(`${gem} has fonts without a license: ${unlicensed.join(', ')}.`);
+    if (covered !== undefined) {
       const [font, license] = EXTRA_LICENSES[name];
       if (!existsSync(join(directory, font))) throw new Error(`${gem} no longer has ${font}. Update EXTRA_LICENSES.`);
       parts.push([font, read(join(PACKAGE_ROOT, license))]);

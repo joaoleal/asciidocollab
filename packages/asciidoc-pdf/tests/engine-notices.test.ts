@@ -27,6 +27,11 @@ describe('the notices of what is compiled into the engine', () => {
     expect(notices).toContain('Mozilla Public License Version 2.0');
   });
 
+  test('need not name what is only in the tests and examples of the gems, because the build removes those', () => {
+    const script = readFileSync(path.join(PACKAGE, 'ruby/build-wasm.sh'), 'utf8');
+    expect(script).toContain('/gems/*/{spec,test,examples}');
+  });
+
   test('have no hyphenation patterns without a permission to distribute them', () => {
     expect(notices).not.toMatch(/\nHyphenation patterns, no\d?\.rb\n/);
   });

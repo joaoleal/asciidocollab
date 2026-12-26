@@ -288,6 +288,14 @@ function compiledIntoNext() {
   return [...groups].map(([text, names]) => `--- ${names.join(', ')}\n\n${text}`).join('\n\n');
 }
 
+/** The licenses in the folders of a package, for software it holds a copy of. Next.js has a section of its own. */
+function textsInFolders({ name, directory }) {
+  if (name === 'next') return [];
+  const folders = globSync('**/*/', { cwd: directory, exclude: ['**/node_modules/**', '**/test/**', '**/.*/**'] }).toSorted();
+  const own = new Set(licenseTexts(directory));
+  return [...new Set(folders.flatMap((folder) => licenseTexts(resolve(directory, folder))))].filter((text) => !own.has(text));
+}
+
 /** A name without case, accents and spacing, to compare two spellings of it. */
 const comparable = (text) => text.normalize('NFD').replaceAll(/[^\p{L}\d]/gu, '').toLowerCase();
 
@@ -312,7 +320,7 @@ function copyrightHolders(shipped) {
 const groups = new Map();
 for (const shipped of packages) {
   const review = reviewOf(shipped.name);
-  const texts = licenseTexts(shipped.directory);
+  const texts = [...licenseTexts(shipped.directory), ...textsInFolders(shipped)];
   // A dictionary's texts are beside it, in dictionaries/.
   const body = shipped.name.startsWith('dictionary-') ? '' : texts.join('\n\n');
   const terms = review?.terms ?? '';

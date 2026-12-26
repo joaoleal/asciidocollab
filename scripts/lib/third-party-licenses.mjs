@@ -173,3 +173,16 @@ export function licenseTexts(directory) {
     .toSorted()
     .map((name) => readFileSync(join(directory, name), 'utf8').replaceAll('\r\n', '\n').replace(/^\s*\n|\s+$/g, ''));
 }
+
+/**
+ * Whether a package brings the text of its license: in a file of its own, or in its README.
+ *
+ * @param {string} directory - The installed package.
+ * @returns {boolean} False when somebody has to add the text.
+ */
+export function statesItsLicense(directory) {
+  if (licenseTexts(directory).length > 0) return true;
+  return readdirSync(directory)
+    .filter((name) => /^readme/i.test(name))
+    .some((name) => /permission is hereby granted|permission to use, copy, modify/i.test(readFileSync(join(directory, name), 'utf8')));
+}

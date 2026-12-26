@@ -25,6 +25,7 @@ describe('the check of the licenses that ship', () => {
 
   function install(name: string, manifest: Manifest) {
     write(`node_modules/${name}`, { name, ...manifest });
+    writeFileSync(path.join(root, 'node_modules', name, 'LICENSE'), 'The terms.');
   }
 
   function run() {
@@ -33,7 +34,7 @@ describe('the check of the licenses that ship', () => {
 
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'licenses-'));
-    for (const file of ['scripts/ci/licenses.mjs', 'scripts/lib/third-party-licenses.mjs']) {
+    for (const file of ['scripts/ci/licenses.mjs', 'scripts/lib/third-party-licenses.mjs', 'docker/THIRD-PARTY-NOTICES.txt']) {
       mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
       copyFileSync(path.join(REPO, file), path.join(root, file));
     }
@@ -89,6 +90,7 @@ describe('the check of the licenses that ship', () => {
     apiDependsOn({ dependencies: { client: '1' } });
     const store = 'node_modules/.pnpm';
     write(`${store}/client@1.0.0/node_modules/client`, { name: 'client', license: 'MIT', peerDependencies: { cli: '1' } });
+    writeFileSync(path.join(root, store, 'client@1.0.0/node_modules/client/LICENSE'), 'The terms.');
     write(`${store}/node_modules/cli`, { name: 'cli', license: 'AGPL-3.0' });
     symlinkSync(path.join(root, store, 'client@1.0.0/node_modules/client'), path.join(root, 'node_modules/client'));
     expect(run().status).toBe(0);
@@ -100,6 +102,17 @@ describe('the check of the licenses that ship', () => {
     expect(run().status).toBe(0);
     install('citeproc', { license: 'AGPL-3.0' });
     expect(run().stderr).toContain('it was reviewed under CPAL-1.0 OR AGPL-1.0');
+  });
+
+  test('refuses a package that comes without the text of its license, unless our notices have it', () => {
+    apiDependsOn({ dependencies: { bare: '1' } });
+    write('node_modules/bare', { name: 'bare', license: 'MIT' });
+    expect(run().stderr).toContain('bare@1.0.0 has no license text');
+    writeFileSync(path.join(root, 'node_modules/bare/README.md'), 'Permission is hereby granted, free of charge');
+    expect(run().status).toBe(0);
+    rmSync(path.join(root, 'node_modules/bare/README.md'));
+    writeFileSync(path.join(root, 'docker/THIRD-PARTY-NOTICES.txt'), '  bare   Copyright (c) Somebody');
+    expect(run().status).toBe(0);
   });
 
   test('fails when a dependency is not installed, unless it is optional', () => {

@@ -126,7 +126,12 @@ done
 # Norwegian has no permission either, and the gem cannot load it: it asks for an alias named "NO NOR".
 rm -f "${hyphen_languages:?}"/{,1.8/,1.9/}no{,1,2}.rb
 
-# ── 2b. Drop the host CRuby headers so the wasm compile below uses the wasm headers ───────────────
+# ── 2b. Drop the tests and examples of the gems ───────────────────────────────────────────────────
+# The engine never loads them, and they bring files with terms of their own, such as a font.
+echo "==> Removing the tests and examples of the gems"
+rm -rf "${GEM_VENDOR_DIR:?}"/ruby/*/gems/*/{spec,test,examples}
+
+# ── 2c. Drop the host CRuby headers so the wasm compile below uses the wasm headers ───────────────
 # LOAD-BEARING (verified by experiment) — do not drop. The js host bridge is the one gem with a C
 # extension, and it is compiled TWICE against different Ruby headers: for the host during the
 # `bundle install` above (Bundler compiles native extensions as it vendors, and mkmf needs the host
