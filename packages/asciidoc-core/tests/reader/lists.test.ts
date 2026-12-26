@@ -82,6 +82,24 @@ describe('lists', () => {
   it('leave their own text alone when it is empty', () => {
     expect(kindsOf('*\n\n* {empty}\n+\nx')).toEqual(['text', 'blank', 'item', 'joint', 'text']);
   });
+
+  it('take every other `+` in a row for text', () => {
+    expect(kindsOf('* a\n+\n+\n+\nb')).toEqual(['item', 'joint', 'text', 'joint', 'text']);
+    expect(shownTextsOf('* a\n+\n+\n+\nb')).toEqual(['a', '+', 'b']);
+  });
+
+  it('hold one of another kind below a blank line', () => {
+    expect(kindsOf('* a\n\n. b\n\nc')).toEqual(['item', 'blank', 'item', 'blank', 'text']);
+  });
+
+  it('wait below a blank line for the text of a term in them', () => {
+    expect(kindsOf('* a\nb::\n\n  c')).toEqual(['item', 'term', 'blank', 'text']);
+    expect(kindsOf('* a\nb::\n\nc\n* d')).toEqual(['item', 'term', 'blank', 'text', 'item']);
+  });
+
+  it('end in blank lines with nothing but a region that is left out below it', () => {
+    expect(kindsOf('* a\n\n\nifdef::x[]\nb\nendif::[]')).toEqual(['item', 'blank', 'blank', 'directive', 'skipped', 'directive']);
+  });
 });
 
 describe('description lists', () => {

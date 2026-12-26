@@ -84,4 +84,15 @@ describe('places', () => {
     const title = read(text).markup.flatMap(({ lines }) => lines).find((line) => line.text === 'Long title of a chapter');
     expect(text.slice(title?.place.from, title?.place.to)).toBe('[title="{n}"]');
   });
+
+  it.each([['|===\n|a \\| b \\|* c \\| d\n|===', 'a | b |* c | d'], ['|===\na|\n!===\n!a \\| b \\! c \\| d\n!===\n|===', 'a | b ! c | d']])('stand behind the backslashes a cell leaves out: %j', (text, cell) => {
+    const line = read(text).markup[0]?.lines[0];
+    expect(line?.text).toBe(cell);
+    expect(['b', 'c', 'd'].map((letter) => line && placeIn(line, line.text.indexOf(letter), line.text.indexOf(letter) + 1)).map((place) => text.slice(place?.from, place?.to))).toEqual(['b', 'c', 'd']);
+  });
+
+  it('say how often the file was included before', () => {
+    const { markup } = read('include::a.adoc[]\n\ninclude::a.adoc[]', { files: { 'a.adoc': '.T\n* a' } });
+    expect(markup.map(({ lines }) => [lines[0]?.text, lines[0]?.place.repeat])).toEqual([['T', undefined], ['a', undefined], ['T', 1], ['a', 1]]);
+  });
 });

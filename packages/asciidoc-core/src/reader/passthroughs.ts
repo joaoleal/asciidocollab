@@ -74,7 +74,7 @@ function markedIn(text: string, isCompatible: boolean): Finder {
     if (to === -1) unclosed.set(mark, from);
     return to;
   };
-  return ({ index, 1: before, 2: list, 3: slashes = '', 4: marks, 5: slash, 6: steps }, end) => {
+  return ({ index, 1: before, 2: list, 3: slashes, 4: marks, 5: slash, 6: steps }, end) => {
     if (marks === undefined) {
       const to = closeOf(']', end);
       if (to === -1) return null;
@@ -102,7 +102,7 @@ function markedIn(text: string, isCompatible: boolean): Finder {
 function closingMarks(text: string, mark: string, notBehind: RegExp): (from: number) => number | undefined {
   let at = -1;
   let asked = 0;
-  const isClosing = (index: number): boolean => INKED.test(text[index - 1] ?? ' ') && !notBehind.test(text[index + 1] ?? '\n');
+  const isClosing = (index: number): boolean => INKED.test(text[index - 1]) && !notBehind.test(text[index + 1] ?? '\n');
   return (from) => {
     if (at < from || from < asked) {
       asked = from;
@@ -117,11 +117,12 @@ function closingMarks(text: string, mark: string, notBehind: RegExp): (from: num
 /** Finds the passthroughs between single marks. */
 function singleIn(text: string, isCompatible: boolean): Finder {
   const notBehind = new RegExp(isCompatible ? `[${WORD}\`]` : `[${WORD}]`, 'u');
-  const closing = new Map(['+', '`'].map((mark) => [mark, closingMarks(text, mark, notBehind)]));
+  const closingPlus = closingMarks(text, '+', notBehind);
+  const closingBacktick = closingMarks(text, '`', notBehind);
   return ({ index, 1: before, 2: list, 3: slash, 4: escaped, 5: oldList }, end) => {
-    const mark = text[end - 1] ?? '';
+    const mark = text[end - 1];
     const first = text[end] ?? ' ';
-    const to = INKED.test(first) && !(isCompatible && first === '`') ? closing.get(mark)?.(end + 1) : undefined;
+    const to = INKED.test(first) && !(isCompatible && first === '`') ? (mark === '+' ? closingPlus : closingBacktick)(end + 1) : undefined;
     if (to === undefined) return null;
     const written = list ?? oldList;
     const listFrom = end - 1 - (slash ? 1 : 0) - (written === undefined ? 0 : written.length + 2);
@@ -162,7 +163,7 @@ function* outside([start, end]: Range, others: readonly Range[]): Generator<Rang
 function standIn(text: string, { at, listFrom }: { readonly at: number; readonly listFrom: number }, copied: number): string {
   const before = text[listFrom - 1] ?? '\n';
   if (listFrom > copied && !'+`$'.includes(before)) return before;
-  const behind = text[at + 1] ?? '';
+  const behind = text[at + 1];
   return listFrom === at && /[a-z]/.test(behind) ? behind : TAKEN;
 }
 
@@ -261,7 +262,7 @@ export function rangeAt(ranges: readonly Range[], at: number): number {
   let high = ranges.length;
   while (low < high) {
     const middle = (low + high) >> 1;
-    if ((ranges[middle]?.[1] ?? 0) <= at) low = middle + 1;
+    if (ranges[middle][1] <= at) low = middle + 1;
     else high = middle;
   }
   return at >= (ranges[low]?.[0] ?? Infinity) ? low : -1;

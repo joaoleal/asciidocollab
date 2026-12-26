@@ -1,7 +1,7 @@
 import { isAsciiDocument } from '../extraction/include-selectors';
 import type { ConditionAnswers } from './conditions';
 import { directiveOf } from './line-grammar';
-import { keyOf, MAX_LINES_READ, readEveryRegion, readsLine, readWith, unsureLines, type Reading, type ReadOptions } from './read-structure';
+import { keyOf, kindsIn, MAX_LINES_READ, readEveryRegion, readsLine, readWith, unsureLines, type Reading, type ReadOptions } from './read-structure';
 import { linesOf } from './source-line';
 import { MatchedFences, type Culprit } from './matched-fences';
 import type { FencedBlock, LineKind, Place, ReadRegion } from './structure';
@@ -27,18 +27,18 @@ const LEFT_OUT: ReadonlySet<LineKind> = new Set(['directive', 'include', 'skippe
 const withBlanks = (text: string): string => text.replaceAll(/[^\r\n]/g, ' ');
 
 /** A file with blanks in the place of what a reading leaves out of it, so that all else stands where it did. */
-function linesTaken(content: string, kinds: readonly LineKind[] = []): string {
+function linesTaken(content: string, kinds: readonly LineKind[]): string {
   const lines = linesOf(content, '');
   const texts = lines.map(({ text: line, from, number }, index) => {
     const text = content.slice(from, lines[index + 1]?.from);
-    if (LEFT_OUT.has(kinds[number - 1] ?? 'unread')) return withBlanks(text);
+    if (LEFT_OUT.has(kinds[number - 1])) return withBlanks(text);
     const directive = directiveOf(line);
     if (directive === null || directive.isEscaped || directive.name === 'include' || directive.text === '') return text;
     // The text of a condition that is met gets a line of its own, for which there is room in front of it.
     const end = directive.start + directive.text.length;
     return `${' '.repeat(directive.start - 1)}\n${directive.text}${withBlanks(text.slice(end))}`;
   });
-  return content.slice(0, lines[0]?.from) + texts.join('');
+  return content.slice(0, lines[0].from) + texts.join('');
 }
 
 /** Reads a document with other answers to its conditions, to see whether they close what one reading leaves open. */
@@ -48,7 +48,7 @@ class OtherReadings {
   private readonly openings: ReadonlyArray<{ readonly reading: Reading; readonly offsets: ReadonlySet<string> }>;
   private readonly linesWith = new Map<string, readonly number[]>();
   private readonly alone = new Map<string, Reading>();
-  private readonly included = new Map<string, MatchedFences | null>();
+  private readonly fencesOf = new Map<string, MatchedFences | null>();
   private readonly openInRegions = new Map<string, readonly number[]>();
   private linesRead = 0;
 
@@ -56,10 +56,11 @@ class OtherReadings {
    * Starts with what was read already.
    *
    * @param options - What the document is read with.
-   * @param contents - The texts of its files.
+   * @param content - Its text.
+   * @param included - The texts of the files it includes.
    * @param readings - Those that together see its regions.
    */
-  constructor(private readonly options: ReadOptions, private readonly contents: ReadonlyMap<string, string>, private readonly readings: readonly Reading[]) {
+  constructor(private readonly options: ReadOptions, private readonly content: string, private readonly included: ReadonlyMap<string, string>, private readonly readings: readonly Reading[]) {
     this.known = new Map(readings.map((reading) => [keyOf(reading.answers), reading]));
     this.openings = readings.map((reading) => ({ reading, offsets: new Set(reading.blocks.map(({ opening }) => offsetKeyOf(opening))) }));
   }
@@ -96,11 +97,11 @@ class OtherReadings {
    * @returns Null for the document, and for a file that leaves a block open.
    */
   fencesAlone(file: string): MatchedFences | null {
-    const known = this.included.get(file);
+    const known = this.fencesOf.get(file);
     if (known !== undefined) return known;
-    const reading = file === this.options.file ? null : this.readAlone(file);
+    const reading = file === this.options.file ? null : this.readAlone(file, this.readings[0]);
     const fences = reading === null || openIn(reading).length > 0 ? null : new MatchedFences(reading);
-    this.included.set(file, fences);
+    this.fencesOf.set(file, fences);
     return fences;
   }
 
@@ -117,16 +118,20 @@ class OtherReadings {
     if (openIn(own).length > 0 || !own.blocks.some(({ closing }) => closing?.from === opening.from)) return false;
     const [render] = this.readings;
     // One that the render reads as well has a fence too many because the document has the other one.
-    const isNew = (included: string): boolean => reading === render || render?.lines.has(included) === false;
+    const isNew = (included: string): boolean => reading === render || !render.lines.has(included);
     const documents = new Set(reading.events.flatMap((event) => (event.type === 'include' && event.file !== null && isAsciiDocument(event.target) && isNew(event.file) ? [event.file] : [])));
     return [...documents].some((file) => openIn(this.readAlone(file, reading)).length > 0);
   }
 
-  private readAlone(file: string, reading = this.readings[0]): Reading {
-    const key = `${file}\t${keyOf(reading?.answers ?? new Map())}`;
-    const alone = this.alone.get(key) ?? readWith(new Map(), linesTaken(this.contents.get(file) ?? '', reading?.lines.get(file)), { ...this.options, file });
+  private readAlone(file: string, reading: Reading): Reading {
+    const key = `${file}\t${keyOf(reading.answers)}`;
+    const alone = this.alone.get(key) ?? readWith(new Map(), linesTaken(this.contentOf(file), kindsIn(reading, file)), { ...this.options, file });
     this.alone.set(key, alone);
     return alone;
+  }
+
+  private contentOf(file: string): string {
+    return this.included.get(file) ?? this.content;
   }
 
   private read(answers: ConditionAnswers): Reading | null {
@@ -134,7 +139,7 @@ class OtherReadings {
     let reading = this.known.get(key);
     if (reading !== undefined) return reading;
     if (this.linesRead > MAX_LINES_READ) return null;
-    reading = readWith(answers, this.contents.get(this.options.file) ?? '', this.options);
+    reading = readWith(answers, this.content, this.options);
     this.linesRead += reading.lineCount;
     this.known.set(key, reading);
     return reading;
@@ -173,7 +178,7 @@ class OtherReadings {
     const key = `${file}\t${from}\t${keyOf(answers)}`;
     const known = this.openInRegions.get(key);
     if (known !== undefined) return known;
-    const content = this.contents.get(file) ?? '';
+    const content = this.contentOf(file);
     // The text of a condition stands between its brackets.
     const start = end.from === from ? content.indexOf('[', from) + 1 : to;
     const text = content.slice(start, end.from === from ? to - 1 : end.from);
@@ -194,7 +199,7 @@ class OtherReadings {
   /** The numbers of the lines of a file that a text stands in. */
   private linesOf(file: string, text: string): readonly number[] {
     const key = `${text}\t${file}`;
-    const lines = this.linesWith.get(key) ?? linesOf(this.contents.get(file) ?? '', file).flatMap((line) => (line.text.includes(text) ? [line.number] : []));
+    const lines = this.linesWith.get(key) ?? linesOf(this.contentOf(file), file).flatMap((line) => (line.text.includes(text) ? [line.number] : []));
     this.linesWith.set(key, lines);
     return lines;
   }
@@ -212,25 +217,24 @@ class OtherReadings {
  */
 export function unclosedBlocks(content: string, options: ReadOptions): readonly Place[] {
   const { file, resolveInclude = () => 'unavailable' as const } = options;
-  const contents = new Map([[file, content]]);
+  const included = new Map<string, string>();
   const watched: ReadOptions = {
     ...options,
     resolveInclude: (target, from, open) => {
       const answer = resolveInclude(target, from, open);
-      if (typeof answer === 'object') contents.set(answer.file, answer.content);
+      if (typeof answer === 'object') included.set(answer.file, answer.content);
       return answer;
     },
   };
   const { readings } = readEveryRegion(content, watched);
   const [render] = readings;
-  if (render === undefined) return [];
   const unsure = new Set(unsureLines(render, file));
   const certain = openIn(render).filter(({ opening }) => opening.file !== file || !unsure.has(opening.line));
-  const others = new OtherReadings(watched, contents, readings);
+  const others = new OtherReadings(watched, content, included, readings);
   const inRender = new MatchedFences(render);
   const found = new Map<number, Place>();
   for (const block of certain) {
-    const place = block.opening.file === file ? block.opening : inRender.causeAbove(block, (included) => others.fencesAlone(included))?.place;
+    const place = block.opening.file === file ? block.opening : inRender.causeAbove(block, (name) => others.fencesAlone(name))?.place;
     if (place?.file === file && !unsure.has(place.line) && !others.isLeftOver(place, render)) found.set(place.line, place);
   }
   for (const [index, reading] of readings.entries()) {

@@ -3,9 +3,9 @@ import { BlockAttributes } from './block-attributes';
 import type { DocumentAttributes } from './document-attributes';
 import { HeaderReader } from './header-reader';
 import { Introductions } from './introductions';
-import { ALL_LISTS, blockMacroOf, fenceOf, isAnyItem, isAttributeLine, isBreak, isIndented, itemOf, siblingItem, titleOf, type BlockMacro, type Fence, type ItemLine, type ListType, type TitleLine } from './line-grammar';
+import { ALL_LISTS, blockMacroOf, fenceOf, isAnyItem, isAttributeLine, isBreak, isIndented, itemOf, siblingItem, titleOf, type BlockMacro, type Fence, type ItemLine, type ListType } from './line-grammar';
 import { LineList, LineReader, type LineLimit, type LineSource, type TakenLines } from './line-reader';
-import { LinesAboveReader, type DocumentContext } from './lines-above';
+import { LinesAboveReader, type TitleAhead, type DocumentContext } from './lines-above';
 import { takeItemLines } from './list-item-lines';
 import { Preprocessor, type PreprocessorContext } from './preprocessor';
 import { isBlank, partOf, type SourceLine } from './source-line';
@@ -112,17 +112,21 @@ export class BlockReader {
   /** Reads the sections and the blocks in them (`Parser.nextSection`), whose nesting nothing here depends on. */
   private readBody(reader: LineReader, start: BlockAttributes): void {
     let above = start;
-    while (reader.skipBlankLines() !== null && this.linesAbove.read(reader, above)) {
+    reader.skipBlankLines();
+    for (let next = this.linesAbove.read(reader, above); next !== undefined; next = this.linesAbove.read(reader, above)) {
       const title = this.linesAbove.titleAhead(reader, above);
       if (title !== null) {
         above = this.readSectionTitle(reader, title, above);
+        reader.skipBlankLines();
         continue;
       }
-      const isOpen = fenceOf(reader.peek()?.text ?? '')?.context === 'open' && (above.style === null || above.style === 'open');
+      const isOpen = fenceOf(next.text)?.context === 'open' && (above.style === null || above.style === 'open');
       this.introductions.startBlock(above.style);
-      if (this.readBlock(reader, above, ANYWHERE, true) === null) continue;
-      this.introductions.endBlock(above.style, isOpen);
-      above = new BlockAttributes();
+      if (this.readBlock(reader, above, ANYWHERE, next) !== null) {
+        this.introductions.endBlock(above.style, isOpen);
+        above = new BlockAttributes();
+      }
+      reader.skipBlankLines();
     }
     this.keepWaiting(above);
   }
@@ -134,9 +138,9 @@ export class BlockReader {
   }
 
   /** Reads the title of a section (`Parser.initializeSection`). A block title above it goes to the block below it. */
-  private readSectionTitle(reader: LineReader, title: TitleLine, above: BlockAttributes): BlockAttributes {
+  private readSectionTitle(reader: LineReader, title: TitleAhead, above: BlockAttributes): BlockAttributes {
     const { attributes } = this.context;
-    const isSpecial = attributes.doctype === 'book' && Boolean(above.style) && above.style !== 'abstract' && !/^sect\d$/.test(above.style ?? '');
+    const isSpecial = attributes.doctype === 'book' && !/^(?:abstract|sect\d)?$/.test(above.style ?? '');
     const level = Math.max(isSpecial ? 1 : 0, title.level + attributes.levelOffset);
     this.introductions.startSection(level);
     this.startBlock(above, { title: 'below' });
@@ -169,25 +173,25 @@ export class BlockReader {
    * @param reader - Stands above it, or above the blank lines before it.
    * @param above - What stands above the block. A comment empties it, as what it says is for no block.
    * @param position - Where the block stands.
-   * @param isAboveRead - Whether the lines above it are read already.
+   * @param next - Its first line, where those above it are read already.
    * @returns What was read, or null for a comment, a dropped macro or the end of the text.
    */
-  private readBlock(reader: LineReader, above: BlockAttributes, position = ANYWHERE, isAboveRead = false): ReadBlock {
-    const read = this.readUntitled(reader, above, position, isAboveRead);
+  private readBlock(reader: LineReader, above: BlockAttributes, position = ANYWHERE, next?: SourceLine): ReadBlock {
+    const read = this.readUntitled(reader, above, position, next);
     if (read !== null && above.title !== null) this.context.attributes.carryOut([above.title]);
     return read;
   }
 
-  private readUntitled(reader: LineReader, above: BlockAttributes, position: BlockPosition, isAboveRead: boolean): ReadBlock {
+  private readUntitled(reader: LineReader, above: BlockAttributes, position: BlockPosition, next?: SourceLine): ReadBlock {
     const skipped = reader.skipBlankLines();
     if (skipped === null) return null;
     const isTextOnly = position.isTextOnly && skipped.length === 0;
-    if (!isAboveRead && !this.linesAbove.read(reader, above, isTextOnly)) {
+    const line = next ?? this.linesAbove.read(reader, above, isTextOnly);
+    if (line === undefined) {
       if (this.context.recorder.hasUnknown) this.startBlock(above);
       return null;
     }
-    const line = reader.take();
-    if (line === undefined) return null;
+    reader.take();
     const fence = fenceOf(line.text);
     if (fence !== null) return this.readFenced(reader, line, fence, above);
     const { style } = above;
@@ -200,7 +204,7 @@ export class BlockReader {
     const item = itemOf(line.text, ALL_LISTS);
     if (item !== null) {
       this.startBlock(above);
-      this.readList(reader, item);
+      this.readList(reader, line, item);
       return 'other';
     }
     if (this.readsDiscreteTitle(reader, line, above)) return 'other';
@@ -225,7 +229,7 @@ export class BlockReader {
     const { attributes, recorder } = this.context;
     recorder.mark(line, 'macro');
     above.addMacroList(line, macro.start, line.text.slice(macro.start, -1), attributes);
-    if (macro.target.includes('{') && attributes.substitute(macro.target) === null) {
+    if (macro.target.includes('{') && attributes.substituteOrDrop(macro.target) === null) {
       above.clear();
       return null;
     }
@@ -242,7 +246,7 @@ export class BlockReader {
     if (title === null) return false;
     this.startBlock(above, { title: 'hidden' });
     above.title = null;
-    this.linesAbove.readTitle(reader, title, above, 'discrete', Math.max(0, title.level + this.context.attributes.levelOffset));
+    this.linesAbove.readTitle(reader, { ...title, line }, above, 'discrete', Math.max(0, title.level + this.context.attributes.levelOffset));
     return true;
   }
 
@@ -328,7 +332,6 @@ export class BlockReader {
   /** Reads a paragraph that is a block of another kind by how it starts: an admonition, or a quote as in Markdown or in `"`. */
   private readsSpecialParagraph(lines: readonly SourceLine[], above: BlockAttributes): boolean {
     const [first, ...others] = lines;
-    if (first === undefined) return false;
     const label = ADMONITION_START.exec(first.text)?.[0];
     if (label !== undefined) {
       this.context.recorder.mark(first, 'text');
@@ -498,27 +501,30 @@ export class BlockReader {
   // ── Lists ─────────────────────────────────────────────────────────────────
 
   /** Reads a list from its first item on (`Parser.parseList`, `parseDescriptionList`, `parseCalloutList`). */
-  private readList(reader: LineReader, first: ItemLine): void {
-    const { type, marker } = first;
+  private readList(reader: LineReader, first: SourceLine, firstItem: ItemLine): void {
+    const { type, marker } = firstItem;
     const goesOn = type === 'ulist' || type === 'olist';
-    for (let item: ItemLine | null = first; item !== null; ) {
-      this.readItem(reader, item);
-      if (goesOn && reader.skipBlankLines() === null) return;
+    let line = first;
+    for (let item: ItemLine | null = firstItem; item !== null; ) {
+      this.readItem(reader, line, item);
+      if (goesOn) reader.skipBlankLines();
       const next = reader.peek();
       if (next === undefined || isBlank(next)) return;
+      line = next;
       item = type === 'dlist' ? siblingItem(next.text, type, marker) : itemOf(next.text, [type]);
     }
   }
 
   /** Reads an item with everything that belongs to it (`Parser.parseListItem`). */
-  private readItem(reader: LineReader, item: ItemLine): void {
+  private readItem(reader: LineReader, line: SourceLine, item: ItemLine): void {
     const { recorder } = this.context;
-    const line = reader.take();
-    if (line === undefined) return;
+    reader.take();
     recorder.mark(line, item.type === 'dlist' ? 'term' : 'item');
-    if (item.term !== undefined) this.addEarlyMarkup([partOf(line, item.term.start, item.term.end)]);
-    if (item.term !== undefined) this.countLeadingLabel(line.text.slice(item.term.start, item.term.end), true);
-    else if (item.start !== -1) this.countLeadingLabel(line.text.slice(item.start));
+    if (item.term === undefined) this.countLeadingLabel(line.text.slice(item.start));
+    else {
+      this.addEarlyMarkup([partOf(line, item.term.start, item.term.end)]);
+      this.countLeadingLabel(line.text.slice(item.term.start, item.term.end), true);
+    }
     const text = item.start === -1 ? null : this.addEarlyMarkup([partOf(line, item.start)]);
     this.readNested(takeItemLines(reader, item, recorder), (inner) => this.readItemBlocks(inner, item, text));
   }

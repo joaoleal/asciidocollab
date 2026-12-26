@@ -1,6 +1,10 @@
 import { readStructure, unsureLines } from '../../src/reader';
 import { eventsOf, idsOf, kindsOf, read, shownTextsOf, titlesOf } from './reading';
 
+/** By file, the lines an include whose text is not known makes doubtful. */
+const doubtful = (text: string, files: Readonly<Record<string, string>> = {}) =>
+  [...readStructure(text, { file: 'main.adoc', resolveInclude: (target) => (files[target] === undefined ? 'unavailable' : { file: target, content: files[target] }) }).doubtfulLines].map(([file, lines]) => [file, [...lines]]);
+
 describe('text no author would write', () => {
   it.each([
     ['colons', ':'.repeat(20_000)], ['brackets', '['.repeat(20_000)], ['anchors', '[['.repeat(10_000)], ['braces', '{a'.repeat(10_000)], ['quotes', '"'.repeat(20_000)],
@@ -184,5 +188,13 @@ describe('the lines a reading cannot vouch for', () => {
     expect(unsureLines(below('blank'), 'main.adoc')).toEqual([]);
     expect(unsureLines(below('full'), 'main.adoc')).toEqual([]);
     expect(unsureLines(below('full'), 'full')).toEqual([2]);
+  });
+
+  it('are the rows of a table only where such an include stands among them', () => {
+    expect(doubtful('include::u[]\n\n|===\n|a\n|===')).toEqual([]);
+    expect(doubtful('|===\n|a\n|===\n\ninclude::u[]\n\n|===\n|b\n|===')).toEqual([]);
+    expect(doubtful('|===\n|a\ninclude::u[]\n|===')).toEqual([['main.adoc', [2]]]);
+    expect(doubtful('include::u[]\n\n|===\ninclude::b[]\n|===', { b: '|a\n|b' })).toEqual([]);
+    expect(doubtful('|===\n|a\ninclude::b[leveloffset=1]\ninclude::u[]\n|===', { b: '|b' })).toEqual([['main.adoc', [2]], ['b', [1]]]);
   });
 });

@@ -59,6 +59,22 @@ describe('the diagnostics of an editor whose project changes', () => {
     expect(getIndex).toHaveBeenCalledTimes(1);
   });
 
+  it('are left to the check of an edit that comes after the change of the project', async () => {
+    const getIndex = jest.fn(() => indexWith('run\n'));
+    const view = new EditorView({ doc: CONTENT, extensions: [asciidocDiagnostics(getIndex)] });
+    await settle(view);
+    getIndex.mockClear();
+    view.dispatch({ effects: refreshDiagnosticsEffect.of(null) });
+    jest.advanceTimersByTime(500);
+    view.dispatch({ changes: { from: 0, insert: 'text\n\n' } });
+    jest.advanceTimersByTime(500);
+    expect(getIndex).not.toHaveBeenCalled();
+    await settle(view);
+    expect(getIndex).toHaveBeenCalledTimes(1);
+    expect(diagnosticCount(view.state)).toBe(1);
+    view.destroy();
+  });
+
   it('wait for the check an edit has asked for already', async () => {
     let index = indexWith('run\n');
     const view = new EditorView({ doc: CONTENT, extensions: [asciidocDiagnostics(() => index)] });

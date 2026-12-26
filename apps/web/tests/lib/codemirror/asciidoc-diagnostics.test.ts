@@ -27,6 +27,7 @@ function unclosedIn(content: string, others: Record<string, { path: string; cont
 
 /** A main file that sets some attributes and includes `ch.adoc`. */
 const mainFileWith = (entries: string) => ({ main: { path: 'main.adoc', content: `= Book\n${entries}\ninclude::ch.adoc[]\n` } });
+const including = (options: string) => ({ main: { path: 'main.adoc', content: `= Book\n\ninclude::ch.adoc[${options}]\n` } });
 
 describe('computeDiagnostics', () => {
   test('flags an unknown xref', () => {
@@ -189,7 +190,6 @@ describe('computeDiagnostics', () => {
 
   test('reads the lines below the title of a chapter as its preview does', () => {
     const chapter = '= Installing\nAna Rita\n:draft:\n\n----\nsome code\nifdef::draft[]\n----\nendif::[]\n';
-    const including = (options: string) => ({ main: { path: 'main.adoc', content: `= Book\n\ninclude::ch.adoc[${options}]\n` } });
     expect(unclosedIn(chapter, including(''), 'ch', 'main')).toEqual([]);
     // Below a section the third line is text, so the entry in it sets nothing.
     expect(unclosedIn(chapter, including('leveloffset=1'), 'ch', 'main')).toEqual(['5 ----']);
@@ -227,6 +227,16 @@ describe('computeDiagnostics', () => {
     const index = indexFor(files, 'a');
     expect(computeDiagnostics(index, 'b', files.b.content).some((d) => d.code === 'unresolved-include')).toBe(false);
     expect(computeDiagnostics(index, 'a', files.a.content).some((d) => d.code === 'unresolved-include')).toBe(true);
+  });
+});
+
+describe('readOptionsFor', () => {
+  test('gives the text of an included file, and says where it is not there or not loaded yet', () => {
+    const texts: Record<string, string> = { main: 'include::code.adoc[]\n', 'code.adoc': 'run\n' };
+    const index = buildProjectSymbolIndex('main', (id) => texts[id] ?? null, (_from, target) => (target === 'gone.adoc' ? null : target));
+    const resolve = readOptionsFor(index, 'main').resolveInclude;
+    const open = new Set(['main']);
+    expect(['code.adoc', 'gone.adoc', 'late.adoc', 'main'].map((target) => resolve?.(target, 'main', open))).toEqual([{ file: 'code.adoc', content: 'run\n' }, 'missing', 'unavailable', 'missing']);
   });
 });
 

@@ -26,7 +26,7 @@ const inclusionOf = (file: string, repeat = 0): string => `${file}\t${repeat}`;
 /** Whether what one path leads to is read before what the other leads to. */
 function isBefore(one: readonly number[], other: readonly number[]): boolean {
   const index = one.findIndex((part, position) => part !== other[position]);
-  return index === -1 ? one.length < other.length : (one[index] ?? 0) < (other[index] ?? -1);
+  return index === -1 ? one.length < other.length : one[index] < other[index];
 }
 
 /** For each time a reading includes a file, the path to it. */
@@ -73,9 +73,8 @@ export class MatchedFences {
    * @returns Fences that the render does not read.
    */
   culpritsOf(open: FencedBlock, render: MatchedFences, isOpenAlone: (fence: Place) => boolean): readonly Culprit[] {
-    const last = this.byKey.get(this.keyOf(open.opening));
-    if (last === undefined) return [];
-    const above = this.fences.filter((fence) => !isBefore(last.path, fence.path));
+    const path = this.pathOf(open.opening);
+    const above = this.fences.filter((fence) => !isBefore(path, fence.path));
     const changed = above.find((fence) => render.reads(fence) && render.byKey.get(fence.key)?.isOpening !== fence.isOpening);
     const cause = changed === undefined ? null : this.causeOf(changed, render);
     // Where the render leaves a block open as well, a region is no better explanation than what is wrong there.

@@ -1,4 +1,4 @@
-import { readAttributeList, type ListedAttributes, type ListedValue } from './attribute-list';
+import { readAttributeList, textOf, type ListedAttributes, type ListedValue } from './attribute-list';
 import type { DocumentAttributes, StoredAttribute } from './document-attributes';
 import type { BlockAnchor } from './line-grammar';
 import { partOf, withText, type SourceLine } from './source-line';
@@ -38,7 +38,7 @@ export class BlockAttributes {
 
   /** What the lists give a name, or undefined. */
   get(name: string): string | undefined {
-    return this.listed.get(name)?.text ?? undefined;
+    return textOf(this.listed, name);
   }
 
   /**
@@ -48,7 +48,7 @@ export class BlockAttributes {
    * @returns The lines, for a value in single quotes each.
    */
   attribution(hasPlaces: boolean): readonly SourceLine[] {
-    return [['2', 'attribution'], ['3', 'citetitle']].flatMap(([place = '', name = '']) => this.markup.get(hasPlaces && this.get(place) !== undefined ? place : name) ?? []);
+    return [['2', 'attribution'], ['3', 'citetitle']].flatMap(([place, name]) => this.markup.get(hasPlaces && this.get(place) !== undefined ? place : name) ?? []);
   }
 
   /** Forgets all but the entries, as after a comment block. */
@@ -70,7 +70,7 @@ export class BlockAttributes {
    * @param attributes - The attributes the list can refer to.
    */
   addList(line: SourceLine, start: number, written: string, attributes: DocumentAttributes): void {
-    const text = attributes.substitute(written) ?? '';
+    const text = attributes.substitute(written);
     // Once a reference is replaced, no place in the list is one in the file any more.
     const at = text === written ? start : null;
     const listed = this.addValues(line, at, text);
@@ -78,7 +78,7 @@ export class BlockAttributes {
     if (first === undefined) return;
     const before = this.style;
     this.style = first.text;
-    if (first.text) this.style = this.readShorthand(line, at, first) ?? before;
+    if (first.text) this.style = this.readShorthand(line, at === null ? null : at + first.start, first.text) ?? before;
   }
 
   /**
@@ -90,21 +90,22 @@ export class BlockAttributes {
    * @param attributes - The attributes it can refer to.
    */
   addMacroList(line: SourceLine, start: number, written: string, attributes: DocumentAttributes): void {
-    const text = attributes.substitute(written) ?? '';
+    const text = attributes.substitute(written);
     this.addValues(line, text === written ? start : null, text);
   }
 
   private addValues(line: SourceLine, start: number | null, text: string): ListedAttributes {
     const listed = readAttributeList(text);
+    const startOf = (value: ListedValue): number | null => (start === null ? null : start + value.start);
     for (const [name, value] of listed) {
       this.listed.set(name, value);
-      if (value.isMarkup && value.text) this.markup.set(name, valueIn(line, start === null ? null : start + value.start, value.text));
+      if (value.isMarkup && value.text) this.markup.set(name, valueIn(line, startOf(value), value.text));
       else this.markup.delete(name);
     }
     const id = listed.get('id');
-    if (id !== undefined) this.setId(line, start === null ? null : start + id.start, id.text ?? '');
-    const title = listed.get('title')?.text;
-    if (title !== undefined) this.title = title ? valueIn(line, start === null ? null : start + (listed.get('title')?.start ?? 0), title) : null;
+    if (id !== undefined) this.setId(line, startOf(id), id.text);
+    const title = listed.get('title');
+    if (title !== undefined) this.title = title.text ? valueIn(line, startOf(title), title.text) : null;
     return listed;
   }
 
@@ -117,35 +118,33 @@ export class BlockAttributes {
    */
   setAnchor(line: SourceLine, { id, reference }: BlockAnchor, attributes: DocumentAttributes): void {
     this.setId(line, 2, id);
-    if (reference !== '') this.listed.set('reftext', { text: attributes.substitute(reference) ?? '', start: 0 });
+    if (reference !== '') this.listed.set('reftext', { text: attributes.substitute(reference), start: 0 });
   }
 
   /**
-   * Gives the block an id, or with an empty one takes the id away.
+   * Gives the block an id, or with none takes the id away.
    *
    * @param line - The line it stands on.
    * @param start - Where it stands, or null where an attribute reference made it.
    * @param id - What a cross reference is to name.
    */
-  setId(line: SourceLine, start: number | null, id: string): void {
-    this.id = id === '' ? null : { id, place: start !== null && line.text.startsWith(id, start) ? placeOf(line, start, start + id.length) : placeOf(line) };
+  setId(line: SourceLine, start: number | null, id: string | null): void {
+    this.id = id ? { id, place: start !== null && line.text.startsWith(id, start) ? placeOf(line, start, start + id.length) : placeOf(line) } : null;
   }
 
   /** The style in `style#id.role%option`; sets the id, the roles and the options (`Parser.parseStyleAttribute`). */
-  private readShorthand(line: SourceLine, start: number | null, value: ListedValue): string | null {
-    const text = value.text ?? '';
+  private readShorthand(line: SourceLine, start: number | null, text: string): string | null {
     if (text.includes(' ') || !/[.#%]/.test(text)) return text;
     let style: string | null = null;
     const roles: string[] = [];
-    for (const { 0: whole, 1: mark = '', 2: part = '', index } of text.matchAll(/([.#%]?)([^.#%]*)/g)) {
+    for (const { 0: whole, 1: mark, 2: part, index } of text.matchAll(/([.#%]?)([^.#%]*)/g)) {
       if (part === '') continue;
-      const at = value.start + index + 1;
       if (mark === '') style = whole;
-      if (mark === '#') this.setId(line, start === null ? null : start + at, part);
+      if (mark === '#') this.setId(line, start === null ? null : start + index + 1, part);
       if (mark === '.') roles.push(part);
-      if (mark === '%') this.listed.set(`${part}-option`, { text: '', start: at });
+      if (mark === '%') this.listed.set(`${part}-option`, { text: '', start: 0 });
     }
-    if (roles.length > 0) this.listed.set('role', { text: [this.get('role') ?? '', ...roles].filter((role) => role !== '').join(' '), start: value.start });
+    if (roles.length > 0) this.listed.set('role', { text: [this.get('role') ?? '', ...roles].filter((role) => role !== '').join(' '), start: 0 });
     return style;
   }
 }

@@ -44,7 +44,7 @@ export const BYTE_ORDER_MARK = '\u{FEFF}';
 export function withoutTrailingBlanks(text: string): string {
   let end = text.length;
   while (end > 0) {
-    const code = text.codePointAt(end - 1) ?? 0;
+    const code = Number(text.codePointAt(end - 1));
     if (code !== 32 && (code < 9 || code > 13)) break;
     end--;
   }
@@ -92,7 +92,7 @@ export function linesOf(content: string, file: string, trims = true): SourceLine
  * @returns An index that is always higher.
  */
 export function behindCharacter(text: string, at: number): number {
-  return at + ((text.codePointAt(at) ?? 0) > 0xFF_FF ? 2 : 1);
+  return at + (Number(text.codePointAt(at)) > 0xFF_FF ? 2 : 1);
 }
 
 /** How many of the gaps in a line stand before one of its characters, or right at it. */
@@ -101,7 +101,7 @@ function gapsUpTo(gaps: readonly number[], index: number): number {
   let high = gaps.length;
   while (low < high) {
     const middle = (low + high) >> 1;
-    if ((gaps[middle] ?? 0) <= index) low = middle + 1;
+    if (gaps[middle] <= index) low = middle + 1;
     else high = middle;
   }
   return low;
@@ -157,7 +157,7 @@ export function withText(line: SourceLine, text: string): SourceLine {
  * @param parts - The parts from left to right, at least one.
  * @returns A line in which every character still knows its place.
  */
-export function joinParts(parts: readonly SourceLine[]): SourceLine | undefined {
+export function joinParts(parts: readonly SourceLine[]): SourceLine {
   const [first, ...others] = parts.filter((part) => part.text !== '');
   if (first === undefined) return parts[0];
   if (first.span !== undefined) return { ...first, text: parts.map((part) => part.text).join('') };

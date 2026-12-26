@@ -127,7 +127,6 @@ function markedTitle(text: string): TitleLine | null {
   if (close > start + 1 && isBlankCharacter(text[close - 1]) && isUniform(text.slice(close), marker)) {
     end = close;
     while (isBlankCharacter(text[end - 1])) end--;
-    if (end <= start) end = text.length;
   }
   return { level: length - 1, text: text.slice(start, end), start, isUnderlined: false };
 }
@@ -150,7 +149,7 @@ export const canBeUnderlined = (text: string): boolean => !text.startsWith('.') 
 export function titleOf(text: string, below: string | undefined): TitleLine | null {
   const marked = markedTitle(text);
   if (marked !== null || below === undefined || below === '') return marked;
-  const level = UNDERLINE_LEVELS.get(below[0] ?? '');
+  const level = UNDERLINE_LEVELS.get(below[0]);
   if (level === undefined || Math.abs(text.length - below.length) > 1 || !isUniform(below, below[0])) return null;
   return canBeUnderlined(text) ? { level, text, start: 0, isUnderlined: true } : null;
 }
@@ -179,7 +178,7 @@ export function anchorAtEndOf(title: string): TitleAnchor | null {
   for (const match of title.matchAll(TITLE_ANCHOR_START)) {
     const end = match.index + match[0].length;
     if (match[3] === ',' ? end + 1 < close : end === close) {
-      const id = match[2] ?? '';
+      const id = match[2];
       return match[1] === undefined ? { id, start: end - id.length, title: title.slice(0, match.index) } : null;
     }
   }
@@ -248,7 +247,7 @@ function termOf(text: string, mark?: string): TermLine | null {
     let end = run + 1;
     if (character !== ':' && character !== ';') {
       // A term does not go on behind such a character, but the text behind its mark does.
-      if (run > start && INNER_BREAK.test(character ?? '')) return mark?.startsWith(':') && isMarkAt(text, end, mark) ? { start, end, mark } : single;
+      if (run > start && INNER_BREAK.test(character)) return mark?.startsWith(':') && isMarkAt(text, end, mark) ? { start, end, mark } : single;
       run = end;
       continue;
     }
@@ -287,7 +286,7 @@ export function itemOf(text: string, types: readonly ListType[]): ItemLine | nul
       continue;
     }
     const match = ITEM_STARTS[type].exec(text);
-    if (match !== null) return { type, marker: type === 'olist' ? commonMarker(match[1] ?? '') : (match[1] ?? '<1>'), start: match[0].length };
+    if (match !== null) return { type, marker: type === 'olist' ? commonMarker(match[1]) : (match[1] ?? '<1>'), start: match[0].length };
   }
   return null;
 }
@@ -347,7 +346,7 @@ export interface EntryLine {
  */
 export function entryOf(text: string): EntryLine | null {
   const match = text.startsWith(':') ? ENTRY.exec(text) : null;
-  return match === null ? null : { name: match[1] ?? '', value: match[2] ?? '' };
+  return match === null ? null : { name: match[1], value: match[2] ?? '' };
 }
 
 /** What a line such as `[[id,text]]` says. */
@@ -491,7 +490,6 @@ export interface Directive {
   readonly isEscaped: boolean;
 }
 
-const DIRECTIVE = /^\\?(include|ifdef|ifndef|ifeval|endif)::/;
 const DIRECTIVE_NAMES: ReadonlyArray<Directive['name']> = ['include', 'ifdef', 'ifndef', 'ifeval', 'endif'];
 
 /**
@@ -502,12 +500,14 @@ const DIRECTIVE_NAMES: ReadonlyArray<Directive['name']> = ['include', 'ifdef', '
  */
 export function directiveOf(text: string): Directive | null {
   if (!text.endsWith(']') || (text[0] !== 'i' && text[0] !== 'e' && text[0] !== '\\')) return null;
-  const match = DIRECTIVE.exec(text);
-  const at = match === null ? -1 : text.indexOf('[', match[0].length);
-  if (match === null || at === -1) return null;
-  const target = text.slice(match[0].length, at);
-  const name = DIRECTIVE_NAMES.find((known) => known === match[1]) ?? 'include';
+  const isEscaped = text.startsWith('\\');
+  const from = isEscaped ? 1 : 0;
+  const name = DIRECTIVE_NAMES.find((known) => text.startsWith(`${known}::`, from));
+  if (name === undefined) return null;
+  const at = text.indexOf('[', from + name.length + 2);
+  if (at === -1) return null;
+  const target = text.slice(from + name.length + 2, at);
   if (INNER_BREAK.test(name === 'include' ? text.slice(at) : text)) return null;
   if (name === 'include' ? isSpace(target[0]) || isSpace(target.at(-1)) : /\s/.test(target)) return null;
-  return { name, target, text: text.slice(at + 1, -1), start: at + 1, isEscaped: text.startsWith('\\') };
+  return { name, target, text: text.slice(at + 1, -1), start: at + 1, isEscaped };
 }

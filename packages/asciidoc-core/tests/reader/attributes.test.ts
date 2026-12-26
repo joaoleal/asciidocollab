@@ -239,6 +239,16 @@ describe('attributes as the text sees them', () => {
     expect(titlesOf(`:figure-caption: Fig.\n\n${text}`, { unset: ['figure-caption'] })).toEqual(['section 1 Yes']);
     expect(titlesOf(text, { attributes: { 'figure-caption': 'Fig.' }, unset: ['figure-caption'] })).toEqual(['section 1 Yes']);
   });
+
+  it('drop the line that unsets one as long as nothing else is asked for', () => {
+    expect(shownTextsOf(':attribute-undefined:\n\na {set:x!}\nb')).toEqual(['b']);
+    expect(shownTextsOf(':attribute-undefined: drop\n\na {set:x!}\nb')).toEqual(['a {set:x!}', 'b']);
+  });
+
+  it('leave a value the render has locked as it is, below which the numbers of sections can be turned off', () => {
+    const { attributes, shownAttributes } = read('= T\n:sectnums:\n\na\n\n:sectnums!:\n:y: 2\n\nb', { attributes: { y: '1' }, locked: ['y'] });
+    expect([attributes.has('sectnums'), attributes.get('y'), shownAttributes.get('y')]).toEqual([false, '1', '1']);
+  });
 });
 
 describe('attributes nobody writes', () => {
@@ -333,6 +343,11 @@ describe('attributes nobody writes', () => {
     expect(read('[[a, My text]]\n= Doc').attributes.get('reftext')).toBe('My text');
     expect(titlesOf('[[a,{set:x:1}T]]\nfoo\n\nifdef::x[]\n== Yes\nendif::[]')).toEqual(['section 1 Yes']);
   });
+
+  it('make an article of a document whose doctype is given without a value', () => {
+    expect(titlesOf('= T\n\n[preface]\n== A', { attributes: { doctype: '' } })).toEqual(titlesOf('= T\n\n[preface]\n== A'));
+    expect(read('a', { attributes: { doctype: '' } }).attributes.has('doctype-article')).toBe(true);
+  });
 });
 
 describe('sets and counters in passthroughs with marks of another kind', () => {
@@ -357,6 +372,19 @@ describe('sets and counters in passthroughs with marks of another kind', () => {
   it('do not reach over the end of the passthrough they stand in', () => {
     expect(namesIn('pass:[{set:x:v] {set:y:v}\n\nfoo')).toEqual(['y']);
     expect(namesIn('{set:x:+v}+ w} +{set:y:v}+\n\nfoo')).toEqual(['x']);
+  });
+
+  it.each([
+    ['pass:a[{set:x] pass:a[{set:y:1}]', ['y']], ['pass:n[+{set:x:1}+ {set:y:2}]', ['y']], ['pass:quotes[{set:x:1}] pass:attributes[{set:y:1}]', ['y']], ['pass:foo,a[{set:x:1}]', ['x']],
+    ['+++a {set:x:1} b', ['x']], ['$$a ++b $$c +++d {set:x:1}+++ ++e', []], ['pass:[a {set:x:1} b', ['x']], [String.raw`pass:a[a \] {set:x:1}`, ['x']], ['stem:[a stem:[{set:x:1} b', ['x']], ['stem:[a {set:x:1}] b', []],
+    ['[x-]++a [x-]+{set:x:1}+ b++', ['x']], ['[x-]++a +{set:x:1}+ b++', []],
+  ])('set %j as %j', (text, names) => {
+    expect(namesIn(text)).toEqual(names);
+  });
+
+  it('set nothing between other marks in a passthrough of the compatibility mode', () => {
+    expect(namesIn('++a `{set:x:1}` b++ {set:y:2}', true)).toEqual(['y']);
+    expect(namesIn('++a $$ {set:x:1} $$ b++ {set:y:2}', true)).toEqual(['y']);
   });
 });
 
@@ -387,6 +415,7 @@ describe('attributes as the render writes them', () => {
 
   it.each([
     'a {set:x:1} [[b]]', String.raw`a \[[b,{set:x:1}]] c`, 'a [[[b,{set:x:1}]]] c', 'x [[a,{y}]][[b,{set:x:1}]]', '* a\n[[b,{set:x:1}]] c', '[[b,{set:x:1}', '[[1,{set:x:1}]]', 'anchor:b[{set:x:1}', '* a [[b,{set:x:1}]]', '* [[b]] {set:x:1}', '|===\n|a [[b,{set:x:1}]] c\n|===',
+    'anchor:a[] b {set:x:1} c]', '* [[a,{set:x:1} b', '[[a b {set:x:1}]] c', '[[a,plain]] {set:x:1}',
     ',===\n[[b,{set:x:1}]] c\n,===', '  [[b,{set:x:1}]]', '----\n[[b,{set:x:1}]] c\n----', '[[b ]] [[c]] {set:x:1}', '== A [[b,{set:x:1}]]',
   ])('are not set by %j', (block) => {
     expect(titlesOf(`${block}\n\nifdef::x[]\n== Yes\nendif::[]`)).not.toContain('section 1 Yes');
@@ -447,5 +476,10 @@ describe('an entry for the backend', () => {
     expect(about(':backend: docbook5', ['backend'])).toEqual(names);
     expect(about(':backend: docbook5', ['backend', 'outfilesuffix'])).toEqual(names);
     expect(about(':backend: docbook5', ['outfilesuffix'])).toContain('outfilesuffix=.html');
+  });
+
+  it('names the backend of a document that is rendered to none, and changes nothing without a value', () => {
+    expect(asked('= T\n:backend: docbook5\n\nifdef::backend-docbook5[]')).toEqual(['document 0 T', 'section 1 Yes']);
+    expect(asked('= T\n:backend:\n\nifdef::backend-html5[]', { attributes: { backend: 'html5', 'backend-html5': '' } })).toEqual(['document 0 T', 'section 1 Yes']);
   });
 });

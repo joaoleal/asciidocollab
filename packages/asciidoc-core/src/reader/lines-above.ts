@@ -16,6 +16,12 @@ export interface DocumentContext {
   readonly isNested: boolean;
 }
 
+/** A title at the line that is next. */
+export interface TitleAhead extends TitleLine {
+  /** The line it stands on. */
+  readonly line: SourceLine;
+}
+
 /** Reads what stands above blocks and titles: entries, attribute lists, anchors, block titles and comments. */
 export class LinesAboveReader {
   /**
@@ -31,14 +37,16 @@ export class LinesAboveReader {
    * @param reader - Stands at the first of them.
    * @param above - Learns what they say.
    * @param isTextOnly - Whether they stand below the text of a list item, where only comments and brackets count.
-   * @returns False when the text ends with them.
+   * @returns The line below them, which is the next one; undefined when the text ends with them.
    */
-  read(reader: LineReader, above: BlockAttributes, isTextOnly = false): boolean {
-    for (let line = reader.peek(); line !== undefined && this.takes(reader, line, above, isTextOnly); line = reader.peek()) {
+  read(reader: LineReader, above: BlockAttributes, isTextOnly = false): SourceLine | undefined {
+    let line = reader.peek();
+    while (line !== undefined && this.takes(reader, line, above, isTextOnly)) {
       reader.take();
-      if (reader.skipBlankLines() === null) return false;
+      reader.skipBlankLines();
+      line = reader.peek();
     }
-    return reader.peek() !== undefined;
+    return line;
   }
 
   /** Reads the entries in the header and the comments around them (`Parser.processAttributeEntries`). */
@@ -59,10 +67,12 @@ export class LinesAboveReader {
    * @param above - What stands above it.
    * @returns The title, or null.
    */
-  titleAhead(reader: LineReader, above: BlockAttributes): TitleLine | null {
+  titleAhead(reader: LineReader, above: BlockAttributes): TitleAhead | null {
     if (above.style === 'discrete' || above.style === 'float') return null;
     const below = reader.peekBelow(above.style === 'comment');
-    return titleOf(reader.peek()?.text ?? '', below?.text);
+    const line = reader.peek();
+    const title = line === undefined ? null : titleOf(line.text, below?.text);
+    return line === undefined || title === null ? null : { ...title, line };
   }
 
   /**
@@ -75,31 +85,27 @@ export class LinesAboveReader {
    * @param level - Its level in the render.
    * @returns The text of the title, without an anchor at its end.
    */
-  readTitle(reader: LineReader, title: TitleLine, above: BlockAttributes, role: HeadingEvent['role'], level: number): string {
+  readTitle(reader: LineReader, title: TitleAhead, above: BlockAttributes, role: HeadingEvent['role'], level: number): string {
     const { recorder, isNested, attributes } = this.context;
-    const line = reader.take();
-    recorder.mark(line, 'title');
+    const { line } = title;
+    recorder.mark(reader.take(), 'title');
     if (title.isUnderlined) recorder.mark(reader.take(), 'underline');
     // The render takes the anchor off the title of a document, but gives nothing the id.
     const anchor = above.id === null || role === 'document' ? anchorAtEndOf(title.text) : null;
     const text = anchor?.title ?? title.text;
-    const place = line === undefined ? null : placeOf(line, title.start, title.start + text.length);
-    if (line === undefined || place === null) return text;
+    const place = placeOf(line, title.start, title.start + text.length);
+    if (place === null) return text;
     const id = above.id?.id ?? (role === 'document' ? null : (anchor?.id ?? null));
     recorder.add({ type: 'heading', role, level, writtenLevel: title.level, title: text, place, isUnderlined: title.isUnderlined, id, isNested });
     const written = [partOf(line, title.start, title.start + text.length)];
     recorder.addMarkup(role === 'document' ? written : attributes.linesShown(written), TITLE_SUBSTITUTIONS, isNested);
-    if (anchor !== null) this.addAnchor(anchor.id, partOf(line, title.start + anchor.start, title.start + anchor.start + anchor.id.length), role !== 'document');
+    const idPlace = anchor === null ? null : placeOf(line, title.start + anchor.start, title.start + anchor.start + anchor.id.length);
+    if (anchor !== null && idPlace !== null) recorder.add({ type: 'anchor', id: anchor.id, place: idPlace, isTarget: role !== 'document', isNested });
     // The render replaces the references of a title at once, so that a `{set:}` in it counts for the lines below.
     // One of a section waits when nobody needs an id made of it.
     const isReadAtOnce = role === 'discrete' || (role === 'section' && (id === null ? attributes.has('sectids') : id !== ''));
     if (isReadAtOnce) attributes.carryOut(written);
     return text;
-  }
-
-  private addAnchor(id: string, line: SourceLine, isTarget: boolean): void {
-    const place = placeOf(line);
-    if (place !== null) this.context.recorder.add({ type: 'anchor', id, place, isTarget, isNested: this.context.isNested });
   }
 
   /** Takes in one line, which is left with the reader. An entry or a comment block leaves its last one. */
@@ -121,11 +127,15 @@ export class LinesAboveReader {
 
   private takesBrackets(line: SourceLine, above: BlockAttributes): boolean {
     const { recorder, attributes } = this.context;
-    const anchor = blockAnchorOf(line.text);
-    const list = line.text.startsWith('[[') ? null : attributeListOf(line.text);
-    if (anchor === null && list === null) return false;
-    if (anchor !== null) above.setAnchor(line, anchor, attributes);
-    else if (list !== null) above.addList(line, 1, list, attributes);
+    if (line.text.startsWith('[[')) {
+      const anchor = blockAnchorOf(line.text);
+      if (anchor === null) return false;
+      above.setAnchor(line, anchor, attributes);
+    } else {
+      const list = attributeListOf(line.text);
+      if (list === null) return false;
+      above.addList(line, 1, list, attributes);
+    }
     recorder.mark(line, 'attributes');
     return true;
   }
@@ -162,13 +172,13 @@ export class LinesAboveReader {
   private readEntry(reader: LineReader, first: SourceLine, entry: EntryLine, above: BlockAttributes | null): void {
     const { recorder, attributes, isNested } = this.context;
     const mark = entry.value.slice(-2);
-    const start = entry.value;
     let last = first;
     recorder.mark(first, 'entry');
     let isOpen = mark === ' \\' || mark === ' +';
     // In parts, of which only the end is looked at: a value can be wrapped over very many lines.
-    const parts = [isOpen ? start.slice(0, -2).trimEnd() : start];
-    let end = parts[0]?.slice(-2) ?? '';
+    const start = isOpen ? entry.value.slice(0, -2).trimEnd() : entry.value;
+    const parts = [start];
+    let end = start.slice(-2);
     while (isOpen) {
       reader.take();
       const line = reader.peek();

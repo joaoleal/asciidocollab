@@ -1,8 +1,11 @@
-import { eventsOf, idsOf, kindsOf, read, titlesOf } from './reading';
+import { eventsOf, idsOf, kindsOf, read, shownTextsOf, titlesOf } from './reading';
 
 /** The attributes at the end of a document that begin with one of some names. */
-function attributesOf(text: string, ...names: readonly string[]): Record<string, string> {
-  return Object.fromEntries([...read(text).attributes].filter(([name]) => names.some((start) => name.startsWith(start))));
+const attributesOf = (text: string, ...names: readonly string[]): Record<string, string> => attributesWith({}, text, ...names);
+
+/** The same where the render sets some attributes. */
+function attributesWith(attributes: Readonly<Record<string, string>>, text: string, ...names: readonly string[]): Record<string, string> {
+  return Object.fromEntries([...read(text, { attributes, locked: Object.keys(attributes) }).attributes].filter(([name]) => names.some((start) => name.startsWith(start))));
 }
 
 describe('the header of a document', () => {
@@ -94,6 +97,24 @@ describe('the author line', () => {
   it('leaves the count at none without one', () => {
     expect(attributesOf('text', 'author')).toEqual({ authorcount: '0' });
   });
+
+  it('may start with slashes that make no comment', () => {
+    expect(kindsOf('= T\n:a: 1\n///\nb')).toEqual(['title', 'entry', 'author', 'revision']);
+  });
+
+  it('does not change the author the render sets', () => {
+    expect(attributesWith({ author: 'Bo Berg' }, '= T\nAna Lima\n\na', 'author', 'firstname', 'lastname')).toMatchObject({ author: 'Bo Berg', firstname: 'Ana', lastname: 'Lima' });
+  });
+
+  it('gives its address back once an entry changes another author', () => {
+    const authors = '= T\nAna Lima <ana@example.org>; Bo Berg\n:email!:';
+    expect(attributesOf(`${authors}\n:author_2: Cy Dahl\n\na`, 'email', 'author_2')).toEqual({ email: 'ana@example.org', email_1: 'ana@example.org', author_2: 'Cy Dahl' });
+  });
+
+  it('takes an angle bracket in the author the render sets for text, unless there is a pair of them', () => {
+    expect(attributesWith({ author: 'A < B' }, 'a', 'author', 'firstname', 'lastname')).toMatchObject({ author: 'A < B', firstname: 'A', lastname: 'B', authorinitials: 'A<B' });
+    expect(attributesWith({ author: '<b>' }, 'a', 'author', 'firstname')).toMatchObject({ author: '<b>', firstname: '', authorinitials: '' });
+  });
 });
 
 describe('the revision line', () => {
@@ -135,5 +156,16 @@ describe('the header of a man page', () => {
 
   it('needs no such section when entries name the command', () => {
     expect(titlesOf('= cmd(8)\n:doctype: manpage\n:manname: cmd\n:manpurpose: does it\n\n== NAME\n\nx - y')).toEqual(['document 0 cmd(8)', 'section 1 NAME']);
+  });
+
+  it('keeps the title the render gives the section with the name', () => {
+    const given = { doctype: 'manpage', 'manname-title': 'NAAM' };
+    expect(attributesWith(given, '= t(1)\n\n== Name\n\nt - does', 'man')).toMatchObject({ manname: 't', manpurpose: 'does', 'manname-title': 'NAAM' });
+    expect(attributesWith({ ...given, manname: 't', manpurpose: 'does' }, '= t(1)\n\n== Next', 'man')).toMatchObject({ mannames: 't', 'manname-title': 'NAAM' });
+  });
+
+  it('is looked for through the files that are included, and read again as the body', () => {
+    const files = { 'a.adoc': 'include::b.adoc[]\n\nmore', 'b.adoc': '* a\n* b' };
+    expect(shownTextsOf('= t(1)\n:doctype: manpage\n\ninclude::a.adoc[]\n\nc', { files })).toEqual(['t(1)', 'a', 'b', 'more', 'c']);
   });
 });

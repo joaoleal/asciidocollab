@@ -1,5 +1,5 @@
 import { selectTaggedLines } from '../extraction/include-selectors';
-import type { ListedAttributes } from './attribute-list';
+import { textOf, type ListedAttributes } from './attribute-list';
 import { BYTE_ORDER_MARK, linesOf, offsetIn, partOf, withoutTrailingBlanks, type SourceLine } from './source-line';
 
 /** Wider indents than anybody writes are cut, so that one number cannot fill the memory. */
@@ -51,26 +51,21 @@ function linesNumbered(lines: readonly SourceLine[], value: string): readonly So
  * lone `\r` as a character like any other.
  */
 function countedLines(content: string, file: string): readonly SourceLine[] {
-  const lines = linesOf(content, file, false);
-  const isJoined = ({ from }: SourceLine): boolean => from > 0 && content[from - 1] === '\r';
-  if (!lines.some((line) => isJoined(line))) return lines;
   const counted: SourceLine[] = [];
-  let first = lines[0];
-  for (const [index, line] of lines.entries()) {
-    const next = lines[index + 1];
-    if (next !== undefined && isJoined(next)) continue;
-    if (first !== undefined) counted.push({ ...first, text: content.slice(first.from, line.from + line.text.length) });
-    first = next;
+  for (const line of linesOf(content, file, false)) {
+    const above = counted.at(-1);
+    if (above !== undefined && content[line.from - 1] === '\r') counted[counted.length - 1] = { ...above, text: content.slice(above.from, line.from + line.text.length) };
+    else counted.push(line);
   }
   return counted;
 }
 
 /** The lines an include asks for by number or tag, or null where it asks for all of them. */
 function selectedLines(content: string, file: string, attributes: ListedAttributes): readonly SourceLine[] | null {
-  const numbers = attributes.get('lines')?.text;
+  const numbers = textOf(attributes, 'lines');
   if (numbers) return linesNumbered(countedLines(content, file), numbers);
-  const tag = attributes.get('tag');
-  const names = (tag === undefined ? partsOf(attributes.get('tags')?.text ?? '') : [tag.text ?? '']).filter((name) => name !== '' && name !== '!');
+  const tag = textOf(attributes, 'tag');
+  const names = (tag === undefined ? partsOf(textOf(attributes, 'tags') ?? '') : [tag]).filter((name) => name !== '' && name !== '!');
   if (names.length === 0) return null;
   const lines = countedLines(content, file);
   const selected = new Set(selectTaggedLines(lines, names).map((line) => line.number));
@@ -116,8 +111,8 @@ export function includedLines(content: string, file: string, trims: boolean, att
   // The mark of the encoding goes from the first line that is taken, wherever that stands in the file.
   if (selected !== null && first !== undefined && first.number > 1 && first.text.startsWith(BYTE_ORDER_MARK)) lines = [partOf(first, 1), ...lines.slice(1)];
   if (attributes.has('skip-front-matter-option')) lines = withoutFrontMatter(lines);
-  const indent = attributes.get('indent')?.text;
-  if (indent === undefined || indent === null || lines.length === 0) return lines;
+  const indent = textOf(attributes, 'indent');
+  if (indent === undefined || lines.length === 0) return lines;
   const width = Number.parseInt(indent, 10) || 0;
   // Asciidoctor.js stops with an error at an indent below 0, by which AsciiDoc leaves the lines as they are.
   return width < 0 ? lines : withIndent(lines, Math.min(MAX_INDENT, width));

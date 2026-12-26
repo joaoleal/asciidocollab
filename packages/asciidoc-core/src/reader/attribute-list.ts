@@ -41,7 +41,7 @@ class ListScanner {
       if (name !== null || this.text.trimEnd().endsWith(',')) this.found.set(place, { text: name, start });
       return false;
     }
-    const next = this.text[this.at] ?? '';
+    const next = this.text.charAt(this.at);
     if (name !== null && next === '=') {
       this.at++;
       this.setNamed(name, this.value());
@@ -55,12 +55,13 @@ class ListScanner {
   }
 
   private setNamed(name: string, value: ListedValue): void {
+    if (value.text === null) return;
     if (name === 'options' || name === 'opts') {
-      const options = value.text ?? '';
+      const options = value.text;
       for (const option of options.includes(',') ? options.replaceAll(' ', '').split(',') : [options]) {
         if (option !== '') this.found.set(`${option}-option`, { text: '', start: value.start });
       }
-    } else if (value.text !== null) {
+    } else {
       this.found.set(name, value);
     }
   }
@@ -127,4 +128,15 @@ class ListScanner {
  */
 export function readAttributeList(text: string): ListedAttributes {
   return new ListScanner(text).read();
+}
+
+/**
+ * What a list sets a name to.
+ *
+ * @param listed - The list.
+ * @param name - The name, or the place as a number.
+ * @returns Undefined where the list says nothing of it, or leaves its place empty.
+ */
+export function textOf(listed: ListedAttributes, name: string): string | undefined {
+  return listed.get(name)?.text ?? undefined;
 }

@@ -227,4 +227,46 @@ describe('include directives', () => {
     });
     expect(asked).toEqual(expected);
   });
+
+  it('take the lines of the tags around the end of one that was never opened', () => {
+    const files = { 'a.adoc': '// tag::a[]\none\n// tag::c[]\ntwo\n// end::b[]\nthree\n// end::c[]\nfour\n// end::a[]\nfive' };
+    expect(shownTextsOf('include::a.adoc[tags=a;b;c]', { files })).toEqual(['one', 'two', 'three', 'four']);
+    expect(shownTextsOf('include::a.adoc[tags=a;!c;b]', { files })).toEqual(['one', 'four']);
+  });
+
+  it('leave out only front matter that is there', () => {
+    expect(titlesOf('include::a.adoc[opts=skip-front-matter]', { files: { 'a.adoc': 'a\n\n== B' } })).toEqual(['section 1 B']);
+    expect(read('include::a.adoc[opts=skip-front-matter]', { files: { 'a.adoc': '---\nx: 1\n---\n== B' } }).lines.get('a.adoc')).toEqual(['unread', 'unread', 'unread', 'title']);
+  });
+
+  it('give no indent to blank lines', () => {
+    const { lines } = read('----\ninclude::a.adoc[indent=2]\n----', { files: { 'a.adoc': '  a\n\n    b' } });
+    expect(lines.get('a.adoc')).toEqual(['verbatim', 'blank', 'verbatim']);
+    expect(shownTextsOf('[subs=macros]\n----\ninclude::a.adoc[indent=1]\n----', { files: { 'a.adoc': '  a\n\n    b' } })).toEqual([' a', '   b']);
+  });
+
+  it('go on in the file around one that leaves a region open, also where a level offset ends', () => {
+    const { lines } = read('include::a.adoc[leveloffset=1]\nc\nendif::[]\n\nd', { files: { 'a.adoc': 'a\n\nifdef::x[]\nb' } });
+    expect([lines.get('main.adoc'), lines.get('a.adoc')]).toEqual([['include', 'skipped', 'directive', 'blank', 'text'], ['text', 'blank', 'directive', 'skipped']]);
+  });
+
+  it('do not count in a file that is neither AsciiDoc nor text, be it in a comment', () => {
+    const files = { 'a.rb': '////\ninclude::b.adoc[]\n////\ninclude::b.adoc[]', 'b.adoc': 'b' };
+    expect(read('include::a.rb[]', { files }).lines.get('a.rb')).toEqual(['comment', 'comment', 'comment', 'text']);
+  });
+
+  it('make a value go on over the level offset the render puts below or above them', () => {
+    expect(read(':x: a \\\ninclude::a.adoc[leveloffset=+1]\n\nc', { files: { 'a.adoc': 'b' } }).events[1]).toMatchObject({ type: 'entry', name: 'x', value: 'a :leveloffset: +1', end: { line: 1 } });
+    expect(read('include::a.adoc[leveloffset=+1]\n\nc', { files: { 'a.adoc': ':x: a \\' } }).events[1]).toMatchObject({ type: 'entry', name: 'x', value: 'a' });
+  });
+
+  it('leave a line in the place of a missing file, which can have an underline', () => {
+    const underline = '-'.repeat('Unresolved directive in main.adoc - include::no.adoc[]'.length);
+    expect(kindsOf(`include::no.adoc[]\n${underline}\n\na`, { files: {} })).toEqual(['include', 'underline', 'blank', 'text']);
+    expect(titlesOf(`include::no.adoc[]\n${underline}\n\na`, { files: {} })).toEqual([]);
+  });
+
+  it.each([['ifdef::x[yes]', []], ['ifndef::x[== Yes]', []], ['include::b.adoc[]', ['section 1 B']]])('leave a directive in that line, which counts in an AsciiDoc cell: %j', (directive, titles) => {
+    expect(titlesOf(`[cols="1,1a"]\n|===\ninclude::a|${directive}\n|===`, { files: { 'b.adoc': '== B' } })).toEqual(titles);
+  });
 });

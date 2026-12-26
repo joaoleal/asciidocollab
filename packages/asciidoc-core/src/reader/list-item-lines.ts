@@ -1,4 +1,4 @@
-import { blockTitleOf, entryOf, fenceOf, isAnyItem, isAttributeLine, isLiteralInItem, itemOf, NESTABLE_LISTS, siblingItem, type ItemLine, type ListType } from './line-grammar';
+import { blockTitleOf, entryOf, fenceOf, isAnyItem, isAttributeLine, isLiteralInItem, itemOf, NESTABLE_LISTS, siblingItem, type Fence, type ItemLine, type ListType } from './line-grammar';
 import type { LineReader } from './line-reader';
 import { isBlank, type SourceLine } from './source-line';
 import type { StructureRecorder } from './structure';
@@ -28,8 +28,7 @@ class ItemLines {
 
   read(): readonly SourceLine[] {
     for (let line = this.reader.take(); line !== undefined && this.takes(line); line = this.reader.take());
-    const joint = this.detachedJoint === null ? undefined : this.lines[this.detachedJoint];
-    if (this.detachedJoint !== null && joint !== undefined) this.lines[this.detachedJoint] = { ...joint, text: '' };
+    if (this.detachedJoint !== null) this.lines[this.detachedJoint] = { ...this.lines[this.detachedJoint], text: '' };
     for (let last = this.lines.at(-1); last !== undefined && (last.isJoint || last.text === ''); last = this.lines.at(-1)) {
       this.lines.pop();
       if (last.isJoint) break;
@@ -49,7 +48,8 @@ class ItemLines {
         return true;
       }
     }
-    if (fenceOf(line.text) !== null) return this.takesBlock(line);
+    const fence = fenceOf(line.text);
+    if (fence !== null) return this.takesBlock(line, fence);
     const isJoined = this.continuation === 'joins';
     if (this.item.type === 'dlist' && !isJoined && isAttributeLine(line.text)) return this.takesAttributes(line);
     if (isJoined && !isBlank(line)) return this.takesJoined(line);
@@ -87,12 +87,11 @@ class ItemLines {
   }
 
   /** A delimited block belongs to the item only when it is joined to it. */
-  private takesBlock(fence: SourceLine): boolean {
-    if (this.continuation !== 'joins') return this.endBefore([fence]);
-    const { terminator = '', context = 'open' } = fenceOf(fence.text) ?? {};
-    const block = this.reader.takeUntil({ terminator, keepsComments: true });
-    if (block.last === undefined) this.recorder.addFenced(fence, { context, terminator }, block.last);
-    this.lines.push(fence);
+  private takesBlock(line: SourceLine, fence: Fence): boolean {
+    if (this.continuation !== 'joins') return this.endBefore([line]);
+    const block = this.reader.takeUntil({ terminator: fence.terminator, keepsComments: true });
+    if (block.last === undefined) this.recorder.addFenced(line, fence, block.last);
+    this.lines.push(line);
     this.addAll(block.lines);
     if (block.last !== undefined) this.lines.push(block.last);
     this.continuation = 'none';
@@ -113,7 +112,7 @@ class ItemLines {
       return true;
     }
     if (fenceOf(next.text) !== null || !isAnyItem(next.text) || this.isSibling(next)) {
-      this.reader.putBackAboveNext(held);
+      this.reader.putBackAbove(held, next);
       return false;
     }
     this.addAll(held);
@@ -136,10 +135,12 @@ class ItemLines {
   /** Below a blank line only a `+`, a nested list or an indented paragraph still belong to an item that has a text. */
   private takesBelowBlank(first: SourceLine): boolean {
     let line = first;
-    if (isBlank(line)) {
-      if (this.reader.skipBlankLines() === null) return false;
-      line = this.reader.take() ?? line;
-      if (this.isSibling(line)) return this.endBefore([line]);
+    if (isBlank(first)) {
+      this.reader.skipBlankLines();
+      const next = this.reader.take();
+      if (next === undefined) return false;
+      if (this.isSibling(next)) return this.endBefore([next]);
+      line = next;
     }
     if (line.text === '+') {
       this.detachedJoint = this.lines.length;

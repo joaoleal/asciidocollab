@@ -237,4 +237,27 @@ describe('the blocks that are never closed', () => {
   it('leaves out those of included files, which have other places', () => {
     expect(linesOf('include::a.adoc[]', { files: { 'a.adoc': '\n----\na' } })).toEqual([]);
   });
+
+  it('blames nothing in the file for a block of an included one that starts in the header', () => {
+    expect(linesOf('= Guide\ninclude::a.adoc[]\n\ntext', { files: { 'a.adoc': '====\nx\n====' } })).toEqual([]);
+  });
+
+  it.each([
+    ['a revision', `= Doc\nAna\n${region('ifdef::x[]', 'v1')}\n--\n\ntext`],
+    ['text below another block', `----\na\n----\nb\n${region('ifdef::x[]', '')}\n--\n\nc`],
+    ['a line of a verse', `[verse]\na\n\`\`\`js\n${region('ifdef::x[]', '')}\n\`\`\`\n\ntext`],
+  ])('does not blame a fence the render reads as %s', (_, text) => {
+    expect(linesOf(text)).toEqual([]);
+  });
+
+  it('blames the fence the render leaves open, and none in it that only a region makes one', () => {
+    expect(linesOf(`====\n[literal]\na\n${region('ifdef::x[]', '')}\n--\nb`)).toEqual([1]);
+  });
+
+  it('says nothing of a region where it would take too long to try all others', () => {
+    const regions = Array.from({ length: 14 }, (_, index) => region(`ifdef::a${index}[]`, '----\n===='));
+    const text = `include::big[]\n\n${regions.join('\n')}`;
+    expect(linesOf(text, { files: { big: 'x\n' } })).toEqual(regions.map((_, index) => 4 + 4 * index));
+    expect(linesOf(text, { files: { big: 'x\n'.repeat(8000) } })).toEqual([]);
+  });
 });

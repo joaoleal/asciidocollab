@@ -33,12 +33,15 @@ function comparisonOf(text: string): readonly [string, string, string] | null {
   return null;
 }
 
+/** Decides a condition with the attributes at its line, and with what it finds in place of what is there. */
+export type Condition = (attributes: DocumentAttributes, answers: ConditionAnswers) => ConditionOutcome;
+
 type Operand = string | number | boolean | null;
 
 /** What one side of a comparison stands for: text in quotes, a number, true, false or nothing. */
 function operandOf(side: string, attributes: DocumentAttributes): Operand {
   const isQuoted = (side[0] === '"' || side[0] === "'") && side.endsWith(side[0]);
-  const text = attributes.substitute(isQuoted ? side.slice(1, -1) : side, 'drop') ?? '';
+  const text = attributes.substitute(isQuoted ? side.slice(1, -1) : side, 'drop');
   if (isQuoted) return text;
   if (text === '') return null;
   if (text === 'true' || text === 'false') return text === 'true';
@@ -57,37 +60,31 @@ function compare(left: Operand, operator: string, right: Operand): boolean {
   return operator === '<=' ? low <= high : low >= high;
 }
 
-/**
- * Whether a directive is written so that Asciidoctor opens a region with it. It does no more than skip the line of
- * another.
- *
- * @param directive - A conditional directive other than `endif`.
- * @returns False for an `ifdef` without a name, and for an `ifeval` with one or without a comparison.
- */
-export function isWellFormed(directive: Directive): boolean {
-  return directive.name === 'ifeval' ? directive.target === '' && comparisonOf(directive.text) !== null : directive.target !== '';
-}
+/** The condition of an `ifeval`. */
+const byComparison = (comparison: string, [left, operator, right]: readonly [string, string, string]): Condition => (attributes, answers) => {
+  const isMet = answers.get(comparison) ?? compare(operandOf(left, attributes), operator, operandOf(right, attributes));
+  return { isMet, opposite: new Map([[comparison, !isMet]]) };
+};
 
-/**
- * Decides a condition (`PreprocessorReader.preprocessConditionalDirective`).
- *
- * @param directive - A well-formed `ifdef`, `ifndef` or `ifeval`.
- * @param attributes - The attributes at its line.
- * @param answers - What it finds in place of what is there, to read what the render skips.
- * @returns Whether the lines below it are read, and what that depends on.
- */
-export function decideCondition(directive: Directive, attributes: DocumentAttributes, answers: ConditionAnswers): ConditionOutcome {
-  if (directive.name === 'ifeval') {
-    const [left, operator, right] = comparisonOf(directive.text) ?? ['', '==', ''];
-    const comparison = directive.text.trim();
-    const isMet = answers.get(comparison) ?? compare(operandOf(left, attributes), operator, operandOf(right, attributes));
-    return { isMet, opposite: new Map([[comparison, !isMet]]) };
-  }
-  const target = directive.target.toLowerCase();
+/** The condition of an `ifdef` or `ifndef`. */
+const byNames = (target: string, isMetWhenSet: boolean): Condition => (attributes, answers) => {
   const delimiter = /[,+]/.exec(target)?.[0];
   const names = delimiter === undefined ? [target] : target.split(delimiter);
   const isSet = (name: string): boolean => answers.get(name) ?? attributes.has(name);
   const isMet = delimiter === '+' ? names.every(isSet) : names.some(isSet);
   // Whether any name or all of them decide, it is those that agree with the outcome that made it.
-  return { isMet: isMet === (directive.name === 'ifdef'), opposite: new Map(names.filter((name) => isSet(name) === isMet).map((name) => [name, !isMet])) };
+  return { isMet: isMet === isMetWhenSet, opposite: new Map(names.filter((name) => isSet(name) === isMet).map((name) => [name, !isMet])) };
+};
+
+/**
+ * Reads the condition of a directive (`PreprocessorReader.preprocessConditionalDirective`).
+ *
+ * @param directive - An `ifdef`, `ifndef` or `ifeval`.
+ * @returns Null for one Asciidoctor opens no region with and only skips the line of: an `ifdef` without a name, and an
+ *   `ifeval` with one or without a comparison.
+ */
+export function conditionOf({ name, target, text }: Directive): Condition | null {
+  if (name !== 'ifeval') return target === '' ? null : byNames(target.toLowerCase(), name === 'ifdef');
+  const comparison = target === '' ? comparisonOf(text) : null;
+  return comparison && byComparison(text.trim(), comparison);
 }

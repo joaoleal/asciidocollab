@@ -74,7 +74,7 @@ function withoutVersion(backend: string): string {
  */
 export function changeBackend(values: AttributeValues, written: string, doctype: string, keepsSuffix: boolean): void {
   if (written === '') return;
-  const [own = '', base] = written.split(':', 2);
+  const [own, base] = written.split(':', 2);
   const named = base ?? own;
   if (named.startsWith('xhtml')) values.set('htmlsyntax', 'xml');
   else if (named.startsWith('html') && !values.has('htmlsyntax')) values.set('htmlsyntax', 'html');

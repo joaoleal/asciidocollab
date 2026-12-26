@@ -62,7 +62,7 @@ function attributesOf({ first, middle, last, full, email }: AuthorName): Array<r
     ['firstname', first],
     ...(middle === undefined ? [] : [['middlename', middle] as const]),
     ...(last === undefined ? [] : [['lastname', last] as const]),
-    ['authorinitials', names.map((name) => name[0] ?? '').join('')],
+    ['authorinitials', names.map((name) => name.charAt(0)).join('')],
     ...(email === undefined ? [] : [['email', email] as const]),
   ];
 }
@@ -89,7 +89,7 @@ export function authorAttributes(entries: readonly string[], source: 'line' | 'a
   for (const [index, author] of authors.length > 1 ? authors.entries() : []) {
     for (const [name, value] of author) found.set(`${name}_${index + 1}`, value);
   }
-  if (authors.length > 0) found.set('authors', authors.map((author) => author[0]?.[1] ?? '').join(', '));
+  if (authors.length > 0) found.set('authors', authors.map(([[, name]]) => name).join(', '));
   found.set('authorcount', String(authors.length));
   return found;
 }

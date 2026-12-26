@@ -147,4 +147,9 @@ describe('the lines above a block', () => {
     ] as const) expect([text, shownTextsOf(text)]).toEqual([text, shown]);
     expect(read("[quote, 'A <<r1>>']\nx").markup[0]?.lines[0]?.place).toMatchObject({ from: 9, to: 17 });
   });
+
+  it('are no comments with three slashes', () => {
+    expect(kindsOf('[NOTE]\n///\n* a')).toEqual(['attributes', 'text', 'text']);
+    expect(kindsOf('a::\n///\nb')).toEqual(['term', 'text', 'text']);
+  });
 });

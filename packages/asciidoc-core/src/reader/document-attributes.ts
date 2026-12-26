@@ -145,7 +145,7 @@ const LAST_OF_KIND: ReadonlyMap<string, string> = new Map([['z', 'a'], ['Z', 'A'
 
 const LAST_CHARACTER = 0x10_FF_FF;
 
-const characterAfter = (character: string): string => String.fromCodePoint(Math.min(LAST_CHARACTER, (character.codePointAt(0) ?? 0) + 1));
+const characterAfter = (character: string): string => String.fromCodePoint(Math.min(LAST_CHARACTER, Number(character.codePointAt(0)) + 1));
 
 /** The value of a counter after this one: the next number, or `b` after `a` and `ba` after `az` (`nextval`). */
 function nextCount(value: string): string {
@@ -166,7 +166,7 @@ function nextCount(value: string): string {
     carried ??= first;
   }
   if (carried !== null) return (carried === '0' ? '1' : carried) + behind;
-  const last = /.$/su.exec(value.slice(-2))?.[0] ?? '';
+  const [start, last = start] = value.slice(-2);
   return value.slice(0, value.length - last.length) + characterAfter(last);
 }
 
@@ -214,7 +214,7 @@ export class DocumentAttributes {
     if (isManPage) renamed.set('doctype', MAN_PAGE);
     const values = new Map([...DEFAULTS, ...defaultsBeside(renamed), ...renamed]);
     // An older name stays next to the current one only where the render locks it.
-    for (const name of CURRENT_NAMES.keys()) if (locked.has(name) && given.has(name)) values.set(name, given.get(name) ?? '');
+    for (const [name, value] of given) if (CURRENT_NAMES.has(name) && locked.has(name)) values.set(name, value);
     // What the render has unset is locked without a value, and is not there although Asciidoctor has one for it.
     for (const name of locked) if (!given.has(name) && !SET_ANYWAY.has(name)) values.delete(name);
     for (const name of unset) if (!renamed.has(name)) values.delete(name);
@@ -242,7 +242,17 @@ export class DocumentAttributes {
 
   /** How many levels a title moves down. */
   get levelOffset(): number {
-    return wholeNumber(this.values.get('leveloffset') ?? '');
+    return this.numberIn('leveloffset');
+  }
+
+  /**
+   * The whole number the value of an attribute starts with.
+   *
+   * @param name - What to look for, in small letters.
+   * @returns 0 without a number or a value.
+   */
+  numberIn(name: string): number {
+    return wholeNumber(this.values.get(name) ?? '');
   }
 
   /**
@@ -396,9 +406,20 @@ export class DocumentAttributes {
    *
    * @param text - The text, which can have several lines.
    * @param missing - What to do with a reference to an attribute that is not set.
-   * @returns The text without the lines that are to be dropped, or null where none is left.
+   * @returns The text without the lines that are to be dropped.
    */
-  substitute(text: string, missing: MissingPolicy = this.missingPolicy): string | null {
+  substitute(text: string, missing?: MissingPolicy): string {
+    return this.substituteOrDrop(text, missing) ?? '';
+  }
+
+  /**
+   * The same for a text whose block goes with its last line.
+   *
+   * @param text - The text, which can have several lines.
+   * @param missing - What to do with a reference to an attribute that is not set.
+   * @returns The text, or null where every line of it is to be dropped.
+   */
+  substituteOrDrop(text: string, missing: MissingPolicy = this.missingPolicy): string | null {
     if (!text.includes('{')) return text;
     const lines: string[] = [];
     let length = 0;
@@ -508,7 +529,7 @@ export class DocumentAttributes {
       REFERENCE.lastIndex = start;
       const reference = REFERENCE.exec(text);
       if (reference !== null) {
-        const [whole, before, name = '', behind] = reference;
+        const [whole, before, name, behind] = reference;
         const value = this.referenceTo(name, trial);
         if (before !== undefined || behind !== undefined) replace(start, start + whole.length, `{${name}}`);
         else if (value !== undefined) replace(start, start + whole.length, value);
@@ -525,7 +546,7 @@ export class DocumentAttributes {
         replace(start, close + 1, `{${directive[2]}:${content.replace(/\\$/, '')}}`);
         continue;
       }
-      const [name = '', value] = content.split(':', 2);
+      const [name, value] = content.split(':', 2);
       if (directive[2] === 'set') {
         const isUnset = this.setInText(name, value ?? '', trial);
         isDropped ||= isUnset && (this.values.get('attribute-undefined') || 'drop-line') === 'drop-line';
@@ -568,11 +589,11 @@ export class DocumentAttributes {
    */
   private valueOf(value: string): string {
     const passed = value.endsWith(']') ? PASSED_VALUE.exec(value) : null;
-    if (passed === null) return this.substitute(withEntities(value)) ?? '';
+    if (passed === null) return this.substitute(withEntities(value));
     const inner = value.slice(passed[0].length, -1);
     const substitutions = resolveSubstitutions(passed[1], [], 'inline');
     const escaped = substitutions.includes('specialcharacters') ? withEntities(inner) : inner;
-    return substitutions.includes('attributes') ? (this.substitute(escaped) ?? '') : escaped;
+    return substitutions.includes('attributes') ? this.substitute(escaped) : escaped;
   }
 
   /** The level offset an entry leads to. One without a number, on which Asciidoctor.js never ends, adds nothing. */

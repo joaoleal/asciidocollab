@@ -87,6 +87,9 @@ export interface RegionReadings {
   readonly unreadLines: readonly number[];
 }
 
+/** What the lines of a file are; none for one that was not read. */
+export const kindsIn = ({ lines }: DocumentStructure, file: string): readonly LineKind[] => lines.get(file) ?? [];
+
 /** The answers that open the first of the regions and all others that do not need an opposite one. */
 function needsTogether(regions: readonly SkippedRegion[]): ConditionAnswers {
   const together = new Map<string, boolean>();
@@ -117,7 +120,7 @@ export function readEveryRegion(content: string, options: ReadOptions): RegionRe
   const read = (answers: ConditionAnswers): Reading => readWith(answers, content, options);
   const first = read(start);
   const readings = [first];
-  let unreadLines = (first.lines.get(file) ?? []).flatMap((kind, index) => (kind === 'skipped' ? [index + 1] : []));
+  let unreadLines = kindsIn(first, file).flatMap((kind, index) => (kind === 'skipped' ? [index + 1] : []));
   const tried = new Set([keyOf(start)]);
   const queue = [first];
   let linesRead = first.lineCount;
@@ -141,17 +144,14 @@ export function readEveryRegion(content: string, options: ReadOptions): RegionRe
       queue.push(reading);
     }
   }
-  for (const reading of linesRead > MAX_LINES_READ_TOGETHER ? [] : readTogether(first, read, mayHelp)) {
-    add(reading);
-    if (linesRead > MAX_LINES_READ_TOGETHER) break;
-  }
+  for (const reading of readTogether(first, read, mayHelp, () => linesRead <= MAX_LINES_READ_TOGETHER)) add(reading);
   return { readings, unreadLines };
 }
 
 /** Reads on with as many of the regions left at once as go together, a few times, as those can have others in them. */
-function* readTogether(start: Reading, read: (answers: ConditionAnswers) => Reading, isWanted: (region: SkippedRegion) => boolean): Generator<Reading> {
+function* readTogether(start: Reading, read: (answers: ConditionAnswers) => Reading, isWanted: (region: SkippedRegion) => boolean, isAffordable: () => boolean): Generator<Reading> {
   let last = start;
-  for (let count = 0; count < MAX_READINGS_TOGETHER; count++) {
+  for (let count = 0; count < MAX_READINGS_TOGETHER && isAffordable(); count++) {
     const needs = needsTogether(last.skippedRegions.filter((region) => isWanted(region)));
     if (needs.size === 0) return;
     last = read(new Map([...last.answers, ...needs]));
@@ -218,5 +218,5 @@ export function unsureLines(structure: DocumentStructure, file: string): number[
   const underlined = new Set(structure.events.flatMap((event) => (event.type === 'heading' && event.isUnderlined && event.place.file === file ? [event.place.line] : [])));
   const isUnsure = (kind: LineKind, line: number): boolean =>
     UNSURE_KINDS.has(kind) || line > lastSure || structure.doubtfulLines.get(file)?.has(line) === true || (linesAbove.has(line) && (TITLE_KINDS.has(kind) || (kind === 'title' && underlined.has(line))));
-  return (structure.lines.get(file) ?? []).flatMap((kind, index) => (isUnsure(kind, index + 1) ? [index + 1] : []));
+  return kindsIn(structure, file).flatMap((kind, index) => (isUnsure(kind, index + 1) ? [index + 1] : []));
 }

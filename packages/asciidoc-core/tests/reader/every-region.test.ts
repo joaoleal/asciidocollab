@@ -111,4 +111,16 @@ describe('reading every conditional region', () => {
     expect(readEveryRegion(includes + regions, withIncluded(1999)).readings).toHaveLength(1);
     expect(readEveryRegion(includes + regions, withIncluded(1)).readings).toHaveLength(13);
   });
+
+  it('asks for the opposite of what a condition finds only one region at a time', () => {
+    const others = Array.from({ length: 16 }, (_, index) => `ifdef::a${index}[]\nx\nendif::[]\n`).join('');
+    const { readings, unreadLines } = readEveryRegion(`${others}ifdef::z[]\ny\nendif::[]\n\n:z: 1\n\nifndef::z[]\nz\nendif::[]`, optionsFor());
+    expect(readings).toHaveLength(18);
+    expect(readings.slice(16).map(({ answers }) => answers.get('z'))).toEqual([true, false]);
+    expect(unreadLines).toEqual([]);
+  });
+
+  it('starts with what the document says itself', () => {
+    expect(readEveryRegion('ifdef::x[]\na\nendif::[]', { file: 'main.adoc' }).readings.map(({ answers }) => [...answers])).toEqual([[], [['x', true]]]);
+  });
 });

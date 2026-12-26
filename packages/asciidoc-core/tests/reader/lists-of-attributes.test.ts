@@ -1,6 +1,7 @@
 import { readAttributeList } from '../../src/reader/attribute-list';
 import { readsCrossReferences, type Substitution } from '../../src/reader';
 import { resolveSubstitutions } from '../../src/reader/substitutions';
+import { kindsOf, read, shownTextsOf } from './reading';
 
 /** What a list sets, by name. */
 const listed = (text: string): Record<string, string | null> => Object.fromEntries([...readAttributeList(text)].map(([name, value]) => [name, value.text]));
@@ -31,6 +32,26 @@ describe('a list of attributes', () => {
 
   it('knows where the values stand', () => {
     expect([...readAttributeList('a, id="x", b=y').values()].map(({ start }) => start)).toEqual([0, 7, 13]);
+  });
+
+  it('ends in blanks behind a quoted value', () => {
+    expect(listed('"verse" ')).toEqual({ 1: 'verse' });
+    expect(kindsOf('["verse" ]\n* a')).toEqual(['attributes', 'verbatim']);
+  });
+
+  it('takes no option from an empty place, and none from the word for no value', () => {
+    expect(listed('opts=",header"')).toEqual({ 'header-option': '' });
+    expect(listed('opts=None,title=None')).toEqual({});
+  });
+
+  it('gives a block macro the id and the title its references stand for', () => {
+    const { events, markup } = read('image::a.png[id={y},title={t}]', { attributes: { y: 'k', t: 'T' } });
+    expect(events).toMatchObject([{ type: 'anchor', id: 'k', place: { line: 1, from: 0 } }]);
+    expect(markup.map(({ lines }) => lines[0]?.text)).toEqual(['T']);
+  });
+
+  it('takes the title away with an empty one', () => {
+    expect(shownTextsOf('.Above\n[title=""]\na')).toEqual(['a']);
   });
 });
 

@@ -70,6 +70,31 @@ describe('the cells of a table', () => {
   it('take no text from comments', () => {
     expect(kindsOf(table('|a\n// c\n|b'))).toEqual(['fence', 'table', 'comment', 'table', 'fence']);
   });
+
+  it('take a letter that is no style for text, and leave out a column that is not written like one', () => {
+    expect(kindsOf(table('v|* a\na|* b'))).toEqual(['fence', 'table', 'item', 'fence']);
+    expect(kindsOf(table('s|* a\n|* b', '[cols=1a]'))).toEqual(['attributes', 'fence', 'table', 'item', 'fence']);
+    expect(kindsOf(table('|* a\n|* b', '[cols="1a,x!"]'))).toEqual(['attributes', 'fence', 'item', 'item', 'fence']);
+  });
+
+  it('start below blank lines behind the separator', () => {
+    expect(shownTextsOf(table('|a |\n\n* b', '[cols="1,1a"]'))).toEqual(['a', 'b']);
+    expect(shownTextsOf(table('|a |\n\n|c |d'))).toEqual(['a', 'c', 'd']);
+  });
+
+  it('are written with bars in a format nobody knows', () => {
+    expect(shownTextsOf(table('|a|b', '[format=foo]'))).toEqual(['a', 'b']);
+  });
+
+  it('are empty behind a separator at the end of a line, and go on below an escaped one', () => {
+    expect(shownTextsOf(',===\na,\nc,d\n,===')).toEqual(['a', 'c', 'd']);
+    expect(shownTextsOf(':===\na:\nc:d\n:===')).toEqual(['a', 'c', 'd']);
+    expect(read(':===\na\\:\nc:d\n:===').markup.map(({ lines }) => lines.map(({ text }) => text))).toEqual([['a:', 'c'], ['d']]);
+  });
+
+  it('have no row of titles below blank lines', () => {
+    expect(kindsOf(table('\n\n|* a\n\n|* b', '[cols=1a]'))).toEqual(['attributes', 'fence', 'blank', 'blank', 'item', 'blank', 'item', 'fence']);
+  });
 });
 
 describe('an AsciiDoc cell', () => {
@@ -175,5 +200,15 @@ describe('an AsciiDoc cell', () => {
     expect(read(`a:: b\n+\n${table('a|{counter:n}')}\n\nx`).shownAttributes.get('n')).toBe('1');
     expect(read(`* b\n+\n${table('a|{counter:n}')}\n\nx`).shownAttributes.get('n')).toBe('1');
     expect(read(`a:: b\n\nx\n\n${table('a|{counter:n}')}`).shownAttributes.get('n')).toBe('1');
+  });
+
+  it('hides nothing but its ids and texts in a row that is dropped', () => {
+    const { events } = read(`${table('|a|b\na|:z: 1\n\n[[m]]\nc', '[cols=2*]')}\n\n<<m>>`);
+    expect(events).toMatchObject([{ type: 'entry', name: 'z', value: '1' }, { type: 'anchor', id: 'm', isTarget: false }]);
+  });
+
+  it('may start with a comment that holds a title', () => {
+    expect(titlesOf(table('a|\n[comment]\n== A\n\nb'))).toEqual(['section 1 A']);
+    expect(titlesOf(table('a|\n[comment]\nA b c\n-----\n\nb'))).toEqual(['section 1 A b c']);
   });
 });

@@ -160,12 +160,12 @@ export class LineReader {
    * directive, Asciidoctor takes the first character off the first of them in place of the backslash.
    *
    * @param lines - The attribute lines, in their order.
+   * @param next - The line below them, which is the next one.
    */
-  putBackAboveNext(lines: readonly SourceLine[]): void {
-    const next = this.held.at(-1);
+  putBackAbove(lines: readonly SourceLine[], next: SourceLine): void {
     const [first, ...others] = lines;
-    const escaped = next === undefined ? null : this.source.withEscape(next);
-    if (escaped === null || first === undefined) {
+    const escaped = this.source.withEscape(next);
+    if (escaped === null) {
       this.putBack(lines);
       return;
     }

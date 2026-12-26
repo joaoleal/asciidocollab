@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { render, act, waitFor } from '@testing-library/react';
+import { render, renderHook, act, waitFor } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { Compartment } from '@codemirror/state';
 import { diagnosticCount, forceLinting } from '@codemirror/lint';
@@ -1308,6 +1308,13 @@ describe('useEditorMount diagnostics', () => {
     rendered.rerender(options);
     await expectMarks((count) => count === 0);
     rendered.unmount();
+  });
+
+  test('are asked for by nobody while there is no place for the editor', () => {
+    const index = buildProjectSymbolIndex('open', () => 'text', () => null);
+    const { result, unmount } = renderHook(() => useEditorMount(baseOptions({ getProjectIndex: () => index })));
+    expect(result.current.viewReference.current).toBeNull();
+    unmount();
   });
 });
 

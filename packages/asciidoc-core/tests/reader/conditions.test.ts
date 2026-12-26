@@ -14,7 +14,7 @@ describe('conditional directives', () => {
     ['ifndef::a[]', false], ['ifndef::b[]', true], ['ifndef::a,b[]', false], ['ifndef::a+b[]', true],
     ['ifeval::["{a}" == "1"]', true], ['ifeval::[{a} > 0]', true], ['ifeval::[{a} >= 1.5]', false], ['ifeval::[{a} < 2]', true], ['ifeval::[{a} <= 0]', false], ['ifeval::[{a} != 1]', false],
     ['ifeval::["1"\t== "1"]', false], ['ifeval::["1" ==\t"1"]', false], ['ifeval::["1"  ==  "1"]', true],
-    ["ifeval::['x' < 'y']", true], ['ifeval::["{b}" == ""]', true], ['ifeval::[{b} == 1]', false], ['ifeval::[true == true]', true], ['ifeval::[true == 1]', false],
+    ["ifeval::['x' < 'y']", true], ['ifeval::["{b}" == ""]', true], ['ifeval::[{b} == 1]', false], ['ifeval::[true == true]', true], ['ifeval::[true == 1]', false], ['ifeval::[{sp} == {sp}]', true], ['ifeval::[{sp} == 1]', false],
   ])('decide %s', (directive, isMet) => {
     expect(shownTextsOf(`${directive}\ntext\nendif::[]`, { attributes: { a: '1' } })).toEqual(isMet ? ['text'] : []);
   });
@@ -67,5 +67,9 @@ describe('conditional directives', () => {
       { needs: new Map([['a', true], ['b', true]]), place: { file: 'main.adoc', line: 1, from: 0, to: 12 }, files: new Set(['main.adoc']), end: { file: 'main.adoc', line: 3, from: 15, to: 24 } },
       { needs: new Map([['1 == 2', true]]), place: { file: 'main.adoc', line: 4, from: 25, to: 41 }, files: new Set(['main.adoc']), end: { file: 'main.adoc', line: 6, from: 44, to: 53 } },
     ]);
+  });
+
+  it('are text with a line separator between the brackets', () => {
+    expect(kindsOf('ifdef::x[a\u2028b]\n\nifdef::x[c]')).toEqual(['text', 'blank', 'skipped']);
   });
 });

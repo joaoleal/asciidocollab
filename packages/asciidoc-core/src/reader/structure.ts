@@ -275,9 +275,8 @@ export class StructureRecorder {
    * @param kind - What it is.
    */
   mark(line: SourceLine | undefined, kind: LineKind): void {
-    if (line === undefined || line.file === null) return;
-    const kinds = this.kinds.get(line.file);
-    if (kinds !== undefined) kinds[line.number - 1] = kind;
+    const kinds = line === undefined || line.file === null ? undefined : this.kinds.get(line.file);
+    if (line !== undefined && kinds !== undefined) kinds[line.number - 1] = kind;
   }
 
   /**
@@ -466,6 +465,6 @@ function rangeIn(line: SourceLine, start: number, end: number): Pick<Place, 'fro
  * @param end - The index behind its last one.
  * @returns The place, which is the whole line where an attribute reference made the text.
  */
-export function placeIn(line: TextLine, start: number, end: number): Place {
-  return placeOf(line.source, start, end) ?? line.place;
+export function placeIn({ place, source }: TextLine, start: number, end: number): Place {
+  return source.span === undefined ? { ...place, ...rangeIn(source, start, end) } : place;
 }

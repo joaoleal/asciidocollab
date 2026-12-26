@@ -1,9 +1,8 @@
 import { authorAttributes, revisionAttributes, splitAuthors } from './author-and-revision';
 import { BlockAttributes } from './block-attributes';
 import { withEntities } from './document-attributes';
-import type { TitleLine } from './line-grammar';
 import type { LineReader } from './line-reader';
-import type { DocumentContext, LinesAboveReader } from './lines-above';
+import type { DocumentContext, LinesAboveReader, TitleAhead } from './lines-above';
 
 /** What the title of a man page is without one. */
 const DEFAULT_COMMAND = 'command';
@@ -20,7 +19,7 @@ function namesAndPurpose(text: string): readonly [string, string] | null {
 interface AuthorLine {
   readonly written: ReadonlyMap<string, string>;
   /** The values its names had after it, which an entry above it or the host may have set before. */
-  readonly set: ReadonlyMap<string, string>;
+  readonly set: ReadonlyMap<string, string | undefined>;
 }
 
 /** What the header leaves for the body. */
@@ -70,11 +69,11 @@ export class HeaderReader {
   }
 
   /** Reads the title and the lines right below it. */
-  private readDocumentTitle(reader: LineReader, title: TitleLine, above: BlockAttributes): void {
+  private readDocumentTitle(reader: LineReader, title: TitleAhead, above: BlockAttributes): void {
     const { attributes, recorder, isNested } = this.context;
     if (above.id?.place) recorder.add({ type: 'anchor', id: above.id.id, place: above.id.place, isTarget: true, isNested });
     const text = this.linesAbove.readTitle(reader, title, above, 'document', 0);
-    const shown = attributes.get('doctitle') || (attributes.substitute(withEntities(text)) ?? '');
+    const shown = attributes.get('doctitle') || attributes.substitute(withEntities(text));
     attributes.setFromHeader('doctitle', shown);
     if (title.isUnderlined && !attributes.isLocked('compat-mode')) attributes.setFromHeader('compat-mode', '');
     const separator = above.get('separator');
@@ -93,14 +92,15 @@ export class HeaderReader {
     const { recorder } = this.context;
     let line: AuthorLine | null = null;
     this.linesAbove.readHeaderEntries(reader);
-    if (reader.peek()?.text) {
-      const author = reader.take();
-      recorder.mark(author, 'author');
-      const written = authorAttributes(splitAuthors(author?.text ?? ''), 'line');
+    const author = reader.peek();
+    if (author?.text) {
+      recorder.mark(reader.take(), 'author');
+      const written = authorAttributes(splitAuthors(author.text), 'line');
       line = { written, set: this.setUnlessSet(written) };
       this.linesAbove.readHeaderEntries(reader);
-      const revision = revisionAttributes(reader.peek()?.text ?? '');
-      if (reader.peek()?.text && revision !== null) {
+      const below = reader.peek()?.text;
+      const revision = below ? revisionAttributes(below) : null;
+      if (revision !== null) {
         recorder.mark(reader.take(), 'revision');
         this.setUnlessSet(revision);
       }
@@ -111,25 +111,27 @@ export class HeaderReader {
   }
 
   /** Sets what the document or the host has not set yet, and returns the values these names have now. */
-  private setUnlessSet(found: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  private setUnlessSet(found: ReadonlyMap<string, string>): AuthorLine['set'] {
     const { attributes } = this.context;
     for (const [name, value] of found) {
-      if (name === 'authorcount' || !attributes.has(name)) attributes.setFromHeader(name, attributes.substitute(withEntities(value)) ?? '');
+      if (name === 'authorcount' || !attributes.has(name)) attributes.setFromHeader(name, attributes.substitute(withEntities(value)));
     }
-    return new Map([...found.keys()].map((name) => [name, attributes.get(name) ?? '']));
+    return new Map([...found.keys()].map((name) => [name, attributes.get(name)]));
   }
 
   /** Names the authors that entries give, unless they only repeat the author line. */
   private nameAuthors(line: AuthorLine | null): void {
     const { attributes } = this.context;
     const isChanged = (name: string): boolean => attributes.get(name) !== line?.set.get(name);
+    const author = attributes.get('author');
+    const authors = attributes.get('authors');
     let found: ReadonlyMap<string, string>;
-    if (attributes.has('author') && isChanged('author')) {
-      const own = new Map(authorAttributes([attributes.get('author') ?? ''], 'attribute'));
+    if (author !== undefined && isChanged('author')) {
+      const own = new Map(authorAttributes([author], 'attribute'));
       if (line === null || isChanged('authorinitials')) own.delete('authorinitials');
       found = own;
-    } else if (attributes.has('authors') && isChanged('authors')) {
-      found = authorAttributes(splitAuthors(attributes.get('authors') ?? ''), 'attribute');
+    } else if (authors !== undefined && isChanged('authors')) {
+      found = authorAttributes(splitAuthors(authors), 'attribute');
     } else {
       found = authorAttributes(this.numberedAuthors(line), 'attribute');
     }
@@ -147,12 +149,12 @@ export class HeaderReader {
     const { attributes } = this.context;
     const authors: string[] = [];
     let isChanged = false;
-    for (let number = 1; attributes.has(`author_${number}`); number++) {
-      const name = attributes.get(`author_${number}`) ?? '';
+    const nameOf = (number: number): string | undefined => attributes.get(`author_${number}`);
+    for (let number = 1, name = nameOf(1); name !== undefined; name = nameOf(++number)) {
       const isWritten = name === line?.written.get(`author_${number}`);
       isChanged ||= !isWritten;
-      const parts = ['firstname', 'middlename', 'lastname'].map((part) => line?.written.get(`${part}_${number}`)?.replaceAll(' ', '_') ?? '');
-      authors.push(isWritten ? parts.filter((part) => part !== '').join(' ') : name);
+      const parts = ['firstname', 'middlename', 'lastname'].map((part) => line?.written.get(`${part}_${number}`)?.replaceAll(' ', '_'));
+      authors.push(isWritten ? parts.filter(Boolean).join(' ') : name);
     }
     return isChanged ? authors : [];
   }
@@ -175,7 +177,7 @@ export class HeaderReader {
     const title = attributes.get('doctitle') ?? '';
     const open = title.endsWith(')') ? title.indexOf('(', 1) : -1;
     const fallback = attributes.get('docname') || DEFAULT_COMMAND;
-    attributes.setFromHeader('mantitle', open === -1 ? title || fallback : (attributes.substitute(title.slice(0, open).trimEnd()) ?? '').toLowerCase());
+    attributes.setFromHeader('mantitle', open === -1 ? title || fallback : attributes.substitute(title.slice(0, open).trimEnd()).toLowerCase());
     attributes.setFromHeader('manvolnum', open === -1 ? '1' : title.slice(open + 1, -1).trim());
     const name = attributes.get('manname');
     if (name && attributes.get('manpurpose')) {
@@ -194,7 +196,7 @@ export class HeaderReader {
     if (heading === null || heading.level === 1) for (const kept of ['manname', 'mannames']) attributes.setFromHeader(kept, fallback);
   }
 
-  private readsNameAndPurpose(reader: LineReader, heading: TitleLine): boolean {
+  private readsNameAndPurpose(reader: LineReader, heading: TitleAhead): boolean {
     const { attributes, recorder, isNested } = this.context;
     const title = this.linesAbove.readTitle(reader, heading, new BlockAttributes(), 'name', Math.max(0, 1 + attributes.levelOffset));
     reader.skipBlankLines();
@@ -205,11 +207,11 @@ export class HeaderReader {
     recorder.markAll(lines, 'text');
     recorder.markAll(comments, 'comment');
     recorder.addMarkup(lines, ['attributes'], isNested);
-    const commands = (attributes.substitute(names) ?? '').split(',').map((name) => name.trimStart());
+    const commands = attributes.substitute(names).split(',').map((name) => name.trimStart());
     if (!attributes.has('manname-title')) attributes.setFromHeader('manname-title', title);
-    attributes.setFromHeader('manname', commands[0] ?? '');
+    attributes.setFromHeader('manname', commands[0]);
     attributes.setFromHeader('mannames', commands.join(','));
-    attributes.setFromHeader('manpurpose', attributes.substitute(purpose) ?? '');
+    attributes.setFromHeader('manpurpose', attributes.substitute(purpose));
     return true;
   }
 }

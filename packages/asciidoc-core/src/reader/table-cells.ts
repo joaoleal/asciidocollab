@@ -1,4 +1,4 @@
-import type { ListedAttributes } from './attribute-list';
+import { textOf, type ListedAttributes } from './attribute-list';
 import { joinParts, partOf, type SourceLine } from './source-line';
 
 /** How the text of a cell is read: as a document of its own, as it stands, as any text, or as any text from a list of values. */
@@ -76,7 +76,8 @@ function columnsOf(cols: string): Array<CellContent | null> {
   const columns: Array<CellContent | null> = [];
   for (const record of written === '' ? [] : written.split(written.includes(',') ? ',' : ';')) {
     const match = COLUMN_SPEC.exec(record);
-    for (let count = match === null ? 0 : countOf(match[1]); count > 0 && columns.length < MAX_COUNT; count--) columns.push(contentOf(match?.[2]));
+    if (match === null) continue;
+    for (let count = countOf(match[1]); count > 0 && columns.length < MAX_COUNT; count--) columns.push(contentOf(match[2]));
   }
   return columns;
 }
@@ -90,7 +91,7 @@ function quoteStateAfter(before: QuoteState, text: string): QuoteState {
     const isQuote = text[at] === '"';
     if (state === 'inside') state = isQuote ? 'behind-quote' : 'inside';
     else if (isQuote) state = 'inside';
-    else if (state === 'behind-quote' || (text[at] ?? '').trim() !== '') state = 'outside';
+    else if (state === 'behind-quote' || text[at].trim() !== '') state = 'outside';
   }
   return state;
 }
@@ -102,8 +103,9 @@ class CellText {
   private open: SourceLine[] = [];
   private quoteState: QuoteState = 'start';
 
+  /** Whether it has no line yet, at the start of one. */
   get isEmpty(): boolean {
-    return this.lines.length === 0 && this.open.every((part) => part.text === '');
+    return this.lines.length === 0;
   }
 
   add(part: SourceLine): void {
@@ -119,8 +121,7 @@ class CellText {
   }
 
   private joinOpenLine(): void {
-    const line = joinParts(this.open);
-    if (line !== undefined) this.lines.push(line);
+    if (this.open.length > 0) this.lines.push(joinParts(this.open));
     this.open = [];
   }
 
@@ -167,7 +168,7 @@ function withoutQuotes(lines: readonly SourceLine[]): readonly SourceLine[] {
       parts.push(partOf(line, at, next));
       at = next === end ? end : next + 1;
     }
-    return joinParts(parts) ?? line;
+    return joinParts(parts);
   });
 }
 
@@ -179,13 +180,13 @@ function documentLines(cell: readonly SourceLine[], isBelowSeparator: boolean): 
   const lines = [...cell];
   while (isBlankText(lines.at(-1))) lines.pop();
   const last = lines.at(-1);
-  if (last !== undefined) lines[lines.length - 1] = partOf(last, 0, last.text.trimEnd().length);
+  if (last === undefined) return lines;
+  lines[lines.length - 1] = partOf(last, 0, last.text.trimEnd().length);
   const [first] = lines;
-  if (first === undefined) return lines;
   if (first.text === '' && isBelowSeparator) return lines.slice(lines.findIndex((line) => line.text !== ''));
   while (isBlankText(lines[0])) lines.shift();
   const [inked] = lines;
-  if (inked !== undefined) lines[0] = partOf(inked, inked.text.length - inked.text.trimStart().length);
+  lines[0] = partOf(inked, inked.text.length - inked.text.trimStart().length);
   return lines;
 }
 
@@ -213,12 +214,13 @@ class TableScanner {
   constructor(private readonly lines: readonly SourceLine[], private readonly table: TableFormat) {
     const { attributes, fence, isNested } = table;
     const byFence = fence.startsWith(',') ? 'csv' : (fence.startsWith(':') ? 'dsv' : 'psv');
-    const written = attributes.get('format')?.text ?? byFence;
-    const known = SEPARATORS.has(written) ? written : 'psv';
-    const separator = attributes.get('separator')?.text;
+    const written = textOf(attributes, 'format') ?? byFence;
+    const usual = SEPARATORS.get(written);
+    const known = usual === undefined ? 'psv' : written;
+    const separator = textOf(attributes, 'separator');
     this.format = known === 'tsv' ? 'csv' : known;
-    this.separator = separator ? separator.replace(/^\\t$/, '\t') : (known === 'psv' && isNested ? '!' : (SEPARATORS.get(known) ?? '|'));
-    this.columns = columnsOf(attributes.get('cols')?.text ?? '');
+    this.separator = separator ? separator.replace(/^\\t$/, '\t') : (known === 'psv' && isNested ? '!' : (usual ?? '|'));
+    this.columns = columnsOf(textOf(attributes, 'cols') ?? '');
     this.width = this.columns.length === 0 ? -1 : this.columns.length;
     const isFilledAtOnce = this.skipBlankLines() === 0;
     if (attributes.has('header-option')) this.header = 'sure';
@@ -230,7 +232,6 @@ class TableScanner {
     let boundary: number | null = null;
     for (let count = 0; this.at < this.lines.length; count++) {
       const line = this.lines[this.at++];
-      if (line === undefined) break;
       let rest: SourceLine | null = line;
       if (count > 0 && line.text === '') {
         rest = null;
@@ -241,17 +242,17 @@ class TableScanner {
           rest = start;
           boundary = null;
         } else if (boundary !== null && boundary === count) {
-          this.refuseHeader();
+          this.header = 'none';
           boundary = null;
         }
       }
       if (count === 0 && this.header === 'implicit') {
         if (this.lines[this.at]?.text === '') boundary = 1;
-        else this.refuseHeader();
+        else this.header = 'none';
       }
       this.readLine(line, rest);
       if (count === 0 && this.format === 'csv' && this.isOpen && boundary !== null && this.text.hasOpenQuote()) {
-        this.refuseHeader();
+        this.header = 'none';
         boundary = null;
       }
       if (!this.isOpen) this.skipBlankLines();
@@ -290,10 +291,6 @@ class TableScanner {
   private contentOf(cell: ReadCell, isTitle: boolean): CellContent {
     const content = isTitle ? 'text' : (cell.style ?? this.columns[cell.column] ?? 'text');
     return content !== 'asciidoc' && this.format !== 'psv' ? 'value' : content;
-  }
-
-  private refuseHeader(): void {
-    if (this.header === 'implicit') this.header = 'none';
   }
 
   private skipBlankLines(): number {
@@ -381,7 +378,7 @@ class TableScanner {
       this.row.push(cell);
       for (let below = 1; below < spec.rows; below++) this.spans[below] = (this.spans[below] ?? 0) + spec.columns;
       this.filled += spec.columns;
-      const missing = this.width === -1 ? 0 : this.width - this.filled - (this.spans[0] ?? 0);
+      const missing = this.width === -1 ? 0 : this.width - this.filled - this.spans[0];
       if (missing <= 0 && (this.width !== -1 || this.cellLine > 0 || (isAtLineEnd && count === repeat))) this.closeRow(missing === 0);
     }
     this.isOpen = false;
