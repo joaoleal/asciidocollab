@@ -455,16 +455,15 @@ Read first what changed, in the
 doesn't know the new version yet. Make a backup, then get the new version.
 
 **From a release:** download and check the archive of the new version as in [Deploy](#2-deploy), next to the
-folder `asciidocollab/`. In that folder, unpack it over the installation:
+folder `asciidocollab/`. In that folder, make the backup:
 
 ```bash
 ./docker/backup.sh
 ```
 
-Unpacking replaces a link to a folder with a plain folder. So if `docker` itself is a link, put the real folder in
-its place first. If `docker/git-ca` or `docker/pdf-extensions` is one, make the link again after unpacking.
-
-Go on only if the backup succeeds, because going back may need it:
+Go on only if the backup succeeds, because going back may need it. `docker`, `docker/git-ca` and
+`docker/pdf-extensions` have to be real folders: if one is a link, put the folder it links to in its place first,
+because unpacking replaces links. Then unpack the new version over the installation:
 
 ```bash
 tar -xzpf ../asciidocollab-<new version>.tar.gz --strip-components=1
@@ -597,10 +596,10 @@ run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
 Look up first, in `CHANGELOG.md`, whether the version you leave changed the schema. The older version brings its
 older changelog.
 
-**From a release:** unpack the archive of the previous version over the installation, as for an upgrade, with the
-same care for links:
-`tar -xzpf ../asciidocollab-<previous version>.tar.gz --strip-components=1`. **From the source:** run `git checkout <previous version>`,
-then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
+**From a release:** unpack the archive of the previous version over the installation, as for an upgrade:
+`tar -xzpf ../asciidocollab-<previous version>.tar.gz --strip-components=1`.
+
+**From the source:** run `git checkout <previous version>`, then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
 images that are there, and those of the newer version would change the schema again.
 
 Schema changes do not roll back by themselves. If the version you leave changed the schema,
