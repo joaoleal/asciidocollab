@@ -63,9 +63,18 @@ Then, in that folder:
 
 # Add your SMTP details, the only values you must fill in by hand.
 $EDITOR docker/.env
+```
 
-docker compose -f docker/docker-compose.prod.yml up -d            # from a release
-docker compose -f docker/docker-compose.prod.yml up -d --build    # from the source
+Start a release:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d
+```
+
+Or build the source and start it. Without `--build`, Docker would first look for published images:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
 The first build from the source takes about half an hour, because it compiles the PDF engine. Docker
@@ -89,8 +98,9 @@ air-gapped network. Give the generator the address instead of a domain:
 
 ```bash
 ./docker/generate-secrets.sh --domain 192.168.1.10
-docker compose -f docker/docker-compose.prod.yml up -d    # add --build when you build from the source
 ```
+
+Then start it as above, with `--build` if you install from the source.
 
 Let's Encrypt cannot issue a certificate for an IP or a name that does not
 resolve publicly, so the stack uses a self-signed certificate from Caddy's own
