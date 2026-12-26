@@ -98,7 +98,10 @@ settings() { docker compose --env-file "$STACK/.env" --project-directory "$STACK
   const config = JSON.parse(require("fs").readFileSync(0, "utf8"));
   for (const service of Object.values(config.services)) { delete service.build; if (service.image.startsWith("asciidocollab")) delete service.image; }
   console.log(JSON.stringify(config));'; }
-[ "$(settings docker/docker-compose.prod.yml)" = "$(settings "$STACK/docker-compose.prod.yml")" ] \
+# Assigned first, because a failure inside a comparison would go unnoticed.
+repository_settings="$(settings docker/docker-compose.prod.yml)"
+archive_settings="$(settings "$STACK/docker-compose.prod.yml")"
+[ "$repository_settings" = "$archive_settings" ] \
   || die "The compose file in the archive has other settings than docker/docker-compose.prod.yml."
 
 if ! compose up -d --no-build --wait --wait-timeout 240; then

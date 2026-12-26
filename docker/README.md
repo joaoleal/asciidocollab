@@ -467,6 +467,8 @@ docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the ne
 The archive has no `docker/.env`, `docker/pki/`, backups, CA certificates or PDF extensions, so yours stay.
 It replaces every file that came with the previous version, among them `docker-compose.prod.yml` and
 `Caddyfile`. Keep your own changes to the stack in a second compose file.
+If `docker/git-ca` or `docker/pdf-extensions` is a link to another folder, unpacking puts a plain folder in
+its place, so make the link again.
 
 **From the source:**
 
@@ -504,11 +506,21 @@ Subsequent upgrades then work normally. A fresh install needs none of this.
 
 #### Moving from a source build to a release
 
-The data is in Docker volumes, which the release uses too. Only your settings have to move. Go to the
-folder that holds the clone, `asciidocollab/`, and make room for the release, which has the same folder name:
+The data is in Docker volumes, which the release uses too. Only your settings have to move.
+
+In the clone, get the current scripts, because an old clone has no `docker/backup.sh`, and make a backup.
+Go on only if it succeeds:
 
 ```bash
-./asciidocollab/docker/backup.sh
+git pull
+./docker/generate-secrets.sh
+./docker/backup.sh
+```
+
+Stop the installation and make room for the release, which has the same folder name:
+
+```bash
+cd ..
 docker compose -f asciidocollab/docker/docker-compose.prod.yml stop
 mv asciidocollab asciidocollab-source
 tar -xzf asciidocollab-0.9.0.tar.gz
@@ -553,7 +565,9 @@ run `./docker/generate-secrets.sh --domain <new domain>` and then `up -d` again.
 ### Rollback
 
 **From a release:** unpack the archive of the previous version over the installation, from the folder that
-holds `asciidocollab/`. **From the source:** run `git checkout <previous version>`.
+holds `asciidocollab/`, and go into that folder. **From the source:** run `git checkout <previous version>`,
+then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
+images that are there, and those of the newer version would change the schema again.
 
 Schema changes do not roll back by themselves. If the version you leave changed the schema, which
 `CHANGELOG.md` says, put back the backup you made before the upgrade. What was written since is lost:
@@ -562,7 +576,7 @@ Schema changes do not roll back by themselves. If the version you leave changed 
 ./docker/restore.sh docker/backups/<date and time>    # only if the schema changed
 ```
 
-Then start the previous version, with `--build` if you build from the source:
+Then start the previous version:
 
 ```bash
 docker compose -f docker/docker-compose.prod.yml up -d

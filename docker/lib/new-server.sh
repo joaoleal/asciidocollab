@@ -87,17 +87,11 @@ builds_images() { compose config --no-interpolate | grep '^    build:' > /dev/nu
 
 set_up_new_server() {
   create_settings
-  get_images
-  create_containers
-}
-
-get_images() {
   if builds_images; then
     say "building the images"
     compose build
   fi
-  say "downloading the images that are not here yet"
-  compose pull --policy missing --ignore-buildable
+  create_containers
 }
 
 # An unfinished setup keeps its docker/.env, to which generate-secrets.sh may have added settings.
@@ -112,7 +106,7 @@ create_settings() {
   "$DOCKER_DIR/generate-secrets.sh"
 }
 
-# Starts nothing but the database: until the data is there, a visitor could register as the administrator.
+# Downloads the images that are not here yet. Starts nothing but the database: until the data is there, a visitor could register as the administrator.
 create_containers() {
   compose up -d --no-build --wait postgres
   give_keys_to_containers

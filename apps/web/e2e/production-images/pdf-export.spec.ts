@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import packageManifest from '../../package.json';
 import { test, expect } from '@playwright/test';
 import { TEST_USER } from '../helpers/test-user';
 
@@ -6,6 +7,8 @@ import { TEST_USER } from '../helpers/test-user';
  * Exports a PDF as the first user of a new installation does, from the production images and through
  * the edge proxy. The other suites run a web server from the checkout without the proxy, so they
  * cannot see an engine left out of the image, or one the proxy's content security policy blocks.
+ *
+ * On the way it looks at the version in the account menu, which is set while the image is built.
  */
 test('the first user of a new installation exports the Guided Tour as a PDF', async ({ page }) => {
   await page.goto('/');
@@ -16,6 +19,13 @@ test('the first user of a new installation exports the Guided Tour as a PDF', as
   await page.getByLabel(/confirm password/i).fill(TEST_USER.password);
   await page.getByRole('button', { name: /create account/i }).click();
   await expect(page).toHaveURL(/\/dashboard/);
+
+  await page.getByRole('button', { name: TEST_USER.displayName }).click();
+  await expect(page.getByRole('menuitem', { name: `Version ${packageManifest.version}`, exact: true })).toBeVisible();
+  const licenses = await page.getByRole('menuitem', { name: 'Licenses' }).getAttribute('href');
+  const notices = await page.request.get(licenses ?? 'missing');
+  expect(notices.status()).toBe(200);
+  await page.keyboard.press('Escape');
 
   await page.getByRole('link', { name: /guided tour/i }).first().click();
   const exportButton = page.getByRole('button', { name: /export to pdf/i });
