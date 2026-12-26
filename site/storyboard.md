@@ -36,8 +36,9 @@ with four weeks of history from Ana Rita and Peter.
 
 ## 1. Hero (home page, about 15 s, loops, music only)
 
-Ana Rita and Peter side by side in the same chapter. Ana Rita types a sentence while Peter's named cursor adds a step to
-a diagram, and both previews update. No narration, no captions.
+Ana Rita and Peter side by side in the same chapter. Ana Rita types a sentence while Peter's named cursor adds a coloured
+box to the diagram under it, and both previews update. Both changes are in the middle of the preview, never at its top
+edge, and the diagram is a large one, so they are seen at a glance. No narration, no captions.
 
 ## 2. Writing (about 55 s)
 
