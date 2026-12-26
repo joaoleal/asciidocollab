@@ -33,6 +33,20 @@ const COVERED_ELSEWHERE = { js: 'Part of ruby.wasm: MIT, Copyright (c) 2022 Yuta
 /** Fonts a gem ships without their license, and where we keep it. */
 const EXTRA_LICENSES = { 'prawn-icon': ['data/fonts/DejaVuSans.ttf', 'vendor/dejavu/LICENSE.txt'] };
 
+/** The ways a hyphenation file says that it may be distributed. */
+const GRANT =
+  /permission is (?:hereby )?granted|\bLPPL\b|LaTeX Project Public Licen[cs]e|General Public Licen[cs]e|name: GPL|belongs to the public domain|(?:may be|to) freely (?:copied|distributed?)|copying and distribution of this file|used and redistributed|redistribution and use in source|use this software for any purpose/i;
+
+/** Data files with terms of their own at the top, which the gem's license file does not mention. */
+const DATA_WITH_OWN_TERMS = {
+  public_suffix: {
+    file: 'data/list.txt',
+    says: 'Mozilla Public',
+    terms: 'The Public Suffix List, under the Mozilla Public License 2.0. Source: https://publicsuffix.org/list/',
+    license: '../../apps/web/third-party/dictionaries/MPL-2.0.txt',
+  },
+};
+
 /** Orders by code unit, so the output does not depend on the runner's locale. */
 function byCodeUnit(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -54,7 +68,7 @@ function licenseFiles(gem) {
   return readdirSync(gem, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => relative(gem, join(entry.parentPath, entry.name)).split('\\').join('/'))
-    .filter((path) => /^(?:mit-)?(?:licen[cs]e|copying|notice|about-|gplv\d$|mustread)/i.test(basename(path)))
+    .filter((path) => /^(?:mit-)?(?:licen[cs]e|copying|bsdl$|notice|about-|gplv\d$|mustread)/i.test(basename(path)))
     .filter((path) => !/^(?:spec|test|lib)\//.test(path))
     .toSorted(byCodeUnit);
 }
@@ -62,8 +76,9 @@ function licenseFiles(gem) {
 /**
  * The terms at the top of one hyphenation file: its comments before the first line of code.
  *
- * Refuses terms that rule out commercial use. Some of the gem's files have them, and the build replaces
- * those (`ruby/shims/text-hyphen`); a gem update can bring another. What stands before `#--` is about
+ * Refuses terms that rule out commercial use, and a file that nowhere says it may be distributed. Some
+ * of the gem's files are like that, and the build replaces those (`ruby/shims/text-hyphen`); a gem
+ * update can bring another. What stands before `#--` is about
  * the conversion to Ruby, not the author's terms.
  */
 function hyphenationTerms(file) {
@@ -73,6 +88,9 @@ function hyphenationTerms(file) {
   const authorTerms = lines.slice(lines.indexOf('#--') + 1, end).join('\n');
   if (/non-?(?:commercial|profit)|commercial\s+(?:use|or)/i.test(authorTerms)) {
     throw new Error(`${file} may not be distributed commercially. Replace it, as in ruby/shims/text-hyphen.`);
+  }
+  if (!GRANT.test(authorTerms.replaceAll(/\n#\s*/g, ' '))) {
+    throw new Error(`${file} does not say that it may be distributed. Replace it, as in ruby/shims/text-hyphen.`);
   }
   return lines
     .slice(0, end)
@@ -125,6 +143,11 @@ https://github.com/asciidocollab/asciidocollab.`,
       const [font, license] = EXTRA_LICENSES[name];
       if (!existsSync(join(directory, font))) throw new Error(`${gem} no longer has ${font}. Update EXTRA_LICENSES.`);
       parts.push([font, read(join(PACKAGE_ROOT, license))]);
+    }
+    if (Object.hasOwn(DATA_WITH_OWN_TERMS, name)) {
+      const { file, says, terms, license } = DATA_WITH_OWN_TERMS[name];
+      if (!read(join(directory, file)).slice(0, 500).includes(says)) throw new Error(`${gem}, ${file}: its terms changed.`);
+      parts.push([file, `${terms}\n\n${read(join(PACKAGE_ROOT, license))}`]);
     }
     sections.push(
       section(gem, parts.map(([file, text]) => `--- ${file} ---\n\n${once(text, `${gem}, ${file}`)}`).join('\n\n')),

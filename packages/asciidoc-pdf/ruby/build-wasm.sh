@@ -111,10 +111,10 @@ fi
 echo "    OK — no host-loaded native extensions found."
 
 # ── 2a. Replace the hyphenation patterns we may not distribute ────────────────────────────────────
-# The gem's files for these languages allow non-commercial use only; shims/text-hyphen holds openly
-# licensed ones. A gem that no longer has a file where we expect it stops the build, so the old
+# The gem's files for these languages allow non-commercial use only, or don't say that they may be
+# distributed; shims/text-hyphen holds openly licensed ones. A gem that no longer has a file where we expect it stops the build, so the old
 # patterns cannot ship.
-echo "==> Replacing the hyphenation patterns that have a non-commercial license"
+echo "==> Replacing the hyphenation patterns we may not distribute"
 hyphen_languages="$(echo "$GEM_VENDOR_DIR"/ruby/*/gems/text-hyphen-*/lib/text/hyphen/language)"
 for patterns in "$RUBY_DIR"/shims/text-hyphen/*.rb; do
   file="$(basename "$patterns")"
@@ -123,6 +123,8 @@ for patterns in "$RUBY_DIR"/shims/text-hyphen/*.rb; do
   # Its copy for Ruby 1.8, which nothing loads.
   rm -f "$hyphen_languages/1.8/$file"
 done
+# Norwegian has no permission either, and the gem cannot load it: it asks for an alias named "NO NOR".
+rm -f "${hyphen_languages:?}"/{,1.8/,1.9/}no{,1,2}.rb
 
 # ── 2b. Drop the host CRuby headers so the wasm compile below uses the wasm headers ───────────────
 # LOAD-BEARING (verified by experiment) — do not drop. The js host bridge is the one gem with a C

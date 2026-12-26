@@ -75,8 +75,10 @@ not hand-edit it — it is fully re-syncable from its pinned inputs.
    an `extconf.rb` build recipe enters the tree, the build aborts rather than shipping something that
    cannot load in the sandbox. The sole exception is the `js` host bridge, whose extension is compiled
    to wasm and statically linked in.
-3. **Replaces** the gem's hyphenation patterns for American English, Portuguese, Spanish and Upper Sorbian,
-   which allow non-commercial use only, with openly licensed ones (`ruby/shims/text-hyphen/`).
+3. **Replaces** the gem's hyphenation patterns we may not distribute with openly licensed ones
+   (`ruby/shims/text-hyphen/`). Those for American English, Portuguese, Spanish and Upper Sorbian allow
+   non-commercial use only; those for Croatian, Czech, Interlingua, Lithuanian and Mongolian state no
+   permission at all. The Norwegian ones, which the gem cannot load, are removed.
 4. **Compiles** CRuby with `rbwasm` and bakes the full stdlib + gem closure into the engine's in-image
    virtual filesystem under `/usr` via wasi-vfs, emitting a single self-contained `asciidoctor-pdf.wasm`.
 

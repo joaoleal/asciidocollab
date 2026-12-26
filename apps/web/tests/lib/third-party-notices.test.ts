@@ -58,6 +58,17 @@ describe('the notices of the software in the web app', () => {
     expect(notices).toContain('| cairo ');
   });
 
+  test('give a license text for every package, and name whose it is', () => {
+    expect(notices).not.toContain('{copyright}');
+    expect(notices).toContain('Copyright (C) 2014-present Dan Allen');
+  });
+
+  test('name the software inside other packages', () => {
+    for (const name of ['path-to-regexp', '@edge-runtime/cookies', 'Ariya Hidayat', 'Jason Davies', 'ammonia 4', 'cssparser 0']) {
+      expect(notices).toContain(name);
+    }
+  });
+
   test('name every font the app loads', () => {
     const layout = readFileSync(path.join(webRoot, 'src/app/layout.tsx'), 'utf8');
     const fonts = /import \{([^}]*)\} from "next\/font\/google"/.exec(layout)?.[1].split(',').map((name) => name.trim().replaceAll('_', ' '));

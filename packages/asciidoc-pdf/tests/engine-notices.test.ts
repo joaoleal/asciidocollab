@@ -22,12 +22,26 @@ describe('the notices of what is compiled into the engine', () => {
     expect(notices).toContain('# Notices for ruby.wasm');
   });
 
+  test('state the terms of the Public Suffix List, which the license of its gem leaves out', () => {
+    expect(notices).toContain('The Public Suffix List, under the Mozilla Public License 2.0');
+    expect(notices).toContain('Mozilla Public License Version 2.0');
+  });
+
+  test('have no hyphenation patterns without a permission to distribute them', () => {
+    expect(notices).not.toMatch(/\nHyphenation patterns, no\d?\.rb\n/);
+  });
+
   test.each([
+    ['cs', 'name: GPL'],
+    ['hr', 'Permission is hereby granted, free of charge'],
+    ['ia', 'name: LPPL'],
+    ['lt', 'name: MIT'],
+    ['mn', 'name: MIT'],
     ['en_us', 'are permitted in any medium without royalty'],
     ['es', 'name: MIT/X11'],
     ['hsb', 'name: LPPL'],
     ['pt', 'name: BSD 3-clause licence'],
-  ])('hold the openly licensed hyphenation patterns for %s, not the restricted ones of the gem', (language, terms) => {
+  ])('hold the openly licensed hyphenation patterns for %s, not the ones of the gem', (language, terms) => {
     const patterns = readFileSync(path.join(PACKAGE, `ruby/shims/text-hyphen/${language}.rb`), 'utf8');
     expect(patterns).toContain(terms);
     const [, section = ''] = notices.split(`\nHyphenation patterns, ${language}.rb\n`);
