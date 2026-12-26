@@ -6,4 +6,6 @@ export const SHORT_RUNS: ReadonlyArray<{ readonly kind: DocumentKind; readonly s
   { kind: 'regions', seed: 2, count: 600 },
   { kind: 'includes', seed: 3, count: 600 },
   { kind: 'books', seed: 4, count: 600 },
+  { kind: 'rare', seed: 5, count: 600 },
+  { kind: 'chapters', seed: 6, count: 600 },
 ];

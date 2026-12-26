@@ -51,8 +51,10 @@ export function parseIncludeLines(attributes: string): Array<[number, number | n
 }
 
 /** A line of an included file and its 1-based number there. */
-interface NumberedLine {
+export interface NumberedLine {
+  /** Without its line break. */
   readonly text: string;
+  /** Counted from 1. */
   readonly number: number;
 }
 
@@ -93,9 +95,10 @@ export const MAX_INCLUDE_EXPANSIONS = 10_000;
 export const MAX_INCLUDED_CHARACTERS = 16 * 1024 * 1024;
 
 // A tag marker, `tag::NAME[]` or `end::NAME[]`, which Asciidoctor finds anywhere on a line, whatever comment
-// it is written in, before a space or the end of the line. Captures the kind (`tag`/`end`) and the region
+// it is written in, before a space or the end of the line, which a line
+// separator is as well, but not before a tab. Captures the kind (`tag`/`end`) and the region
 // NAME. The marker lines themselves are EXCLUDED from a tag-filtered slice.
-export const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=\s|$)/;
+export const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=[ \r\u{2028}\u{2029}]|$)/u;
 
 /**
  * Select the lines of `source` chosen by `selectors`, excluding the `tag::`/`end::` marker lines
@@ -108,8 +111,12 @@ export const TAG_MARKER_RE = /\b(tag|end)::((?:(?!tag::|end::)[^\s[\]])+)\[\](?=
  *    selector `!*` says nothing about untagged lines, which then stay out.
  *  - when only exclusions are given, every other line is selected by default.
  * A non-matching selector simply yields no lines (graceful empty slice).
+ *
+ * @param lines - The lines of the included file.
+ * @param selectors - The names, in the order they are given.
+ * @returns The lines that are asked for.
  */
-function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly string[]): NumberedLine[] {
+export function selectTaggedLines(lines: readonly NumberedLine[], selectors: readonly string[]): NumberedLine[] {
   // Parse selectors into name→include directives (last write wins); `!name` ⇒ false.
   const directives = new Map<string, boolean>();
   for (const token of selectors) {

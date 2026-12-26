@@ -45,6 +45,8 @@ export {
 } from './conditional-regions';
 // The reference/symbol/include-graph extraction engine (its own barrel + concern sub-modules).
 export * from './extraction';
+// The reader that walks a document block by block as Asciidoctor does.
+export * from './reader';
 // The environment-agnostic include-assembly primitive (I/O + sandbox path policy injected) shared by
 // every rendering path so include semantics never drift between them.
 export * from './assembly';

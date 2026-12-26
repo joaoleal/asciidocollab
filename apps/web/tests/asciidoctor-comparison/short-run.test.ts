@@ -1,9 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { makeDocument } from './documents';
-import { differences, MEASURES, readWithScanners, type Answer } from './measures';
+import { differences, type Answer } from './measures';
+import { READERS } from './run-entry';
 import { SHORT_RUNS } from './short-runs';
-import known from './known-differences.json';
+import knownDifferences from './known-differences.json';
+
+/** By reader, kind and measure. */
+const KNOWN: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, readonly number[]>>>>>> = knownDifferences;
 
 /** Asciidoctor is an ES module, which the Jest of this package cannot load, so it answers from a process of its own. */
 function asciidoctorAnswers(documents: readonly unknown[]): Answer[] {
@@ -19,7 +23,7 @@ function asciidoctorAnswers(documents: readonly unknown[]): Answer[] {
 }
 
 /**
- * The readers of the editor and the server against Asciidoctor, on invented documents that are the same in every run.
+ * What reads AsciiDoc in the editor and on the server against Asciidoctor, on invented documents that are the same in every run.
  * `known-differences.json` lists those a reader gets wrong, by index. A document that is not listed and differs was
  * right before: fix the reader. A listed one that no longer differs is an improvement: write the list again with
  * `pnpm --filter @asciidocollab/web tool:compare-asciidoctor --known`, so that it cannot be lost unnoticed.
@@ -36,11 +40,11 @@ describe.each(SHORT_RUNS)('documents of $kind compared with Asciidoctor', ({ kin
     expect(answers.filter((answer) => 'crash' in answer).length).toBeLessThan(count / 50);
   });
 
-  it('finds the scanners wrong in the documents known to be, and in no other', () => {
-    const found = Object.fromEntries(MEASURES.map((measure) => [measure, new Array<number>()]));
+  it.each(Object.entries(READERS))('finds the %s wrong in the documents known to be, and in no other', (name, read) => {
+    const found: Record<string, number[]> = {};
     for (const [index, document] of documents.entries()) {
-      for (const measure of differences(readWithScanners(document), answers[index]!)) found[measure]!.push(index);
+      for (const measure of differences(read(document), answers[index]!)) (found[measure] ??= []).push(index);
     }
-    expect(found).toEqual(known[kind]);
+    expect(found).toEqual(KNOWN[name]![kind]);
   });
 });

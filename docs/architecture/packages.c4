@@ -37,8 +37,19 @@ model {
       attributes = module 'conditional-regions, attribute-substitution' {
         description 'Which ifdef branches are live, and what an attribute reference resolves to.'
       }
+      reader = module 'reader' {
+        summary 'Reads a document block by block, as Asciidoctor does.'
+        description '''
+          Reads a document block by block, as Asciidoctor does, and says what
+          each line is and where titles, ids, entries, includes and inline
+          markup stand. No feature uses it yet: it is there to take the place
+          of the line rules in the other modules.
+        '''
+      }
 
       assembly -> extraction 'reads directives with'
+      reader -> extraction 'selects the lines of an include with'
+      reader -> attributes 'takes the characters with a name from'
     }
 
     primitives = package 'primitives' {

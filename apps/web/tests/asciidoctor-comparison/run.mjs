@@ -3,7 +3,7 @@
  *
  *   pnpm --filter @asciidocollab/web tool:compare-asciidoctor --kind=regions --seed=7 --seconds=60 --before=origin/main
  *
- *   --kind       plain, regions, includes, books, or files: the repository's own documents with random edits
+ *   --kind       plain, regions, includes, books, rare, chapters, or files: the repository's own documents with random edits
  *   --seed       decides the documents; a run with the same seed makes the same ones in the same order
  *   --seconds    how long to go on
  *   --before     a git revision: every document its code reads right and this code reads wrong is printed
@@ -29,7 +29,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(HERE, '..', '..');
 const ROOT = path.join(WEB, '..', '..');
 
-const KINDS = ['plain', 'regions', 'includes', 'books', 'files'];
+const KINDS = ['plain', 'regions', 'includes', 'books', 'rare', 'chapters', 'files'];
 
 /** Ends the run because it cannot compare anything. */
 function refuse(reason) {
@@ -113,22 +113,25 @@ const seed = Number(options.seed);
 async function writeKnownDifferences() {
   const file = path.join(HERE, 'known-differences.json');
   const listed = JSON.parse(readFileSync(file, 'utf8'));
-  const known = {};
+  const known = Object.fromEntries(Object.keys(now.READERS).map((name) => [name, {}]));
   const added = [];
   for (const run of now.SHORT_RUNS) {
-    known[run.kind] = Object.fromEntries(now.MEASURES.map((measure) => [measure, []]));
+    for (const name of Object.keys(known)) known[name][run.kind] = {};
     for (let index = 0; index < run.count; index++) {
       const document = now.makeDocument(run.kind, run.seed, index);
-      for (const measure of now.differences(now.readWithScanners(document), await answer(document, folder))) {
-        known[run.kind][measure].push(index);
-        if (!listed[run.kind]?.[measure]?.includes(index)) added.push(`--kind=${run.kind} --seed=${run.seed} --only=${index} (${measure})`);
+      const expected = await answer(document, folder);
+      for (const [name, read] of Object.entries(now.READERS)) {
+        for (const measure of now.differences(read(document), expected)) {
+          (known[name][run.kind][measure] ??= []).push(index);
+          if (!listed[name]?.[run.kind]?.[measure]?.includes(index)) added.push(`${name} --kind=${run.kind} --seed=${run.seed} --only=${index} (${measure})`);
+        }
       }
     }
   }
   if (added.length > 0) console.log(`Not listed and wrong now:\n${added.join('\n')}`);
   if (added.length > 0 && !options.accept) return refuse('Nothing is written: fix the reader, or list these too with --accept.');
-  const lines = Object.entries(known).map(([kind, measures]) => `  ${JSON.stringify(kind)}: {\n${Object.entries(measures).map(([measure, list]) => `    ${JSON.stringify(measure)}: ${JSON.stringify(list)}`).join(',\n')}\n  }`);
-  writeFileSync(file, `{\n${lines.join(',\n')}\n}\n`);
+  // One line for each list, so that a change of one shows as one.
+  writeFileSync(file, `${JSON.stringify(known, null, 2).replaceAll(/\[[^\]]*\]/g, (list) => JSON.stringify(JSON.parse(list)))}\n`);
 }
 
 if (options.known) {
@@ -145,7 +148,7 @@ function documentMaker() {
   return (index) => ({ text: index < texts.length ? texts[index] : now.editedText(texts, seed, index), attributes: {}, files: {} });
 }
 
-const measured = options.kind === 'files' ? ['headings', 'parts', 'discrete', 'unclosed'] : now.MEASURES;
+const measured = options.kind === 'files' ? ['headings', 'parts', 'discrete', 'unclosed', 'unclosedInAnyFile'] : now.MEASURES;
 const make = documentMaker();
 const totals = { documents: 0, crashes: 0 };
 const readers = Object.keys(now.READERS);
@@ -170,15 +173,23 @@ async function compare(index) {
     totals.crashes++;
     return;
   }
-  const beforeDiffers = before && now.differences(before.READERS.scanners(document), expected).filter((measure) => measured.includes(measure));
-  if (beforeDiffers) count('before', beforeDiffers);
+  // What each reader of the older revision was right about; where it gave no answer, it was not.
+  const rightBefore = Object.fromEntries(
+    Object.entries(before?.READERS ?? {}).map(([name, read]) => {
+      const reading = read(document);
+      const differs = now.differences(reading, expected).filter((measure) => measured.includes(measure));
+      if (name === 'scanners') count('before', differs);
+      return [name, new Set(measured.filter((measure) => reading[measure] !== null && !differs.includes(measure)))];
+    }),
+  );
   for (const name of readers) {
     const reading = now.READERS[name](document);
     const differs = now.differences(reading, expected).filter((measure) => measured.includes(measure));
     count(name, differs);
     if (options.only) console.log(name, JSON.stringify(reading, null, 1));
     for (const measure of differs) {
-      const isLoss = beforeDiffers && !beforeDiffers.includes(measure);
+      // A reader may be wrong neither where it was right itself nor where what the features ask today was.
+      const isLoss = rightBefore.scanners?.has(measure) || rightBefore[name]?.has(measure) || false;
       if (isLoss) losses++;
       const key = `${name} ${measure}`;
       if (isLoss || (shown[key] = (shown[key] ?? 0) + 1) <= Number(options.show)) report(`${isLoss ? 'RIGHT BEFORE, WRONG NOW' : 'DIFFERS'} ${name}`, index, document, measure, reading[measure], expected[measure]);
