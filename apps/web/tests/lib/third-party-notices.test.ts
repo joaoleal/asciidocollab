@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -68,6 +68,27 @@ describe('the notices of the software in the web app', () => {
     for (const name of ['path-to-regexp', '@edge-runtime/cookies', 'Ariya Hidayat', 'Jason Davies', 'ammonia 4', 'cssparser 0', 'hash.js', '@modelcontextprotocol/sdk', 'image-size', 'Koen Bok', 'Luc Thevenard', 'Harry Stevens', 'Expat maintainers', 'Universite catholique de Louvain', 'Undici contributors', 'Jeremiah Senkpiel']) {
       expect(notices).toContain(name);
     }
+  });
+
+  test('begin with a list that says on which line each part is', () => {
+    const lines = notices.split('\n');
+    const [beginning] = notices.split('='.repeat(80));
+    const listed = [...beginning.matchAll(/^ *(\d+) {2}(\S.*)$/gm)];
+    expect(listed.length).toBeGreaterThan(300);
+    const wrong = listed.filter(([, line, name]) => {
+      const start = Number(line) - 1;
+      const end = lines.indexOf('='.repeat(80), start + 1);
+      return lines[start] !== '='.repeat(80) || !lines.slice(start + 1, end).includes(name);
+    });
+    expect(wrong.map(([entry]) => entry)).toEqual([]);
+  });
+
+  test('come from texts that the README beside them explains', () => {
+    const directory = path.join(webRoot, 'third-party');
+    const readme = readFileSync(path.join(directory, 'README.md'), 'utf8');
+    const files = ['embedded', 'dictionaries', 'templates'].flatMap((folder) => readdirSync(path.join(directory, folder)));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((file) => !readme.includes(`\`${file}\``))).toEqual([]);
   });
 
   test('name every font the app loads', () => {
