@@ -1040,7 +1040,9 @@ views {
   dynamic view renameFile {
     title '5 Flows / 5.02 Renaming a file that others include'
     description '''
-      The file moves first, then every reference to it is rewritten. A
+      The file moves while the database holds its new path unsaved. Writes
+      of its text wait for that, and the rename waits for one under way, so
+      no text lands at the old path. Then every reference is rewritten. A
       reference in a collaborative document is changed through Yjs, because
       writing the file would be undone by the next save of the room. When
       someone typed meanwhile, the new text is searched and tried again.
@@ -1051,6 +1053,7 @@ views {
     author -> asciidocollab.web.browser.fileTree 'renames a file'
     asciidocollab.web.browser.fileTree -> asciidocollab.api.projectRoutes 'PATCH'
     asciidocollab.api.projectRoutes -> asciidocollab.domain.ucFileTree 'RenameFileUseCase'
+    asciidocollab.domain.ucFileTree -> asciidocollab.postgres 'sets the new path, not saved yet'
     asciidocollab.domain.ucFileTree -> asciidocollab.projectStorage 'moves the file'
     asciidocollab.domain.ucFileTree -> asciidocollab.postgres 'saves the new path'
 

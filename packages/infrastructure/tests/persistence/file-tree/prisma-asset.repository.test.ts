@@ -1,11 +1,12 @@
 import { randomUUID } from 'crypto';
-import { Asset, AssetRepository, FilePath, MimeType, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
+import { Asset, AssetRepository, FileNode, FilePath, MimeType, UserRepository, ProjectRepository, Project, FileNodeId } from '@asciidocollab/domain';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PrismaAssetRepository } from '../../../src/persistence/file-tree/prisma-asset.repository';
+import { PrismaFileNodeRepository } from '../../../src/persistence/file-tree/prisma-file-node.repository';
 import { FilesystemProjectFileStore } from '../../../src/persistence/storage/filesystem-project-file-store';
 import { PrismaUserRepository } from '../../../src/persistence/user/prisma-user.repository';
 import { PrismaProjectRepository } from '../../../src/persistence/project/prisma-project.repository';
@@ -257,6 +258,59 @@ describe('PrismaAssetRepository', () => {
       expect(await digestOf(fileNodeId)).toBe(OLD_DIGEST);
       expect(await bytesOf(project)).toBe('old');
       expect(await leftovers(project)).toEqual([]);
+    });
+
+    it('stages at the path the file has by then, and keeps a rename waiting until the bytes are in place', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const nodes = new PrismaFileNodeRepository(client);
+      const node = await nodes.findById(fileNodeId);
+      if (node === null) throw new Error('expected the file');
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+      const events: string[] = [];
+      let renaming: Promise<unknown> = Promise.resolve();
+
+      await repo.replaceIfSha256(replacement, OLD_DIGEST, async (path) => {
+        events.push(path.value);
+        const renamed = new FileNode(node.id, node.projectId, node.parentId, 'new.png', node.type, FilePath.create('/new.png'));
+        renaming = nodes.relocate(renamed, node.path, async () => { events.push('files move'); return { success: true, value: undefined }; });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const staged = await store.stage(project.id, PATH, Buffer.from('new'));
+        return { ...staged, place: async () => { events.push('placed'); return staged.place(); } };
+      });
+      await renaming;
+
+      expect(events).toEqual([node.path.value, 'placed', 'files move']);
+    });
+
+    it('leaves the connections free while many replacements wait for a rename', async () => {
+      const { project, fileNodeId } = await oldAsset();
+      const nodes = new PrismaFileNodeRepository(client);
+      const node = await nodes.findById(fileNodeId);
+      if (node === null) throw new Error('expected the file');
+      const replacement = new Asset(fileNodeId, MimeType.create('image/png'), 3n, undefined, null, NEW_DIGEST);
+      const moving = Promise.withResolvers<void>();
+      const move = Promise.withResolvers<void>();
+      const renamed = new FileNode(node.id, node.projectId, node.parentId, 'new.png', node.type, FilePath.create('/new.png'));
+      const renaming = nodes.relocate(renamed, node.path, async () => {
+        moving.resolve();
+        await move.promise;
+        return { success: true, value: undefined };
+      });
+      await moving.promise;
+      const stage = jest.fn(() => store.stage(project.id, PATH, Buffer.from('new')));
+
+      // More of them than the client has connections.
+      const replacing = Array.from({ length: 30 }, () => repo.replaceIfSha256(replacement, OLD_DIGEST, stage));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await nodes.findById(node.id)).not.toBeNull();
+      expect(stage).not.toHaveBeenCalled();
+      move.resolve();
+      await renaming;
+
+      const replaced = await Promise.all(replacing);
+      expect(replaced.filter(Boolean)).toHaveLength(1);
+      expect(stage).toHaveBeenCalledTimes(1);
+      expect(await bytesOf(project)).toBe('new');
     });
 
     it('drops the kept old bytes once the replacement committed', async () => {

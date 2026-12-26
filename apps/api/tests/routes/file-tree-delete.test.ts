@@ -33,11 +33,11 @@ function buildTestServer(options: {
         path: { value: '/doc.adoc' },
       }),
       findByParentId: jest.fn().mockResolvedValue([]),
-      delete: jest.fn().mockResolvedValue(undefined),
+      deleteWithFiles: jest.fn().mockResolvedValue(true),
     },
     document: {
-      findByFileNodeId: jest.fn().mockResolvedValue(null),
-      delete: jest.fn().mockResolvedValue(undefined),
+      findByFileNodeIds: jest.fn().mockResolvedValue([]),
+      deleteMany: jest.fn().mockResolvedValue(undefined),
     },
     auditLog: {
       save: jest.fn().mockResolvedValue(undefined),
@@ -88,8 +88,8 @@ describe('DELETE /projects/:projectId/files/:fileNodeId', () => {
   test('deleting succeeds (204) even when a collaboration session is active (guard relaxed)', async () => {
     const app = buildTestServer({ activeSession: true });
     const mockDocument = { id: { value: '550e8400-e29b-41d4-a716-446655440010' } };
-    const repos = (app as unknown as { repos: { document: { findByFileNodeId: jest.Mock } } }).repos;
-    repos.document.findByFileNodeId.mockResolvedValue(mockDocument);
+    const repos = (app as unknown as { repos: { document: { findByFileNodeIds: jest.Mock } } }).repos;
+    repos.document.findByFileNodeIds.mockResolvedValue([mockDocument]);
 
     const response = await app.inject({
       method: 'DELETE',

@@ -75,13 +75,20 @@ function bookOnlyWorld() {
     findByParentId: async (parent) => [...nodes.values()].filter((each) => each.parentId?.value === parent.value),
     findByProjectId: async () => [...nodes.values()],
     save: notReached,
+    add: notReached,
     // Only a file is moved here, and nothing is below one.
-    relocate: async (saved) => {
+    relocate: async (saved, _previousPath, moveFiles) => {
+      const moved = await moveFiles([saved.path]);
       nodes.set(saved.id.value, saved);
+      return moved;
+    },
+    whileInPlace: async (id, work) => {
+      const node = nodes.get(id.value);
+      return node ? { value: await work(node.path) } : null;
     },
     move: notReached,
     delete: notReached,
-    deleteMany: notReached,
+    deleteWithFiles: notReached,
   };
   const fileStore: ProjectFileStore = {
     read: async (_project, path) => bytes.get(path.value) ?? null,
@@ -99,6 +106,9 @@ function bookOnlyWorld() {
       }
       return { success: true, value: undefined };
     },
+    mergeDirectory: notReached,
+    setAside: notReached,
+    listSetAside: notReached,
     createDirectory: notReached,
     removeEmptyDirectory: notReached,
     removeDirectory: notReached,

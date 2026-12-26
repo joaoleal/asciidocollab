@@ -1,7 +1,5 @@
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
-import { FilePath } from '../../value-objects/files/file-path';
-import { FileNode } from '../../entities/file-node';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { ProjectRepository } from '../../ports/project/project.repository';
@@ -39,28 +37,6 @@ const URI_TARGET: SandboxedPathResult = { ok: false, reason: 'remote' };
 /** Strip leading slashes so a `/docs/a.adoc` FilePath becomes the sandbox-relative `docs/a.adoc`. */
 export function stripLeadingSlash(path: string): string {
   return path.replace(/^\/+/, '');
-}
-
-/**
- * Build the old → new project-relative path map for a node that moved/renamed
- * from `fileNode.path` to `newPath` — a single entry for a file, or every
- * descendant file for a folder. Must be called BEFORE the path cascade so the
- * descendants still carry their old paths. Shared by move and rename.
- *
- * @param fileNodeRepo - Repository used to enumerate folder descendants.
- * @param fileNode - The node being moved/renamed (with its current path).
- * @param newPath - The node's destination path.
- * @returns Map of old → new project-relative (no leading slash) file paths.
- */
-export async function capturePathChanges(
-  fileNodeRepo: FileNodeRepository,
-  fileNode: FileNode,
-  newPath: FilePath,
-): Promise<Map<string, string>> {
-  if (fileNode.type.value === 'folder') {
-    return collectFolderFilePathChanges(fileNodeRepo, fileNode.id, fileNode.path.value + '/', newPath.value + '/');
-  }
-  return new Map([[stripLeadingSlash(fileNode.path.value), stripLeadingSlash(newPath.value)]]);
 }
 
 /** Dependencies the cross-file reference rewrite needs, all injected at the composition root. */
@@ -206,6 +182,7 @@ export async function rewriteReferencesForPathChanges(
   // Read each file's CURRENT content for the scan: live Yjs content for a file open in a collab
   // room (so an unsaved reference is still found), else the file store. Built once, reused per file.
   const contentDeps: RewriteFileDeps = {
+    fileNodeRepo: deps.fileNodeRepo,
     ...liveContentDeps({
       fileStore: deps.fileStore,
       ...(deps.documentRepo && { documentRepo: deps.documentRepo }),
@@ -369,39 +346,6 @@ export async function rewriteReferencesForPathChanges(
   }
 
   return { rewrittenFiles, warnings };
-}
-
-/**
- * Walk the descendants of a moved/renamed folder and build the old → new
- * project-relative path map for every FILE beneath it, so references to any of
- * them can be rewritten. Reads current (pre-cascade) paths from the repository.
- *
- * @param fileNodeRepo - Repository to enumerate descendants.
- * @param folderId - The folder being moved/renamed.
- * @param oldPrefix - The folder's current path with a trailing slash (e.g. `/a/`).
- * @param newPrefix - The folder's destination path with a trailing slash (e.g. `/b/`).
- * @returns Map of old → new project-relative (no leading slash) file paths.
- */
-async function collectFolderFilePathChanges(
-  fileNodeRepo: FileNodeRepository,
-  folderId: FileNodeId,
-  oldPrefix: string,
-  newPrefix: string,
-): Promise<Map<string, string>> {
-  const changes = new Map<string, string>();
-  const walk = async (parentId: FileNodeId): Promise<void> => {
-    for (const child of await fileNodeRepo.findByParentId(parentId)) {
-      if (child.type.value === 'file') {
-        const oldPath = child.path.value;
-        const newPath = newPrefix + oldPath.slice(oldPrefix.length);
-        changes.set(stripLeadingSlash(oldPath), stripLeadingSlash(newPath));
-      } else {
-        await walk(child.id);
-      }
-    }
-  };
-  await walk(folderId);
-  return changes;
 }
 
 /**

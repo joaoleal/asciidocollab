@@ -38,10 +38,13 @@ async function git(cwd: string, arguments_: string[]): Promise<string> {
   return result.stdout;
 }
 
-/** Writes the platform's own files into a working tree: collaboration state, a file store temp file and a replacement's backup. */
+/** Writes the platform's own files into a working tree: collaboration state, files set aside for a deletion, a file store temp file and a replacement's backup. */
 async function writePlatformFiles(cwd: string): Promise<void> {
   await mkdir(path.join(cwd, '.collab'), { recursive: true });
   await writeFile(path.join(cwd, '.collab', 'yjs-state.bin'), 'yjs-blob');
+  const setAside = path.join(cwd, '.collab', 'deleted', '550e8400-e29b-41d4-a716-446655440098.550e8400-e29b-41d4-a716-446655440099');
+  await mkdir(setAside, { recursive: true });
+  await writeFile(path.join(setAside, 'chapter.adoc'), 'a file being deleted');
   await mkdir(path.join(cwd, 'chapters', '.collab'), { recursive: true });
   await writeFile(path.join(cwd, 'chapters', '.collab', 'nested.bin'), 'nested');
   await writeFile(path.join(cwd, 'guide.adoc.tmp'), 'partial atomic write');

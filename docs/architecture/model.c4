@@ -620,7 +620,7 @@ model {
     api -[calls]-> projectStorage 'reads and writes files in'
     api -[calls]-> extensionFolder 'reads extensions from'
     collab.roomSessions -[calls]-> postgres 'records open documents in'
-    collab.persistence -[calls]-> postgres 'finds a document\'s file in'
+    collab.persistence -[calls]-> postgres 'finds a document\'s file, and keeps it in place, in'
     collab.anchorHints -[calls]-> postgres 'updates comment lines in'
     collab.persistence -[calls]-> projectStorage 'reads and writes text and Yjs state in'
     gitWorker.workerLoop -[calls]-> postgres 'claims operations from'

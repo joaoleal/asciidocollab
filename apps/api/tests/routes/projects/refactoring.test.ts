@@ -67,6 +67,11 @@ async function buildServer(options: ServerOptions = {}): Promise<{ app: FastifyI
     },
     fileNode: {
       findByProjectId: jest.fn(async () => nodes()),
+      findById: jest.fn(async (id: { value: string }) => nodes().find((node) => node.id.value === id.value) ?? null),
+      whileInPlace: jest.fn(async (id: { value: string }, work: (path: unknown) => Promise<unknown>) => {
+        const node = nodes().find((each) => each.id.value === id.value);
+        return node ? { value: await work(node.path) } : null;
+      }),
     },
     auditLog: { save: jest.fn() },
     ...(options.mainFile && {

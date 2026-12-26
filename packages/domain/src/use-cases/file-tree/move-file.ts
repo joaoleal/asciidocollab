@@ -121,6 +121,8 @@ export class MoveFileUseCase {
       fileNode,
       { parentId: newParentId, name, path: newPath },
     );
+    // It or the folder is elsewhere by now, as when a folder above was renamed: looked up again there.
+    if (relocated === null) return this.execute(actorId, projectId, fileNodeId, newParentId, context, newName);
     if (!relocated.success) return relocated;
 
     // Best-effort: the move has already persisted to disk + DB, so a

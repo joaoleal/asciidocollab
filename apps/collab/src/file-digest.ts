@@ -78,6 +78,16 @@ export function syncedText(document: Y.Doc): string | null {
 }
 
 /**
+ * Tells whether a document has taken its file or written it before, so that there is one.
+ *
+ * @param document - The shared document, live or as it was saved.
+ * @returns True when it remembers the bytes of its file.
+ */
+export function knowsItsFile(document: Y.Doc): boolean {
+  return typeof document.getMap(FILE_PROPERTIES).get(FILE_DIGEST) === 'string';
+}
+
+/**
  * Tells whether a file was saved some other way since its document last took it or wrote it: then the
  * file is newer than the document, and writing the document over it would lose that save. A document
  * saved before it kept any digest, and a file that is not there, say nothing.

@@ -3,6 +3,7 @@ import { DocumentId } from '../../value-objects/ids/document-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { YjsStateId } from '../../value-objects/ids/yjs-state-id';
 import { ContentId } from '../../value-objects/ids/content-id';
+import { FilePath } from '../../value-objects/files/file-path';
 import type { StagedFile } from '../storage/project-file-store';
 
 /**
@@ -51,11 +52,12 @@ export interface DocumentRepository {
    *
    * @param document - The record as it should be stored once the new bytes are in place, with a new content id.
    * @param expectedContentId - The content id the writer read, which the stored one must still be.
-   * @param stage - Writes the new bytes beside the file; run only when the content id still matches.
+   * @param stage - Writes the new bytes beside the file, at the path the file keeps until all is stored; run
+   *   only when the content id still matches.
    * @returns True when replaced; false, with nothing written, when the content id is another or the document is gone.
    * @throws {Error} Whatever `stage` throws, or a storage failure; the record and the bytes are then unchanged.
    */
-  replaceIfContentId(document: Document, expectedContentId: ContentId, stage: () => Promise<StagedFile>): Promise<boolean>;
+  replaceIfContentId(document: Document, expectedContentId: ContentId, stage: (path: FilePath) => Promise<StagedFile>): Promise<boolean>;
 
   /**
    * Removes a document by its unique identifier.

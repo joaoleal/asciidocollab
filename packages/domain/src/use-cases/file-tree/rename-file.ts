@@ -111,6 +111,8 @@ export class RenameFileUseCase {
       fileNode,
       { parentId: fileNode.parentId, name: newName, path: newPath },
     );
+    // It is elsewhere by now, as when a folder above it was renamed: looked up again there.
+    if (relocated === null) return this.execute(actorId, fileNodeId, newName, projectId, context);
     if (!relocated.success) return relocated;
 
     let referenceWarnings: ReferenceWarning[] = [];

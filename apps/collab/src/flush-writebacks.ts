@@ -34,9 +34,10 @@ function storeDebounceId(documentName: string): string {
  *
  * @param hocuspocus - The Hocuspocus instance owning the live documents and their store debouncer.
  * @param request - The project whose rooms to flush, and on whose behalf.
- * @param heldWritebacks - The files that wait because git is at work in them. They go on waiting, except
- *   for the git action itself, which needs them before it reads the files.
+ * @param heldWritebacks - The files that wait. Those that wait because git is at work in them go on waiting,
+ *   except for the git action itself, which needs them before it reads the files; the others are tried again.
  * @returns How many rooms had store work this call ran or waited for.
+ * @throws {Error} When a file that waited could not be written, so that the files lack text.
  */
 export async function flushProjectWritebacks(
   hocuspocus: Pick<Hocuspocus, 'documents' | 'debouncer'>,
@@ -55,6 +56,6 @@ export async function flushProjectWritebacks(
     }
   }
   await Promise.all(pending);
-  if (request.forRunningGitAction) await heldWritebacks?.writeHeld(request.projectId);
+  await (request.forRunningGitAction ? heldWritebacks?.writeHeld(request.projectId) : heldWritebacks?.writeWaiting(request.projectId));
   return pending.length;
 }

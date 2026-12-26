@@ -88,6 +88,10 @@ describe('editing a file with Windows line endings', () => {
       await inEditor(project, () => undefined);
       await project.fileStore.remove(project.projectId, INTRO);
       await inEditor(project, typeBefore('three', 'X'));
+      // It may be on its way back, so it is not made anew at once.
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
+      await waitUntil(() => !project.persistence.isHeld(project.roomName));
+      clock.mockRestore();
       expect(await project.fileText('/intro.adoc')).toBe('one\r\ntwo\r\nXthree\r\n');
     });
   });

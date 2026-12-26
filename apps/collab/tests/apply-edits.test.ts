@@ -374,6 +374,33 @@ describe('applyEditsToDocument', () => {
     }
   });
 
+  it('changes nothing when the document took so long to open that the API has given up', async () => {
+    const seed = 'Hi {name}';
+    const { server } = serverSeeded(seed);
+    const { hocuspocus } = server;
+    const now = performance.now.bind(performance);
+    let late = 0;
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => now() + late);
+    const slow = {
+      documents: hocuspocus.documents,
+      openDirectConnection: async (name: string) => {
+        const opened = await hocuspocus.openDirectConnection(name);
+        late += 3000;
+        return opened;
+      },
+    };
+    const edits = [{ from: 0, to: 2, insert: 'Bye' }];
+    try {
+      await expect(applyEditsToDocument(slow, { ...document, baseVersion: textVersion(seed), edits })).rejects.toThrow('too long');
+      await expect(replaceDocumentContent(slow, { ...document, content: 'x' })).rejects.toThrow('too long');
+      const outcome = await applyEditsToDocument(hocuspocus, { ...document, baseVersion: textVersion(seed), edits });
+      expect(outcome).toEqual({ kind: 'applied', leftOut: 0 });
+    } finally {
+      clock.mockRestore();
+      await server.destroy();
+    }
+  });
+
   it('changes nothing in a text that moved on, and hands that text back', async () => {
     const { server } = serverSeeded('Hi {name}');
     const editor = await server.hocuspocus.openDirectConnection(`${document.projectId}/${document.yjsStateId}`);

@@ -271,4 +271,43 @@ describe('CreateFileUseCase — orphan cleanup on DB failure', () => {
     const orphan = await fileStore2.read(projectId2, FilePath.create('/new.adoc'));
     expect(orphan).toBeNull();
   });
+
+  describe('in a folder that is renamed meanwhile', () => {
+    const chaptersId = FileNodeId.create('880e8400-e29b-41d4-a716-330000000005');
+    const chaptersAt = (folderPath: string) =>
+      fileNodeRepo2.save(new FileNode(chaptersId, projectId2, rootFolderId2, folderPath.slice(1), FileNodeType.create('folder'), FilePath.create(folderPath)));
+    const create = () =>
+      new CreateFileUseCase(projectMemberRepo2, fileNodeRepo2, documentRepo2, new InMemoryAssetRepository(), fileStore2, new InMemoryAuditLogRepository())
+        .execute(actorId2, projectId2, chaptersId, 'new.adoc', MimeType.create('text/asciidoc'), Buffer.from('text'));
+
+    /** Renames the folder right after each look at it, up to a number of times. */
+    const renameAfterLook = (times: number) => {
+      const findById = fileNodeRepo2.findById.bind(fileNodeRepo2);
+      let renames = 0;
+      fileNodeRepo2.findById = async (id) => {
+        const node = await findById(id);
+        if (renames < times) await chaptersAt(`/renamed${++renames}`);
+        return node;
+      };
+    };
+
+    it('is created at the new path, on disk and in the tree', async () => {
+      await chaptersAt('/chapters');
+      renameAfterLook(1);
+
+      const result = await create();
+
+      expect(result).toMatchObject({ success: true, value: { path: FilePath.create('/renamed1/new.adoc') } });
+      expect(String(await fileStore2.read(projectId2, FilePath.create('/renamed1/new.adoc')))).toBe('text');
+      expect(await fileStore2.read(projectId2, FilePath.create('/chapters/new.adoc'))).toBeNull();
+    });
+
+    it('is not created when the folder never rests', async () => {
+      await chaptersAt('/chapters');
+      renameAfterLook(100);
+
+      expect(await create()).toMatchObject({ success: false, error: { name: 'FileNodeNotFoundError' } });
+      expect(await fileNodeRepo2.findByParentId(chaptersId)).toEqual([]);
+    });
+  });
 });

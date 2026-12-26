@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { Asset, FileNodeId, MimeType, AssetRepository } from '@asciidocollab/domain';
-import type { StagedFile } from '@asciidocollab/domain';
+import type { FilePath, StagedFile } from '@asciidocollab/domain';
 import pino from 'pino';
 import { DEFAULT_REPLACE_HOLD, replaceWhileMatched } from './replace-while-matched';
 import type { ReplaceHold } from './replace-while-matched';
@@ -77,11 +77,12 @@ export class PrismaAssetRepository implements AssetRepository {
    * @returns Whether the record was replaced.
    * @throws {Error} Whatever `stage` throws, or a database failure; the record and the bytes are then as they were.
    */
-  async replaceIfSha256(asset: Asset, expectedSha256: string, stage: () => Promise<StagedFile>): Promise<boolean> {
+  async replaceIfSha256(asset: Asset, expectedSha256: string, stage: (path: FilePath) => Promise<StagedFile>): Promise<boolean> {
     const { id, ...fields } = toPersistenceAsset(asset);
     return replaceWhileMatched(
       this.prisma,
       this.hold,
+      id,
       async (transaction) => {
         const { count } = await transaction.asset.updateMany({ where: { id, sha256: expectedSha256 }, data: fields });
         return count > 0;

@@ -53,7 +53,7 @@ describe('SaveDocumentContentUseCase', () => {
     projectRepo = new InMemoryProjectRepository();
     projectMemberRepo = new InMemoryProjectMemberRepository();
     fileNodeRepo = new InMemoryFileNodeRepository();
-    documentRepo = new InMemoryDocumentRepository();
+    documentRepo = new InMemoryDocumentRepository(fileNodeRepo);
     fileStore = new InMemoryProjectFileStore();
 
     useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, new InMemoryAuditLogRepository());
@@ -182,6 +182,7 @@ describe('SaveDocumentContentUseCase', () => {
 
   it('returns a failed Result (not throws) and does not update DB ContentId when disk write fails', async () => {
     const failingStore = {
+      read: jest.fn().mockResolvedValue(Buffer.from('before')),
       write: jest.fn().mockRejectedValue(new Error('disk full')),
     } as unknown as typeof fileStore;
 
@@ -233,7 +234,7 @@ describe('SaveDocumentContentUseCase — a theme is an ordinary document', () =>
   beforeEach(async () => {
     projectMemberRepo = new InMemoryProjectMemberRepository();
     fileNodeRepo = new InMemoryFileNodeRepository();
-    documentRepo = new InMemoryDocumentRepository();
+    documentRepo = new InMemoryDocumentRepository(fileNodeRepo);
     fileStore = new InMemoryProjectFileStore();
     useCase = new SaveDocumentContentUseCase(projectMemberRepo, fileNodeRepo, documentRepo, fileStore, new InMemoryAuditLogRepository());
 
@@ -290,7 +291,7 @@ describe('SaveDocumentContentUseCase — active-session guard', () => {
   async function buildRepos(withActiveSession: boolean) {
     const projectMemberRepo = new InMemoryProjectMemberRepository();
     const fileNodeRepo = new InMemoryFileNodeRepository();
-    const documentRepo = new InMemoryDocumentRepository();
+    const documentRepo = new InMemoryDocumentRepository(fileNodeRepo);
     const fileStore = new InMemoryProjectFileStore();
     const collabSessionRepo = new InMemoryCollaborationSessionRepository();
 
@@ -388,7 +389,7 @@ describe('SaveDocumentContentUseCase — the collaborative document follows the 
   async function world() {
     const projectMemberRepo = new InMemoryProjectMemberRepository();
     const fileNodeRepo = new InMemoryFileNodeRepository();
-    const documentRepo = new InMemoryDocumentRepository();
+    const documentRepo = new InMemoryDocumentRepository(fileNodeRepo);
     const fileStore = new InMemoryProjectFileStore();
     const sessions = new InMemoryCollaborationSessionRepository();
     const auditLog = new InMemoryAuditLogRepository();
@@ -542,7 +543,7 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
   async function world(options: { collaborative: boolean }) {
     const projectMemberRepo = new InMemoryProjectMemberRepository();
     const fileNodeRepo = new InMemoryFileNodeRepository();
-    const documentRepo = new DocumentRepositoryThatStopsStoring();
+    const documentRepo = new DocumentRepositoryThatStopsStoring(fileNodeRepo);
     const fileStore = new InMemoryProjectFileStore();
     const auditLog = new InMemoryAuditLogRepository();
     const live = new InMemoryCollaborativeContentWriter();
@@ -568,7 +569,7 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
       const entries = await auditLog.findAll();
       return entries.filter((entry) => entry.action === 'file.saved').length;
     };
-    return { useCase, useCaseWith, documentRepo, fileStore, live, inFile, contentVersion, savesRecorded };
+    return { useCase, useCaseWith, fileNodeRepo, documentRepo, fileStore, live, inFile, contentVersion, savesRecorded };
   }
 
   it('is refused with the version the live text is at, and changes nothing, when an agent changed the text since', async () => {
@@ -713,6 +714,66 @@ describe('SaveDocumentContentUseCase — a save made against the text the editor
     expect(await savesRecorded()).toBe(1);
   });
 
+  it('refuses the later of two saves as changed, not as gone, when the file was renamed between them', async () => {
+    const { useCase, fileNodeRepo, documentRepo, fileStore } = await world({ collaborative: false });
+    documentRepo.replaceIfContentId = async () => {
+      const renamed = FilePath.create('/renamed.adoc');
+      await fileStore.move(projectId5, filePath5, renamed);
+      await fileStore.write(projectId5, renamed, Buffer.from(AGENT_EDITED));
+      await fileNodeRepo.save(new FileNode(fileNodeId5, projectId5, rootFolderId5, 'renamed.adoc', FileNodeType.create('file'), renamed));
+      return false;
+    };
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: false, error: new TextChangedError(textVersion(AGENT_EDITED)) });
+  });
+
+  it('is refused against the text at the new path when a rename came between looking the file up and reading it', async () => {
+    const { useCase, fileNodeRepo, documentRepo, fileStore } = await world({ collaborative: false });
+    const renamed = FilePath.create('/renamed.adoc');
+    await fileStore.write(projectId5, filePath5, Buffer.from(AGENT_EDITED));
+    const findDocument = documentRepo.findByFileNodeId.bind(documentRepo);
+    documentRepo.findByFileNodeId = async (id) => {
+      await fileStore.move(projectId5, filePath5, renamed);
+      await fileNodeRepo.save(new FileNode(fileNodeId5, projectId5, rootFolderId5, 'renamed.adoc', FileNodeType.create('file'), renamed));
+      return findDocument(id);
+    };
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED), undefined, textVersion(LOADED));
+
+    expect(result).toEqual({ success: false, error: new TextChangedError(textVersion(AGENT_EDITED)) });
+    expect(String(await fileStore.read(projectId5, renamed))).toBe(AGENT_EDITED);
+  });
+
+  it('fails with the reason, never saying the file is gone, when a rename keeps it from being written', async () => {
+    const { useCase, fileNodeRepo, inFile } = await world({ collaborative: false });
+    const inPlace = fileNodeRepo.whileInPlace.bind(fileNodeRepo);
+    let isRead = false;
+    fileNodeRepo.whileInPlace = async (id, work) => {
+      if (isRead) throw new Error('a rename took too long');
+      isRead = true;
+      return inPlace(id, work);
+    };
+
+    await expect(useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED))).rejects.toThrow('a rename took too long');
+    expect(await inFile()).toBe(LOADED);
+  });
+
+  it('says the outcome is unknown when the file was written and the database did not confirm it', async () => {
+    const { useCase, fileNodeRepo, inFile } = await world({ collaborative: false });
+    fileNodeRepo.whileInPlace = async (_id, work) => {
+      const value = await work(filePath5);
+      if ((await inFile()) === SAVED) throw new Error('connection lost');
+      return { value };
+    };
+
+    const result = await useCase.execute(actorId5, projectId5, fileNodeId5, Buffer.from(SAVED));
+
+    expect(result).toEqual({ success: false, error: new ApplyOutcomeUnknownError() });
+    expect(await inFile()).toBe(SAVED);
+  });
+
   it('replaces the text as before when the save names no version', async () => {
     const { useCase, live } = await world({ collaborative: true });
     live.typeAtEnd(projectId5, yjsStateId5, AGENT_EDITED, '');
@@ -736,7 +797,7 @@ describe('SaveDocumentContentUseCase — who may save, and the record of it', ()
   async function world(sessions?: InMemoryCollaborationSessionRepository) {
     const projectMemberRepo = new InMemoryProjectMemberRepository();
     const fileNodeRepo = new InMemoryFileNodeRepository();
-    const documentRepo = new InMemoryDocumentRepository();
+    const documentRepo = new InMemoryDocumentRepository(fileNodeRepo);
     const fileStore = new InMemoryProjectFileStore();
     const auditLog = new InMemoryAuditLogRepository();
     await fileNodeRepo.save(new FileNode(rootFolderId4, projectId4, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));

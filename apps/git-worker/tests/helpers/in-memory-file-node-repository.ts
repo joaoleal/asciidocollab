@@ -1,5 +1,5 @@
 import { FileNode, FilePath } from '@asciidocollab/domain';
-import type { FileNodeId, FileNodeRepository, ProjectId } from '@asciidocollab/domain';
+import type { FileConflictError, FileNodeId, FileNodeRepository, ProjectId, Result } from '@asciidocollab/domain';
 
 /**
  * A local, minimal in-memory `FileNodeRepository` fake for this app's tests. See
@@ -25,14 +25,39 @@ export class InMemoryFileNodeRepository implements FileNodeRepository {
     this.storage.set(fileNode.id.value, fileNode);
   }
 
-  async relocate(fileNode: FileNode, previousPath: FilePath): Promise<void> {
+  async add(
+    fileNode: FileNode,
+    folderPath: FilePath,
+    makeOnDisk: () => Promise<Result<void, FileConflictError>>,
+  ): Promise<Result<void, FileConflictError> | null> {
+    const folder = fileNode.parentId && this.storage.get(fileNode.parentId.value);
+    if (!folder?.path.equals(folderPath)) return null;
+    const made = await makeOnDisk();
+    if (made.success) await this.save(fileNode);
+    return made;
+  }
+
+  async whileInPlace<T>(id: FileNodeId, work: (path: FilePath) => Promise<T>): Promise<{ readonly value: T } | null> {
+    const node = this.storage.get(id.value);
+    return node ? { value: await work(node.path) } : null;
+  }
+
+  async relocate(
+    fileNode: FileNode,
+    previousPath: FilePath,
+    moveFiles: (newPaths: readonly FilePath[]) => Promise<Result<void, FileConflictError>>,
+  ): Promise<Result<void, FileConflictError>> {
     const below = fileNode.type.value === 'folder' ? `${previousPath.value}/` : null;
-    for (const node of this.storage.values()) {
-      if (below === null || node.projectId.value !== fileNode.projectId.value || !node.path.value.startsWith(below)) continue;
-      const path = FilePath.create(fileNode.path.value + node.path.value.slice(previousPath.value.length));
-      this.storage.set(node.id.value, new FileNode(node.id, node.projectId, node.parentId, node.name, node.type, path, node.timestamps));
-    }
-    this.storage.set(fileNode.id.value, fileNode);
+    const relocated = [...this.storage.values()]
+      .filter((node) => below !== null && node.projectId.equals(fileNode.projectId) && node.path.value.startsWith(below))
+      .map((node) => {
+        const path = FilePath.create(fileNode.path.value + node.path.value.slice(previousPath.value.length));
+        return new FileNode(node.id, node.projectId, node.parentId, node.name, node.type, path, node.timestamps);
+      });
+    relocated.push(fileNode);
+    const moved = await moveFiles(relocated.filter((node) => node.type.value === 'file').map((node) => node.path));
+    if (moved.success) for (const node of relocated) this.storage.set(node.id.value, node);
+    return moved;
   }
 
   async move(id: FileNodeId, newParentId: FileNodeId): Promise<void> {
@@ -48,7 +73,15 @@ export class InMemoryFileNodeRepository implements FileNodeRepository {
     this.storage.delete(id.value);
   }
 
-  async deleteMany(ids: readonly FileNodeId[]): Promise<void> {
-    for (const id of ids) this.storage.delete(id.value);
+  /** Removes a node with all that is named, or nothing when another node is in it or one is not. */
+  async deleteWithFiles(id: FileNodeId, ids: readonly FileNodeId[], takeAway: (path: FilePath) => Promise<void>): Promise<boolean> {
+    const named = new Set(ids.map(({ value }) => value));
+    const isIn = (node: FileNode) => node.parentId !== null && named.has(node.parentId.value);
+    const top = this.storage.get(id.value);
+    const nodes = [...this.storage.values()].filter((node) => node !== top && (named.has(node.id.value) || isIn(node)));
+    if (!top || nodes.some((node) => !named.has(node.id.value) || !isIn(node))) return false;
+    await takeAway(top.path);
+    for (const node of [top, ...nodes]) this.storage.delete(node.id.value);
+    return true;
   }
 }

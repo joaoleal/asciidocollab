@@ -7,18 +7,15 @@ import { ProjectMemberRepository } from '../../ports/project/project-member.repo
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
-import { buildParentPath, pathForNewName } from './file-tree-helpers';
-import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
+import { addToFolder } from './add-to-folder';
 import { FileConflictError } from '../../errors/file-tree/file-conflict';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
-import { FileNode } from '../../entities/file-node';
 import { AuditLogRepository } from '../../ports/admin/audit-log.repository';
 import { Logger } from '../../ports/observability/logger';
 import { RequestContext } from '../../types/request-context';
 import { recordAuthorizationDenial, recordAuditSuccess } from '../audit-recording';
 import { AUDIT_FOLDER_CREATED } from '../../audit-actions';
-import { randomUUID } from 'crypto';
 
 /** Creates a new folder node in the file tree and its directory on disk. */
 export class CreateFolderUseCase {
@@ -56,26 +53,18 @@ export class CreateFolderUseCase {
       return { success: false, error: new PermissionDeniedError() };
     }
 
-    const parent = await this.fileNodeRepo.findById(parentId);
-    if (!parent || parent.type.value !== 'folder') {
-      return { success: false, error: new FileNodeNotFoundError(parentId.value) };
-    }
-
     const siblings = await this.fileNodeRepo.findByParentId(parentId);
-    const duplicate = siblings.find((n) => n.name === name && n.type.value === 'folder');
+    const duplicate = siblings.find((n) => n.name === name && n.type.value === 'folder' && n.projectId.value === projectId.value);
     if (duplicate) {
       return { success: false, error: new FileConflictError(`Folder '${name}' already exists`, duplicate.id.value) };
     }
 
-    const named = pathForNewName(buildParentPath(parent.path.value), name);
-    if (!named.success) return named;
-    const newPath = named.value;
-
-    await this.fileStore.createDirectory(projectId, newPath);
-
-    const fileNodeId = FileNodeId.create(randomUUID());
-    const fileNode = new FileNode(fileNodeId, projectId, parentId, name, FileNodeType.create('folder'), newPath);
-    await this.fileNodeRepo.save(fileNode);
+    const added = await addToFolder(this.fileNodeRepo, { projectId, parentId, name, type: FileNodeType.create('folder') }, async (path) => {
+      await this.fileStore.createDirectory(projectId, path);
+      return { success: true, value: undefined };
+    });
+    if (!added.success) return added;
+    const { id: fileNodeId, path: newPath } = added.value;
 
     await recordAuditSuccess(this.auditLogRepo, {
       actorId,

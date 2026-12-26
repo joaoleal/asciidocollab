@@ -81,6 +81,7 @@ function makeStores(options: { yjsState?: Buffer | null; fileContent?: Buffer | 
 
   const fileNodeRepository = {
     findById: jest.fn().mockResolvedValue(testFileNode),
+    whileInPlace: jest.fn(async (_id: FileNodeId, work: (path: FilePath) => Promise<unknown>) => ({ value: await work(filePath) })),
     findByParentId: jest.fn(),
     findByProjectId: jest.fn(),
     findByPath: jest.fn(),
@@ -202,6 +203,7 @@ describe('PersistenceExtension', () => {
       const { yjsStateStore, projectFileStore, documentRepository } = makeStores();
       const fileNodeRepository = {
         findById: jest.fn().mockResolvedValue(null),
+        whileInPlace: jest.fn().mockResolvedValue(null),
         findByParentId: jest.fn(),
         findByProjectId: jest.fn(),
         findByPath: jest.fn(),
@@ -229,6 +231,7 @@ describe('PersistenceExtension', () => {
       const { yjsStateStore, projectFileStore, documentRepository } = makeStores({ yjsState: null });
       const fileNodeRepository = {
         findById: jest.fn().mockResolvedValue(null),
+        whileInPlace: jest.fn().mockResolvedValue(null),
         findByParentId: jest.fn(),
         findByProjectId: jest.fn(),
         findByPath: jest.fn(),

@@ -56,7 +56,13 @@ async function buildServer(options: ServerOptions = {}): Promise<FastifyInstance
   decorateApp(app, 'repos', {
     ...gitActivity(),
     projectMember: { findByCompositeKey: jest.fn(async () => (isMember ? { role: { value: options.role ?? 'viewer' } } : null)) },
-    fileNode: { findByProjectId: jest.fn(async () => nodes()) },
+    fileNode: {
+      findByProjectId: jest.fn(async () => nodes()),
+      whileInPlace: jest.fn(async (id: { value: string }, work: (path: unknown) => Promise<unknown>) => {
+        const node = nodes().find((each) => each.id.value === id.value);
+        return node ? { value: await work(node.path) } : null;
+      }),
+    },
     document: { findByFileNodeId: jest.fn(async () => null) },
     auditLog: { save: jest.fn() },
   });

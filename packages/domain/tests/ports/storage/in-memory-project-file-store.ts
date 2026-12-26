@@ -1,5 +1,6 @@
 import { Readable } from 'stream';
-import { ProjectFileStore, StagedFile } from '../../../src/ports/storage/project-file-store';
+import { FilesSetAside, ProjectFileStore, StagedFile } from '../../../src/ports/storage/project-file-store';
+import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
 import { ProjectId } from '../../../src/value-objects/ids/project-id';
 import { FilePath } from '../../../src/value-objects/files/file-path';
 import { FileConflictError } from '../../../src/errors/file-tree/file-conflict';
@@ -11,6 +12,12 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
 
   private key(projectId: ProjectId, filePath: FilePath): string {
     return `${projectId.value}:${filePath.value}`;
+  }
+
+  /** Where a project has files, in alphabetical order. */
+  pathsOf(projectId: ProjectId): string[] {
+    const prefix = this.key(projectId, FilePath.create('/')).slice(0, -1);
+    return [...this.storage.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length)).toSorted();
   }
 
   async read(projectId: ProjectId, filePath: FilePath): Promise<Buffer | null> {
@@ -66,6 +73,57 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
       this.storage.delete(key);
     }
     return { success: true, value: undefined };
+  }
+
+  async mergeDirectory(projectId: ProjectId, fromPath: FilePath, intoPath: FilePath): Promise<boolean> {
+    const from = `${this.key(projectId, fromPath)}/`;
+    let isAllThere = true;
+    for (const [key, content] of this.storage) {
+      if (!key.startsWith(from)) continue;
+      const target = `${this.key(projectId, intoPath)}/${key.slice(from.length)}`;
+      if (this.storage.has(target)) {
+        isAllThere = false;
+        continue;
+      }
+      this.storage.set(target, content);
+      this.storage.delete(key);
+    }
+    return isAllThere;
+  }
+
+  /** Files set aside, each with what was stored under its node's path, by what followed that. */
+  private readonly aside = new Set<{ readonly files: FilesSetAside; readonly stored: Map<string, Buffer> }>();
+
+  async setAside(projectId: ProjectId, fileNodeId: FileNodeId, filePath: FilePath): Promise<FilesSetAside | null> {
+    const from = this.key(projectId, filePath);
+    const stored = new Map<string, Buffer>();
+    for (const [key, content] of this.storage) {
+      if (key !== from && !key.startsWith(`${from}/`)) continue;
+      stored.set(key.slice(from.length), content);
+      this.storage.delete(key);
+    }
+    if (stored.size === 0) return null;
+    const files: FilesSetAside = {
+      projectId,
+      fileNodeId,
+      putBack: async (target) => {
+        for (const [rest, content] of stored) {
+          const key = this.key(projectId, target) + rest;
+          if (!this.storage.has(key)) this.storage.set(key, content);
+        }
+        this.aside.delete(entry);
+      },
+      discard: async () => {
+        this.aside.delete(entry);
+      },
+    };
+    const entry = { files, stored };
+    this.aside.add(entry);
+    return files;
+  }
+
+  async listSetAside(): Promise<readonly FilesSetAside[]> {
+    return [...this.aside].map(({ files }) => files);
   }
 
   async createDirectory(_projectId: ProjectId, _directoryPath: FilePath): Promise<void> {

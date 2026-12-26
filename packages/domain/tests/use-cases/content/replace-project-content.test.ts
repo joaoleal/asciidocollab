@@ -233,4 +233,61 @@ describe('ReplaceProjectContentUseCase', () => {
     const stored = await fileStore.read(projectId, path);
     expect(stored?.toString('utf8')).toBe('one\r\ntwo\r\nand a half\r\nthree\r\n');
   });
+
+  it('replaces in the file it was asked to, not in the one that took its path meanwhile', async () => {
+    const other = FileNodeId.create('ff0e8400-e29b-41d4-a716-44665544000b');
+    const fileAt = (id: FileNodeId, name: string) =>
+      new FileNode(id, projectId, rootId, name, FileNodeType.create('file'), FilePath.create(`/${name}`));
+    await fileNodeRepo.save(fileAt(other, 'other.adoc'));
+    await fileStore.write(projectId, FilePath.create('/other.adoc'), Buffer.from('foo other'));
+    const findDocument = documentRepo.findByFileNodeId.bind(documentRepo);
+    documentRepo.findByFileNodeId = async (id) => {
+      // Both files are renamed after the replacement looked up where its file is.
+      await fileStore.move(projectId, FilePath.create('/dormant.adoc'), FilePath.create('/renamed.adoc'));
+      await fileStore.move(projectId, FilePath.create('/other.adoc'), FilePath.create('/dormant.adoc'));
+      await fileNodeRepo.save(fileAt(dormantFileId, 'renamed.adoc'));
+      await fileNodeRepo.save(fileAt(other, 'dormant.adoc'));
+      return findDocument(id);
+    };
+
+    const result = await useCase.execute(editorId, projectId, input({
+      files: [{ fileNodeId: dormantFileId, selections: [{ ordinal: 0, expectedText: 'foo' }] }],
+    }));
+
+    expect(result.success && result.value.replacedCount).toBe(1);
+    const texts = await Promise.all(['/renamed.adoc', '/dormant.adoc'].map((path) => fileStore.read(projectId, FilePath.create(path))));
+    expect(texts.map(String)).toEqual(['bar dormant', 'foo other']);
+  });
+
+  it('skips a file it can not get to, and still replaces in the others and records it', async () => {
+    fileNodeRepo.whileInPlace = async () => {
+      throw new Error('the folder is being renamed');
+    };
+    const selections = [{ ordinal: 0, expectedText: 'foo' }];
+
+    const result = await useCase.execute(editorId, projectId, input({
+      files: [{ fileNodeId: dormantFileId, selections }, { fileNodeId: liveFileId, selections }],
+    }));
+
+    expect(result).toMatchObject({
+      success: true,
+      value: { replacedCount: 1, skipped: [{ fileNodeId: dormantFileId, reason: 'not-editable' }] },
+    });
+    const logs = await auditRepo.findAll();
+    expect(logs.map((entry) => entry.action)).toContain(AUDIT_PROJECT_CONTENT_REPLACED);
+  });
+
+  it('counts a replacement that was written though the database did not confirm it', async () => {
+    fileNodeRepo.whileInPlace = async (_id, work) => {
+      await work(FilePath.create('/dormant.adoc'));
+      throw new Error('connection lost');
+    };
+
+    const result = await useCase.execute(editorId, projectId, input({
+      files: [{ fileNodeId: dormantFileId, selections: [{ ordinal: 0, expectedText: 'foo' }] }],
+    }));
+
+    expect(result).toMatchObject({ success: true, value: { replacedCount: 1, affectedFiles: 1, skipped: [] } });
+    expect(String(await fileStore.read(projectId, FilePath.create('/dormant.adoc')))).toBe('bar dormant');
+  });
 });

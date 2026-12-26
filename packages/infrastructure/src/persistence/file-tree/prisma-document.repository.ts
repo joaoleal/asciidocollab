@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { Document, DocumentId, FileNodeId, ContentId, YjsStateId, MimeType, Timestamps, DocumentRepository } from '@asciidocollab/domain';
-import type { StagedFile } from '@asciidocollab/domain';
+import type { FilePath, StagedFile } from '@asciidocollab/domain';
 import pino from 'pino';
 import { DEFAULT_REPLACE_HOLD, replaceWhileMatched } from './replace-while-matched';
 import type { ReplaceHold } from './replace-while-matched';
@@ -75,11 +75,12 @@ export class PrismaDocumentRepository implements DocumentRepository {
    * @returns Whether the record was replaced.
    * @throws {Error} Whatever `stage` throws, or a database failure; the record and the bytes are then as they were.
    */
-  async replaceIfContentId(document: Document, expectedContentId: ContentId, stage: () => Promise<StagedFile>): Promise<boolean> {
-    const { id, contentId, updatedAt } = toPersistenceDocument(document);
+  async replaceIfContentId(document: Document, expectedContentId: ContentId, stage: (path: FilePath) => Promise<StagedFile>): Promise<boolean> {
+    const { id, fileNodeId, contentId, updatedAt } = toPersistenceDocument(document);
     return replaceWhileMatched(
       this.prisma,
       this.hold,
+      fileNodeId,
       async (transaction) => {
         const { count } = await transaction.document.updateMany({ where: { id, contentId: expectedContentId.value }, data: { contentId, updatedAt } });
         return count > 0;

@@ -91,7 +91,7 @@ describe('MoveFileUseCase', () => {
   async function whereTheFileIs() {
     const node = await fileNodeRepo.findById(fileNodeId);
     const stored: string[] = [];
-    for (const place of ['/test.adoc', '/renamed.adoc', '/sub/test.adoc', '/sub/renamed.adoc', '/sub/deep.adoc', '/other/deep.adoc']) {
+    for (const place of ['/test.adoc', '/renamed.adoc', '/sub/test.adoc', '/sub/renamed.adoc', '/sub/deep.adoc', '/other/deep.adoc', '/late/renamed.adoc']) {
       if ((await fileStore.read(projectId, FilePath.create(place))) !== null) stored.push(place);
     }
     return { node: [node?.name, node?.path.value, node?.parentId?.value], stored };
@@ -111,9 +111,30 @@ describe('MoveFileUseCase', () => {
     expect(await auditLogRepo.findAll()).toEqual([]);
   });
 
+  it('moves the file from and to where a rename of the folders above took them meanwhile', async () => {
+    const relocate = fileNodeRepo.relocate.bind(fileNodeRepo);
+    let isFirst = true;
+    fileNodeRepo.relocate = async (node, previousPath, moveFiles) => {
+      if (isFirst) {
+        isFirst = false;
+        const folder = await fileNodeRepo.findById(subFolderId);
+        const renamed = new FileNode(subFolderId, projectId, folder!.parentId, 'late', folder!.type, FilePath.create('/late'));
+        await relocate(renamed, folder!.path, async () => ({ success: true, value: undefined }));
+        return null;
+      }
+      return relocate(node, previousPath, moveFiles);
+    };
+
+    const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc');
+
+    expect(result.success).toBe(true);
+    expect(await whereTheFileIs()).toEqual({ node: ['renamed.adoc', '/late/renamed.adoc', subFolderId.value], stored: ['/late/renamed.adoc'] });
+  });
+
   it('puts the file back when its new place can not be saved', async () => {
     const before = await whereTheFileIs();
-    fileNodeRepo.relocate = async () => {
+    fileNodeRepo.relocate = async (_node, _previousPath, moveFiles) => {
+      await moveFiles([]);
       throw new Error('database down');
     };
     await expect(useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc')).rejects.toThrow('database down');
@@ -121,10 +142,19 @@ describe('MoveFileUseCase', () => {
     expect(await auditLogRepo.findAll()).toEqual([]);
   });
 
-  it('moves nothing when the files of the folder can not be listed', async () => {
+  it('leaves the disk alone when the database fails before the files move', async () => {
+    const move = jest.spyOn(fileStore, 'move');
+    fileNodeRepo.relocate = async () => {
+      throw new Error('database down');
+    };
+    await expect(useCase.execute(actorId, projectId, fileNodeId, subFolderId)).rejects.toThrow('database down');
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it('moves nothing of a folder when the database fails before its files move', async () => {
     const before = await whereTheFileIs();
     await fileStore.write(projectId, FilePath.create('/sub/deep.adoc'), Buffer.from('deep'));
-    fileNodeRepo.findByParentId = async () => {
+    fileNodeRepo.relocate = async () => {
       throw new Error('database down');
     };
     await expect(useCase.execute(actorId, projectId, subFolderId, rootFolderId, undefined, 'other')).rejects.toThrow('database down');
@@ -133,8 +163,8 @@ describe('MoveFileUseCase', () => {
 
   it('finishes the move when the database saved it but its answer was lost', async () => {
     const relocate = fileNodeRepo.relocate.bind(fileNodeRepo);
-    fileNodeRepo.relocate = async (node, previousPath) => {
-      await relocate(node, previousPath);
+    fileNodeRepo.relocate = async (node, previousPath, moveFiles) => {
+      await relocate(node, previousPath, moveFiles);
       throw new Error('connection lost');
     };
     const result = await useCase.execute(actorId, projectId, fileNodeId, subFolderId, undefined, 'renamed.adoc');
@@ -152,7 +182,8 @@ describe('MoveFileUseCase', () => {
       ['a move under a new name', 'renamed.adoc', () => Promise.reject(new Error('still down'))],
     ])('puts the file back within three seconds and logs which one it was: %s', async (_what, newName, answer) => {
       const logger = { warn: jest.fn() };
-      fileNodeRepo.relocate = async () => {
+      fileNodeRepo.relocate = async (_node, _previousPath, moveFiles) => {
+        await moveFiles([]);
         fileNodeRepo.findById = answer;
         throw new Error('connection lost');
       };
@@ -171,8 +202,8 @@ describe('MoveFileUseCase', () => {
       const relocate = fileNodeRepo.relocate.bind(fileNodeRepo);
       const findById = fileNodeRepo.findById.bind(fileNodeRepo);
       let refusals = 3;
-      fileNodeRepo.relocate = async (node, previousPath) => {
-        if (saved) await relocate(node, previousPath);
+      fileNodeRepo.relocate = async (node, previousPath, moveFiles) => {
+        await (saved ? relocate(node, previousPath, moveFiles) : moveFiles([]));
         fileNodeRepo.findById = async (id) => {
           refusals -= 1;
           if (refusals >= 0) throw new Error('still down');
@@ -187,6 +218,48 @@ describe('MoveFileUseCase', () => {
     });
   });
 
+  /** The text of a file, or null when it is not on disk. */
+  const at = (path: string) => fileStore.read(projectId, FilePath.create(path)).then((bytes) => bytes?.toString() ?? null);
+
+  describe('when somebody writes into the old folder before its files are back', () => {
+    const logger = { warn: jest.fn() };
+
+    /** Fails to move the folder with two files in it, one in a folder further below, while a file is written there. */
+    async function moveWhile(written: string): Promise<void> {
+      logger.warn.mockClear();
+      const deepId = FileNodeId.create('bb0e8400-e29b-41d4-a716-446655440007');
+      await fileNodeRepo.save(new FileNode(deepId, projectId, subFolderId, 'deep', FileNodeType.create('folder'), FilePath.create('/sub/deep')));
+      const files: [string, FileNodeId][] = [['/sub/a.adoc', subFolderId], ['/sub/deep/b.adoc', deepId]];
+      for (const [index, [path, parentId]] of files.entries()) {
+        const id = FileNodeId.create(`cc0e8400-e29b-41d4-a716-44665544000${index}`);
+        await fileNodeRepo.save(new FileNode(id, projectId, parentId, path.split('/').at(-1)!, FileNodeType.create('file'), FilePath.create(path)));
+        await fileStore.write(projectId, FilePath.create(path), Buffer.from('old'));
+      }
+      fileNodeRepo.relocate = async (node, previousPath, moveFiles) => {
+        await moveFiles(files.map(([path]) => FilePath.create(node.path.value + path.slice(previousPath.value.length))));
+        await fileStore.write(projectId, FilePath.create(written), Buffer.from('new'));
+        throw new Error('database down');
+      };
+      const moving = new MoveFileUseCase(projectMemberRepo, fileNodeRepo, fileStore, auditLogRepo, logger);
+      await expect(moving.execute(actorId, projectId, subFolderId, rootFolderId, undefined, 'other')).rejects.toThrow('database down');
+    }
+
+    it('puts them back beside the new file', async () => {
+      await moveWhile('/sub/new.adoc');
+
+      expect([await at('/sub/a.adoc'), await at('/sub/deep/b.adoc'), await at('/sub/new.adoc')]).toEqual(['old', 'old', 'new']);
+      expect(await at('/other/a.adoc')).toBeNull();
+      expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    it('keeps the newer text of a file that was written, and says that the older one is left', async () => {
+      await moveWhile('/sub/a.adoc');
+
+      expect([await at('/sub/a.adoc'), await at('/sub/deep/b.adoc'), await at('/other/a.adoc')]).toEqual(['new', 'old', 'old']);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('says so when the file could not be put back either', async () => {
     const logger = { warn: jest.fn() };
     const move = fileStore.move.bind(fileStore);
@@ -194,7 +267,8 @@ describe('MoveFileUseCase', () => {
       if (to.value === '/test.adoc') throw new Error('disk down');
       return move(project, from, to);
     };
-    fileNodeRepo.relocate = async () => {
+    fileNodeRepo.relocate = async (_node, _previousPath, moveFiles) => {
+      await moveFiles([]);
       throw new Error('database down');
     };
     const logged = new MoveFileUseCase(projectMemberRepo, fileNodeRepo, fileStore, auditLogRepo, logger);

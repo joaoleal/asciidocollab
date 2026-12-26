@@ -11,6 +11,7 @@ import { agentStreamRegistryPlugin } from '../plugins/agent-stream-registry';
 import { contentWriteTrackerPlugin } from '../plugins/content-write-tracker';
 import { gitOperationWatcherPlugin } from '../plugins/git-operation-watcher';
 import { failedSignInPurge } from '../plugins/failed-sign-in-purge';
+import { deletedFilesCleanUp } from '../plugins/deleted-files-clean-up';
 import { recordCleanUp } from '../plugins/record-clean-up';
 import { requireUuidPathParameters } from '../plugins/uuid-path-parameters';
 
@@ -30,6 +31,7 @@ export async function registerPlugins(app: FastifyInstance): Promise<void> {
   await app.register(gitOperationWatcherPlugin);
   await app.register(failedSignInPurge);
   await app.register(recordCleanUp);
+  await app.register(deletedFilesCleanUp);
 
   app.setErrorHandler(errorHandler);
   app.setNotFoundHandler(notFoundHandler);

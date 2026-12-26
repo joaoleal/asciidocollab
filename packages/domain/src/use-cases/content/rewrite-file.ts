@@ -1,6 +1,7 @@
 import { restoreLineEndings } from '@asciidocollab/asciidoc-core';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNode } from '../../entities/file-node';
+import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { CollaborativeContentEditor } from '../../ports/storage/collaborative-content-editor';
 import { TextEdit } from '../../text/carry-over';
 import { textVersion } from '../../text/text-version';
@@ -16,6 +17,8 @@ const MAX_ROUNDS = 5;
 
 /** What a rewrite needs: where files are read from, and the way into collaborative documents. */
 export interface RewriteFileDeps extends LiveContentDeps {
+  /** Keeps a file in its place while it is written. */
+  fileNodeRepo: Pick<FileNodeRepository, 'findById' | 'whileInPlace'>;
   /** Changes a collaborative document through its live text. Without it every file is written directly. */
   collaborativeContentEditor?: CollaborativeContentEditor;
 }
@@ -134,16 +137,34 @@ async function rewriteInRounds(deps: RewriteFileDeps, projectId: ProjectId, file
       continue;
     }
 
-    // The file may have been saved, deleted, or opened for the first time since it was scanned.
-    const now = await resolveFileContent(deps, projectId, file.node);
-    if (now === null) return { kind: 'left', reason: 'the file is gone' };
+    // The file may have been saved, renamed, deleted, or opened for the first time since it was scanned.
+    const node = await deps.fileNodeRepo.findById(file.node.id);
+    const now = node && (await resolveFileContent(deps, projectId, node));
+    if (now === null) {
+      const elsewhere = node && (await deps.fileNodeRepo.whileInPlace(node.id, async (path) => !path.equals(node.path)));
+      if (elsewhere?.value) continue;
+      return { kind: 'left', reason: 'the file is gone' };
+    }
     if (now.original !== current.original || (now.document && deps.collaborativeContentEditor)) {
       current = now;
       continue;
     }
     const next = restoreLineEndings(applyEdits(current.content, edits), current.original);
-    await deps.fileStore.write(projectId, file.node.path, Buffer.from(next, 'utf8'));
-    return rewritten();
+    let isWritten = false;
+    try {
+      const turn = await deps.fileNodeRepo.whileInPlace(file.node.id, async (path) => {
+        const stored = await deps.fileStore.read(projectId, path);
+        // Saved while this waited for its turn: it is scanned again.
+        if (now.document === null && stored?.toString('utf8') !== now.original) return;
+        await deps.fileStore.write(projectId, path, Buffer.from(next, 'utf8'));
+        isWritten = true;
+      });
+      if (turn === null) return { kind: 'left', reason: 'the file is gone' };
+    } catch (error) {
+      if (!isWritten) throw error;
+      deps.logger?.warn('A file was rewritten but the database did not confirm its place', { path: file.node.path.value, error });
+    }
+    if (isWritten) return rewritten();
   }
   return { kind: 'left', reason: 'the text kept changing' };
 }

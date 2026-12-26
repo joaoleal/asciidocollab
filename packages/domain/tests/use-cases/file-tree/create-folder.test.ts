@@ -107,6 +107,19 @@ describe('CreateFolderUseCase', () => {
     }
   });
 
+  it('says nothing of a folder in another project, not even whether it holds one of the name', async () => {
+    const otherProjectId = ProjectId.create('770e8400-e29b-41d4-a716-4466554400aa');
+    const otherRootId = FileNodeId.create('880e8400-e29b-41d4-a716-4466554400aa');
+    const secretId = FileNodeId.create('880e8400-e29b-41d4-a716-4466554400ab');
+    await fileNodeRepo.save(new FileNode(otherRootId, otherProjectId, null, 'root', FileNodeType.create('folder'), FilePath.create('/')));
+    await fileNodeRepo.save(new FileNode(secretId, otherProjectId, otherRootId, 'secret', FileNodeType.create('folder'), FilePath.create('/secret')));
+
+    for (const name of ['secret', 'new']) {
+      expect(await useCase.execute(actorId, projectId, otherRootId, name)).toMatchObject({ success: false, error: { name: 'FileNodeNotFoundError' } });
+    }
+    expect(await fileNodeRepo.findByParentId(otherRootId)).toHaveLength(1);
+  });
+
   it('answers UnsupportedFileNameError for a folder name with path traversal (..), creating nothing', async () => {
     const existing = await fileNodeRepo.findByProjectId(projectId);
     const result = await useCase.execute(actorId, projectId, rootFolderId, '..');

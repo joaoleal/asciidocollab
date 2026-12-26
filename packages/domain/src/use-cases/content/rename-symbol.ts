@@ -316,6 +316,7 @@ export class RenameSymbolUseCase {
   /** Assembles the optional dependencies for {@link resolveFileContent} and {@link rewriteFile}. */
   private contentDeps(): RewriteFileDeps {
     return {
+      fileNodeRepo: this.fileNodeRepo,
       ...liveContentDeps({
         fileStore: this.fileStore,
         ...(this.documentRepo && { documentRepo: this.documentRepo }),

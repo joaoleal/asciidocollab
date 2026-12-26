@@ -1,4 +1,5 @@
 import { DeleteFileUseCase } from '../../../src/use-cases/file-tree/delete-file';
+import { SettleSetAsideFilesUseCase } from '../../../src/use-cases/file-tree/settle-set-aside-files';
 import { FileNodeNotFoundError } from '../../../src/errors/file-tree/file-node-not-found';
 import { InMemoryCollaborationSessionRepository } from '../../ports/project/in-memory-collaboration-session-repository';
 import { InMemoryProjectMemberRepository } from '../../ports/project/in-memory-project-member.repository';
@@ -383,6 +384,7 @@ describe('DeleteFileUseCase with ProjectFileStore + YjsStateStore', () => {
 
   test('deletes the file also when its bytes can not be removed, and says so', async () => {
     const logger = { warn: jest.fn() };
+    fileStore.setAside = async () => { throw new Error('read-only file system'); };
     fileStore.remove = async () => { throw new Error('read-only file system'); };
     const deleting = new DeleteFileUseCase(projectMemberRepo, fileNodeRepo, documentRepo, auditLogRepo, fileStore, yjsStateStore, logger);
 
@@ -442,7 +444,259 @@ describe('DeleteFileUseCase with ProjectFileStore + YjsStateStore', () => {
     expect(await yjsStateStore.load(projectId, childYjsStateId)).toBeNull();
   });
 
-  it('deletes a large nested folder in a few batches, leaving the rest of the project alone', async () => {
+  it('keeps every file of a folder in the tree when the database fails at the folder', async () => {
+    const id = FileNodeId.create(uuid('bbb', 1));
+    await fileNodeRepo.save(new FileNode(id, projectId, folderNodeId, 'a.adoc', FileNodeType.create('file'), FilePath.create('/child-folder/a.adoc')));
+    jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockRejectedValue(new Error('database down'));
+
+    await expect(useCase.execute(actorId, folderNodeId, projectId)).rejects.toThrow('database down');
+
+    expect(await fileNodeRepo.findById(id)).not.toBeNull();
+  });
+
+  it('deletes what comes into a folder while it is deleted, too', async () => {
+    const lateId = FileNodeId.create(uuid('bbb', 2));
+    const findNodes = fileNodeRepo.findByProjectId.bind(fileNodeRepo);
+    let looks = 0;
+    jest.spyOn(fileNodeRepo, 'findByProjectId').mockImplementation(async (project) => {
+      const nodes = await findNodes(project);
+      if (++looks === 1) await fileNodeRepo.save(new FileNode(lateId, projectId, folderNodeId, 'late.adoc', FileNodeType.create('file'), FilePath.create('/child-folder/late.adoc')));
+      return nodes;
+    });
+
+    const result = await useCase.execute(actorId, folderNodeId, projectId);
+
+    expect(result.success).toBe(true);
+    expect(await fileNodeRepo.findById(lateId)).toBeNull();
+    expect(await fileNodeRepo.findById(folderNodeId)).toBeNull();
+  });
+
+  it('gives up on a folder that is filled all the time, leaving every file in a folder', async () => {
+    const findNodes = fileNodeRepo.findByProjectId.bind(fileNodeRepo);
+    let looks = 0;
+    jest.spyOn(fileNodeRepo, 'findByProjectId').mockImplementation(async (project) => {
+      const nodes = await findNodes(project);
+      looks += 1;
+      await fileNodeRepo.save(new FileNode(FileNodeId.create(uuid('bbb', looks)), projectId, folderNodeId, `f${looks}`, FileNodeType.create('file'), FilePath.create(`/child-folder/f${looks}`)));
+      return nodes;
+    });
+
+    await expect(useCase.execute(actorId, folderNodeId, projectId)).rejects.toThrow('all the time');
+
+    expect(await fileNodeRepo.findById(folderNodeId)).not.toBeNull();
+  });
+
+  it('keeps the document of a file that can not be deleted', async () => {
+    jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockRejectedValue(new Error('database busy'));
+
+    await expect(useCase.execute(actorId, fileNodeId, projectId)).rejects.toThrow('database busy');
+
+    expect(await documentRepo.findByFileNodeId(fileNodeId)).not.toBeNull();
+  });
+
+  /** Renames the outer folder once the records of what is deleted are gone. */
+  async function renameOuter(): Promise<void> {
+    const to = FilePath.create('/renamed');
+    const outer = new FileNode(folderNodeId, projectId, rootFolderId, 'renamed', FileNodeType.create('folder'), to);
+    await fileNodeRepo.relocate(outer, FilePath.create('/child-folder'), () => fileStore.move(projectId, FilePath.create('/child-folder'), to));
+  }
+
+  describe('when the folder above is renamed before the files are removed from disk', () => {
+    const innerId = FileNodeId.create(uuid('aaa', 1));
+    const deepId = FileNodeId.create(uuid('bbb', 1));
+
+    beforeEach(async () => {
+      await fileNodeRepo.save(new FileNode(innerId, projectId, folderNodeId, 'inner', FileNodeType.create('folder'), FilePath.create('/child-folder/inner')));
+      await fileNodeRepo.save(new FileNode(deepId, projectId, innerId, 'deep.adoc', FileNodeType.create('file'), FilePath.create('/child-folder/inner/deep.adoc')));
+      await fileStore.write(projectId, FilePath.create('/child-folder/inner/deep.adoc'), Buffer.from('text'));
+    });
+
+    it.each([['file', deepId], ['folder', innerId]])('removes a %s that was in it all the same', async (_kind, id) => {
+      const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (...node) => {
+        const isDeleted = await deleteWithFiles(...node);
+        await renameOuter();
+        return isDeleted;
+      });
+
+      await useCase.execute(actorId, id, projectId);
+
+      expect(fileStore.pathsOf(projectId)).toEqual(['/test-file.txt']);
+    });
+
+    it.each([['file', deepId], ['folder', innerId]])('leaves a new file alone that has the path of one deleted with its %s', async (_kind, id) => {
+      const path = FilePath.create('/child-folder/inner/deep.adoc');
+      const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (...node) => {
+        const isDeleted = await deleteWithFiles(...node);
+        await fileStore.write(projectId, path, Buffer.from('new'));
+        return isDeleted;
+      });
+
+      await useCase.execute(actorId, id, projectId);
+
+      expect(String(await fileStore.read(projectId, path))).toBe('new');
+    });
+
+    it('leaves a new file alone when somebody else had deleted the old one', async () => {
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async () => {
+        await fileNodeRepo.delete(deepId);
+        return false;
+      });
+
+      expect(await useCase.execute(actorId, deepId, projectId)).toMatchObject({ success: true });
+
+      expect(fileStore.pathsOf(projectId)).toEqual(['/child-folder/inner/deep.adoc', '/test-file.txt']);
+    });
+
+    it.each([
+      ['file', deepId, '/child-folder/inner/deep.adoc'],
+      ['folder', innerId, '/child-folder/inner'],
+    ])('keeps a %s with its content when its deletion can not be saved', async (_kind, id, path) => {
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (_id, _ids, takeAway) => {
+        await takeAway(FilePath.create(path));
+        throw new Error('connection lost');
+      });
+
+      await expect(useCase.execute(actorId, id, projectId)).rejects.toThrow('connection lost');
+
+      expect(fileStore.pathsOf(projectId)).toEqual(['/child-folder/inner/deep.adoc', '/test-file.txt']);
+    });
+
+    it('gives a file back at the path a rename gave it right after its deletion failed', async () => {
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (_id, _ids, takeAway) => {
+        await takeAway(FilePath.create('/child-folder/inner/deep.adoc'));
+        throw new Error('connection lost');
+      });
+      const find = fileNodeRepo.findById.bind(fileNodeRepo);
+      jest.spyOn(fileNodeRepo, 'findById').mockImplementation(async (id) => {
+        const found = await find(id);
+        const aside = await fileStore.listSetAside();
+        if (aside.length > 0 && found?.path.value.startsWith('/child-folder')) await renameOuter();
+        return found;
+      });
+
+      await expect(useCase.execute(actorId, deepId, projectId)).rejects.toThrow('connection lost');
+
+      expect(fileStore.pathsOf(projectId)).toEqual(['/renamed/inner/deep.adoc', '/test-file.txt']);
+    });
+
+    it.each([['file', deepId], ['folder', innerId]])('is done with a %s when only the answer of the deletion was lost', async (_kind, id) => {
+      const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (...node) => {
+        await deleteWithFiles(...node);
+        throw new Error('connection lost');
+      });
+
+      expect(await useCase.execute(actorId, id, projectId)).toMatchObject({ success: true });
+
+      expect(fileStore.pathsOf(projectId)).toEqual(['/test-file.txt']);
+    });
+
+    describe('when the disk refuses to set the files aside', () => {
+      beforeEach(() => {
+        fileStore.setAside = async () => { throw new Error('read-only'); };
+      });
+
+      it.each([['file', deepId], ['folder', innerId]])('removes a %s once its deletion is saved', async (_kind, id) => {
+        expect(await useCase.execute(actorId, id, projectId)).toMatchObject({ success: true });
+
+        expect(fileStore.pathsOf(projectId)).toEqual(['/test-file.txt']);
+      });
+
+      it.each([
+        ['file', deepId, '/child-folder/inner/deep.adoc'],
+        ['folder', innerId, '/child-folder/inner'],
+      ])('keeps the content of a %s whose deletion can not be saved either', async (_kind, id, path) => {
+        jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (_id, _ids, takeAway) => {
+          await takeAway(FilePath.create(path));
+          throw new Error('connection lost');
+        });
+
+        await expect(useCase.execute(actorId, id, projectId)).rejects.toThrow('connection lost');
+
+        expect(fileStore.pathsOf(projectId)).toEqual(['/child-folder/inner/deep.adoc', '/test-file.txt']);
+      });
+    });
+
+    it.each<[string, boolean, string[]]>([
+      ['back to a file that is still there', false, ['/renamed/inner/deep.adoc', '/test-file.txt']],
+      ['away with a file that is deleted', true, ['/test-file.txt']],
+    ])('leaves what is settled later %s', async (_what, isDeleted, paths) => {
+      const logger = { warn: jest.fn() };
+      const projectRepo = new InMemoryProjectRepository();
+      const settling = new SettleSetAsideFilesUseCase({ fileNodeRepo, projectRepo, fileStore, logger });
+      // The process ended right before the deletion was saved, or right after.
+      await fileStore.setAside(projectId, deepId, FilePath.create('/child-folder/inner/deep.adoc'));
+      if (isDeleted) await fileNodeRepo.delete(deepId);
+      await renameOuter();
+
+      expect(await settling.execute()).toEqual({ putBack: 0, removed: 0 });
+      expect(await fileStore.listSetAside()).toHaveLength(1);
+      await projectRepo.save(new Project(projectId, ProjectName.create('Book'), null, [], rootFolderId));
+      jest.spyOn(fileNodeRepo, 'whileInPlace').mockRejectedValueOnce(new Error('its deletion is under way'));
+      expect(await settling.execute()).toEqual({ putBack: 0, removed: 0 });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(await settling.execute()).toEqual({ putBack: isDeleted ? 0 : 1, removed: isDeleted ? 1 : 0 });
+
+      expect(fileStore.pathsOf(projectId)).toEqual(paths);
+      expect(await fileStore.listSetAside()).toEqual([]);
+    });
+
+    it('counts as deleted, with everything cleaned up, when the database fails after the deletion', async () => {
+      jest.spyOn(documentRepo, 'deleteMany').mockRejectedValue(new Error('connection lost'));
+      const stateId = YjsStateId.create(uuid('ccc', 1));
+      await documentRepo.save(new Document(DocumentId.create(uuid('ddd', 1)), deepId, ContentId.create(uuid('eee', 1)), stateId, MimeType.create('text/asciidoc')));
+      await yjsStateStore.save(projectId, stateId, Buffer.from('state'));
+
+      expect(await useCase.execute(actorId, deepId, projectId)).toMatchObject({ success: true });
+
+      expect(await fileStore.read(projectId, FilePath.create('/child-folder/inner/deep.adoc'))).toBeNull();
+      expect(await yjsStateStore.load(projectId, stateId)).toBeNull();
+      expect(await auditLogRepo.findByProjectId(projectId)).toHaveLength(1);
+    });
+  });
+
+  it('counts as deleted when somebody else deletes the folder first', async () => {
+    const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+    jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (...node) => {
+      await deleteWithFiles(...node);
+      return deleteWithFiles(...node);
+    });
+
+    expect(await useCase.execute(actorId, folderNodeId, projectId)).toMatchObject({ success: true });
+  });
+
+  it('leaves alone a file, and a folder with what is in it, that somebody moves out while the folder is deleted', async () => {
+    const nodeAt = (id: string, parentId: FileNodeId, type: string, path: string) =>
+      fileNodeRepo.save(new FileNode(FileNodeId.create(id), projectId, parentId, path.split('/').at(-1)!, FileNodeType.create(type), FilePath.create(path)));
+    const inner = FileNodeId.create(uuid('aaa', 1));
+    await nodeAt(uuid('bbb', 1), folderNodeId, 'file', '/child-folder/a.adoc');
+    await nodeAt(inner.value, folderNodeId, 'folder', '/child-folder/inner');
+    await nodeAt(uuid('bbb', 2), inner, 'file', '/child-folder/inner/b.adoc');
+    for (const path of ['/child-folder/a.adoc', '/child-folder/inner/b.adoc']) await fileStore.write(projectId, FilePath.create(path), Buffer.from('text'));
+    const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+    let isMoved = false;
+    jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (...node) => {
+      if (!isMoved) {
+        isMoved = true;
+        for (const name of ['a.adoc', 'inner']) await fileStore.move(projectId, FilePath.create(`/child-folder/${name}`), FilePath.create(`/${name}`));
+        await nodeAt(uuid('bbb', 1), rootFolderId, 'file', '/a.adoc');
+        await nodeAt(inner.value, rootFolderId, 'folder', '/inner');
+        await nodeAt(uuid('bbb', 2), inner, 'file', '/inner/b.adoc');
+      }
+      return deleteWithFiles(...node);
+    });
+
+    expect(await useCase.execute(actorId, folderNodeId, projectId)).toMatchObject({ success: true });
+
+    const left = await fileNodeRepo.findByProjectId(projectId);
+    expect(left.map((node) => node.path.value).toSorted()).toEqual(expect.arrayContaining(['/a.adoc', '/inner', '/inner/b.adoc']));
+    expect(await fileNodeRepo.findById(folderNodeId)).toBeNull();
+    for (const path of ['/a.adoc', '/inner/b.adoc']) expect(String(await fileStore.read(projectId, FilePath.create(path)))).toBe('text');
+  });
+
+  it('deletes a large nested folder at once, leaving the rest of the project alone', async () => {
     let parentId = folderNodeId;
     let parentPath = '/child-folder';
     for (let index = 0; index < 1200; index += 1) {
@@ -459,8 +713,7 @@ describe('DeleteFileUseCase with ProjectFileStore + YjsStateStore', () => {
       await documentRepo.save(new Document(DocumentId.create(uuid('ddd', index)), id, ContentId.create(uuid('eee', index)), stateId, MimeType.create('text/asciidoc')));
       await yjsStateStore.save(projectId, stateId, Buffer.from('state'));
     }
-    const nodeBatches = jest.spyOn(fileNodeRepo, 'deleteMany');
-    const singles = jest.spyOn(fileNodeRepo, 'delete');
+    const deletions = jest.spyOn(fileNodeRepo, 'deleteWithFiles');
 
     expect(await useCase.execute(actorId, folderNodeId, projectId)).toEqual({ success: true, value: { mainFileCleared: false } });
 
@@ -469,12 +722,31 @@ describe('DeleteFileUseCase with ProjectFileStore + YjsStateStore', () => {
     expect(await documentRepo.findByFileNodeId(FileNodeId.create(uuid('bbb', 1199)))).toBeNull();
     expect(await documentRepo.findByFileNodeId(fileNodeId)).not.toBeNull();
     expect(await yjsStateStore.load(projectId, YjsStateId.create(uuid('ccc', 600)))).toBeNull();
-    expect(nodeBatches).toHaveBeenCalledTimes(3);
-    expect(singles).not.toHaveBeenCalled();
-    // The folder itself goes last, so an interrupted run never leaves files without a parent.
-    expect(nodeBatches.mock.calls.at(-1)?.[0].at(-1)).toEqual(folderNodeId);
+    // All or nothing, so an interrupted run never leaves files without a parent.
+    expect(deletions).toHaveBeenCalledTimes(1);
     expect(await auditLogRepo.findByProjectId(projectId)).toHaveLength(1);
   });
+
+  it.each([['file', fileNodeId, '/late.txt'], ['folder', folderNodeId, '/late']])(
+    'removes a %s from where it was renamed to after the deletion had looked it up',
+    async (_kind, id, latePath) => {
+      const removed: string[] = [];
+      jest.spyOn(fileStore, 'setAside').mockImplementation(async (_project, _node, from) => {
+        removed.push(from.value);
+        return null;
+      });
+      const renameFirst = async () => {
+        const node = await fileNodeRepo.findById(id);
+        if (node) await fileNodeRepo.save(new FileNode(node.id, projectId, node.parentId, latePath.slice(1), node.type, FilePath.create(latePath)));
+      };
+      const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+      jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation((...node) => renameFirst().then(() => deleteWithFiles(...node)));
+
+      expect(await useCase.execute(actorId, id, projectId)).toMatchObject({ success: true });
+
+      expect(removed).toEqual([latePath]);
+    },
+  );
 
   it('completes a folder delete although a collaborative state can not be removed', async () => {
     const childId = FileNodeId.create('ff0e8400-e29b-41d4-a716-446655440030');
@@ -768,6 +1040,54 @@ describe('DeleteFileUseCase — main-file consistency', () => {
     if (result.success) expect(result.value.mainFileCleared).toBe(true);
     const reloaded = await projectRepo.findById(project);
     expect(reloaded!.mainFileNodeId).toBeNull();
+  });
+
+  it('keeps what others change in the project while the main file is deleted', async () => {
+    const other = FileNodeId.create('bb0e8400-e29b-41d4-a716-446655440008');
+    projectEntity.setMainFile(mainId);
+    await projectRepo.save(projectEntity);
+    const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+    jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementation(async (...node) => {
+      const renamed = new Project(project, ProjectName.create('Renamed'), null, [], rootId);
+      renamed.setMainFile(other);
+      await projectRepo.save(renamed);
+      return deleteWithFiles(...node);
+    });
+    // The real store hands out a new object each time.
+    const find = projectRepo.findById.bind(projectRepo);
+    jest.spyOn(projectRepo, 'findById').mockImplementation(async (id) => {
+      const found = await find(id);
+      if (!found) return null;
+      const copy = new Project(project, found.name, null, [], rootId);
+      copy.setMainFile(found.mainFileNodeId);
+      return copy;
+    });
+
+    expect(await buildUseCase().execute(actor, mainId, project)).toEqual({ success: true, value: { mainFileCleared: false } });
+
+    const after = await find(project);
+    expect([after?.name.value, after?.mainFileNodeId?.value]).toEqual(['Renamed', other.value]);
+  });
+
+  it('keeps the main file that somebody moves out of the folder while that is deleted', async () => {
+    const chapters = FileNodeId.create('cc0e8400-e29b-41d4-a716-44665544000c');
+    const mainAt = (parentId: FileNodeId, path: string) =>
+      fileNodeRepo.save(new FileNode(mainId, project, parentId, 'main.adoc', FileNodeType.create('file'), FilePath.create(path)));
+    await fileNodeRepo.save(new FileNode(chapters, project, rootId, 'chapters', FileNodeType.create('folder'), FilePath.create('/chapters')));
+    await mainAt(chapters, '/chapters/main.adoc');
+    projectEntity.setMainFile(mainId);
+    await projectRepo.save(projectEntity);
+    const deleteWithFiles = fileNodeRepo.deleteWithFiles.bind(fileNodeRepo);
+    jest.spyOn(fileNodeRepo, 'deleteWithFiles').mockImplementationOnce(async (...node) => {
+      await mainAt(rootId, '/main.adoc');
+      return deleteWithFiles(...node);
+    });
+
+    expect(await buildUseCase().execute(actor, chapters, project)).toEqual({ success: true, value: { mainFileCleared: false } });
+
+    const reloaded = await projectRepo.findById(project);
+    expect(reloaded?.mainFileNodeId?.value).toBe(mainId.value);
+    expect(await fileNodeRepo.findById(chapters)).toBeNull();
   });
 
   it('leaves the main-file configuration intact when a folder that does not contain it is deleted', async () => {

@@ -706,6 +706,44 @@ describe('RenameSymbolUseCase — collaborative source of truth', () => {
     expect(await read('/chapter.adoc')).toBe('New.\r\n\r\nThe {revision} edition.\r\n');
   });
 
+  it('keeps what someone saves while the write waits for its turn, and renames in that', async () => {
+    const inPlace = fileNodeRepo.whileInPlace.bind(fileNodeRepo);
+    let turns = 0;
+    jest.spyOn(fileNodeRepo, 'whileInPlace').mockImplementation(async (id, work) => {
+      if (id.equals(chapterId) && ++turns === 1) await fileStore.write(projectId, FilePath.create('/chapter.adoc'), Buffer.from('New. The {edition} edition.\n'));
+      return inPlace(id, work);
+    });
+    await rename('edition', 'revision');
+    expect(await read('/chapter.adoc')).toBe('New. The {revision} edition.\n');
+  });
+
+  it('follows a closed file that is renamed right before it is read again', async () => {
+    const renamed = FilePath.create('/renamed.adoc');
+    const readFile = fileStore.read.bind(fileStore);
+    let reads = 0;
+    jest.spyOn(fileStore, 'read').mockImplementation(async (project, path) => {
+      if (path.value === '/chapter.adoc' && ++reads === 2) {
+        await fileStore.move(project, path, renamed);
+        await fileNodeRepo.save(new FileNode(chapterId, projectId, rootId, 'renamed.adoc', FileNodeType.create('file'), renamed));
+      }
+      return readFile(project, path);
+    });
+    await rename('edition', 'revision');
+    expect(await read('/renamed.adoc')).toBe('Back in the {revision} edition.\n');
+  });
+
+  it('says a file is rewritten when it was written and only the database did not confirm it', async () => {
+    const inPlace = fileNodeRepo.whileInPlace.bind(fileNodeRepo);
+    jest.spyOn(fileNodeRepo, 'whileInPlace').mockImplementation(async (id, work) => {
+      await inPlace(id, work);
+      throw new Error('connection lost');
+    });
+    const result = await rename('edition', 'revision');
+    if (!result.success) throw result.error;
+    expect(result.value.warnings).toEqual([]);
+    expect(await read('/chapter.adoc')).toBe('Back in the {revision} edition.\n');
+  });
+
   it('does not bring back a closed file that is deleted between the scan and the write', async () => {
     let reads = 0;
     const readFile = fileStore.read.bind(fileStore);

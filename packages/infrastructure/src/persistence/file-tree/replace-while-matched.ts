@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { PlacedFile, StagedFile } from '@asciidocollab/domain';
+import type { FilePath, PlacedFile, StagedFile } from '@asciidocollab/domain';
+import { workInPlace } from './file-in-place';
 
 /**
  * Longest a conditional replacement may hold its row, in ms: long enough to stage a file of the largest
@@ -27,7 +28,8 @@ export const DEFAULT_REPLACE_HOLD: ReplaceHold = { timeoutMs: REPLACE_HOLD_TIMEO
 
 /**
  * Replaces a file's bytes together with the row that records them, only while the row is still as its writer
- * read it. `match` updates the row in a conditional update on what the writer read, which locks it; the new
+ * read it. The file is kept in its place first, so that a rename or move waits until the bytes are placed, or
+ * is waited for. `match` updates the row in a conditional update on what the writer read, which locks it; the new
  * bytes are staged beside the file while it is locked, renamed into place, and the transaction commits. A
  * concurrent replacement, from this process or another, waits for the lock and then finds the row changed
  * (PostgreSQL re-reads a row updated under it), so it is refused without staging. Bytes are placed only while
@@ -37,8 +39,9 @@ export const DEFAULT_REPLACE_HOLD: ReplaceHold = { timeoutMs: REPLACE_HOLD_TIMEO
  *
  * @param prisma - The client whose transaction holds the row.
  * @param hold - How long the row may be held.
+ * @param fileNodeId - Whose file is replaced.
  * @param match - Updates the row only while it is as the writer read it; true when it did.
- * @param stage - Writes the new bytes beside the file.
+ * @param stage - Writes the new bytes beside the file, at the path it is given.
  * @param keepFailed - Told when the old bytes could not be dropped after the commit.
  * @returns Whether the row matched and the bytes were replaced.
  * @throws {Error} Whatever `stage` throws, or a database failure; the row and the bytes are then as they were.
@@ -46,8 +49,9 @@ export const DEFAULT_REPLACE_HOLD: ReplaceHold = { timeoutMs: REPLACE_HOLD_TIMEO
 export async function replaceWhileMatched(
   prisma: PrismaClient,
   hold: ReplaceHold,
+  fileNodeId: string,
   match: (transaction: Prisma.TransactionClient) => Promise<boolean>,
-  stage: () => Promise<StagedFile>,
+  stage: (path: FilePath) => Promise<StagedFile>,
   keepFailed: (error: unknown) => void,
 ): Promise<boolean> {
   const { timeoutMs, placeMarginMs } = hold;
@@ -55,11 +59,14 @@ export async function replaceWhileMatched(
   let placing: Promise<PlacedFile> | undefined;
   let replaced: boolean;
   try {
-    replaced = await prisma.$transaction(
-      async (transaction) => {
+    // The node before the match: a deletion takes the node first and what belongs to it after, so the two never wait for each other.
+    const done = await workInPlace(
+      prisma,
+      fileNodeId,
+      async (path, transaction) => {
         const startedAt = Date.now();
         if (!(await match(transaction))) return false;
-        staging = stage();
+        staging = stage(path);
         const staged = await staging;
         if (Date.now() - startedAt > timeoutMs - placeMarginMs) {
           throw new Error(`Staging the new bytes held the row past ${timeoutMs - placeMarginMs} ms; nothing was replaced`);
@@ -68,8 +75,9 @@ export async function replaceWhileMatched(
         await placing;
         return true;
       },
-      { timeout: timeoutMs },
+      timeoutMs,
     );
+    replaced = done?.value === true;
   } catch (error) {
     await putBack(staging, () => placing);
     throw error;

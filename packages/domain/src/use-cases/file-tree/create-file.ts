@@ -13,11 +13,9 @@ import { DocumentRepository } from '../../ports/file-tree/document.repository';
 import { AssetRepository } from '../../ports/file-tree/asset.repository';
 import { ProjectFileStore } from '../../ports/storage/project-file-store';
 import { PermissionDeniedError } from '../../errors/common/permission-denied';
-import { buildParentPath, pathForNewName } from './file-tree-helpers';
-import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-found';
+import { addToFolder } from './add-to-folder';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
-import { FileNode } from '../../entities/file-node';
 import { Document } from '../../entities/document';
 import { Asset } from '../../entities/asset';
 import { documentMimeType, projectFileKind } from '../../value-objects/files/project-file-kind';
@@ -74,24 +72,15 @@ export class CreateFileUseCase {
       return { success: false, error: new PermissionDeniedError() };
     }
 
-    const parent = await this.fileNodeRepo.findById(parentId);
-    if (!parent || parent.type.value !== 'folder') {
-      return { success: false, error: new FileNodeNotFoundError(parentId.value) };
-    }
-
-    const named = pathForNewName(buildParentPath(parent.path.value), name);
-    if (!named.success) return named;
-    const newPath = named.value;
-
-    const storeResult = await this.fileStore.createExclusive(projectId, newPath, initialContent);
-    if (!storeResult.success) {
-      return { success: false, error: storeResult.error };
-    }
-
+    let made: FilePath | undefined;
     try {
-      const fileNodeId = FileNodeId.create(randomUUID());
-      const fileNode = new FileNode(fileNodeId, projectId, parentId, name, FileNodeType.create('file'), newPath);
-      await this.fileNodeRepo.save(fileNode);
+      const added = await addToFolder(this.fileNodeRepo, { projectId, parentId, name, type: FileNodeType.create('file') }, async (path) => {
+        const stored = await this.fileStore.createExclusive(projectId, path, initialContent);
+        if (stored.success) made = path;
+        return stored;
+      });
+      if (!added.success) return added;
+      const { id: fileNodeId, path: newPath } = added.value;
 
       await (projectFileKind(newPath.value, initialContent) === 'document'
         ? this.documentRepo.save(
@@ -118,7 +107,7 @@ export class CreateFileUseCase {
 
       return { success: true, value: { fileNodeId, path: newPath } };
     } catch (error) {
-      await removeUnrecordedFile(this.fileStore, projectId, newPath, this.logger);
+      if (made) await removeUnrecordedFile(this.fileStore, projectId, made, this.logger);
       throw error;
     }
   }

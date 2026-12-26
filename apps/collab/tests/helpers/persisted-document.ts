@@ -72,10 +72,15 @@ export async function persistedDocumentFixture(
     findByParentId: async () => [],
     findByProjectId: async () => answer(isProjectDeleted ? [] : [rootFolder, ...(isDeleted ? [] : [fileNode]), ...otherNodes]),
     save: async () => undefined,
-    relocate: async () => undefined,
+    add: async () => null,
+    whileInPlace: async (id, work) => {
+      const node = answer(id.equals(fileNodeId) && !isDeleted ? fileNode : null);
+      return node && { value: await work(node.path) };
+    },
+    relocate: async () => ({ success: true, value: undefined }),
     move: async () => undefined,
     delete: async () => undefined,
-    deleteMany: async () => undefined,
+    deleteWithFiles: async () => true,
   };
   const yjsStateStore = new FilesystemYjsStateStore(storageRoot);
   const fileStore = new FilesystemProjectFileStore(storageRoot);
@@ -134,8 +139,15 @@ export async function persistedDocumentFixture(
     },
     /** Everything on disk under the storage root, folders included. */
     async onDisk() {
-      const entries = await readdir(storageRoot, { recursive: true });
-      return entries.toSorted();
+      for (;;) {
+        try {
+          const entries = await readdir(storageRoot, { recursive: true });
+          return entries.toSorted();
+        } catch (error) {
+          // A folder was removed between its listing and its own; everything is listed again.
+          if (!(typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')) throw error;
+        }
+      }
     },
     /** What is on disk of one folder of the project, itself included, as paths within the project. */
     async folderOnDisk(name: string) {

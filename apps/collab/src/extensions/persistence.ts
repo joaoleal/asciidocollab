@@ -12,8 +12,9 @@ import {
   YjsStateId,
   restoreLineEndings,
 } from '@asciidocollab/domain';
+import { DatabaseContentionError } from '@asciidocollab/infrastructure';
 import type { FileTexts, HeldWritebacks } from '../apply-edits.js';
-import { SAVED_BY_CALLER, fileMovedOn, rememberFileBytes, syncedText } from '../file-digest.js';
+import { SAVED_BY_CALLER, fileMovedOn, knowsItsFile, rememberFileBytes, syncedText } from '../file-digest.js';
 import { takeInFile, type FileTakeIn } from '../file-take-in.js';
 import { rememberedLineEnding, seedFromFile } from '../line-endings.js';
 import { parseRoomName } from '../server.js';
@@ -47,15 +48,49 @@ const LOOK_AGAIN_MS = 30_000;
 /** How often a removal that fails is tried, ten minutes in all, before what was left stays for good. */
 const LOOKS = 20;
 
+/**
+ * How long a file its document knows but that is not there is waited for, in ms, before it is made anew. A
+ * rename the database did not save after all has its files put back within three seconds.
+ */
+const MISSING_FILE_WAIT_MS = 5000;
+
+/**
+ * How long a write waits for a rename of its file, in ms, before the file waits and is tried again later. The
+ * API gives this server five seconds to answer a change it makes, and the answer comes after the write.
+ */
+const WRITE_WAIT_MS = 2000;
+
+/** How long a write of a file that waits already waits for the rename, in ms: it was given its time, and is tried again soon. */
+const NEXT_WRITE_WAIT_MS = 250;
+
 /** Why a save fails whose document or file was deleted. */
 const SAVED_DOCUMENT_GONE = 'The saved document has no file';
 
 const logger = pino();
 
+/** A room and the document behind it. */
+interface Room {
+  /** What its file waited for until now. */
+  waitedFor?: WaitsFor | undefined;
+  documentName: string;
+  projectId: ProjectId;
+  yjsStateId: YjsStateId;
+  /** Where its file was when that was last looked up. */
+  lastPath?: FilePath;
+}
+
+/** What a file waits for: git, whose changes it then goes over, or the database, which has not kept it in its place. */
+type WaitsFor = 'git' | 'database';
+
+/** A write whose file could not be kept in its place, or not for sure: it is made again later. */
+class NotKeptInPlace extends Error {}
+
 /** What a write may have left on disk of a document that was deleted. */
 interface LeftBehind {
   projectId: ProjectId;
   yjsStateId: YjsStateId;
+  /** Whether it wrote the state. */
+  isState?: true;
   /** What it wrote where, when it wrote the file. */
   file?: { path: FilePath; content: Buffer };
 }
@@ -78,18 +113,28 @@ interface LeftBehind {
  * to read again; and a write-back that finds the file moved on takes it in first and writes both. Neither
  * side is ever dropped (see `takeInFile`).
  *
+ * A file can be renamed or moved while its text is being written. So every write asks the database to keep
+ * the file in its place and only then learns its path (`whileInPlace`); the bytes a document remembers are
+ * those of a write the database confirmed. When it does not answer, the file is written where it was a moment
+ * ago, and once more when the database is back. During a long rename the file waits, and so does one that is
+ * not where the database has it: it may be on its way back from a rename that failed.
+ *
  * A file or project can be deleted while its text is being written. The deletion removes the records first
  * and what is on disk after, so every write looks at the records once it is made. When they are gone it
  * counts as not made, and what it left is removed a while later, if the records are still gone then. Only
  * records that are truly gone count: a database that does not answer never costs anyone their text.
  */
 export class PersistenceExtension implements HeldWritebacks, FileTexts {
-  private readonly held = new Set<string>();
+  private readonly held = new Map<string, WaitsFor>();
   private readonly writing = new Map<string, Promise<void>>();
   /** The file a document being loaded has to take in, as the load found it. */
   private readonly movedOn = new WeakMap<Y.Doc, Buffer>();
   /** What a waiting write put into a room's file from its saved state, for the room to remember next. */
   private readonly writtenFromSavedState = new Map<string, Buffer>();
+  /** Bytes a write put into a room's file, or into one at its old path, without the database confirming its place. */
+  private readonly unconfirmed = new Map<string, Buffer>();
+  /** Since when a room's file is not where the database has it, in ms since the epoch. */
+  private readonly missingSince = new Map<string, number>();
   /** The looks still to come at what writes of deleted documents left. */
   private readonly looks = new Set<NodeJS.Timeout>();
   private isStopped = false;
@@ -121,6 +166,13 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     return fileNode?.path ?? null;
   }
 
+  /** Runs work on a document's file while nothing can move it; null, without running it, when the document is gone. */
+  private async inPlace<T>(yjsStateId: YjsStateId, work: (filePath: FilePath) => Promise<T>, waitMs?: number): Promise<T | null> {
+    const document = await this.documentRepo.findByYjsStateId(yjsStateId);
+    const done = document && (await this.fileNodeRepo.whileInPlace(document.fileNodeId, work, waitMs));
+    return done && done.value;
+  }
+
   /** Whether a document or its file was deleted; null when the database does not answer. */
   private async isGone(yjsStateId: YjsStateId): Promise<boolean | null> {
     try {
@@ -133,7 +185,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
 
   /**
    * Makes a write and looks whether its document is still there. If not, what it left is removed later, and
-   * a write that failed is no failure: its folder may have gone with the document.
+   * a write that failed is no failure: its folder may have gone with the document. What a failed write left at
+   * a path that is not the document's any more is removed later too.
    *
    * @returns False when the document is gone.
    */
@@ -143,7 +196,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       (error: unknown) => ({ error }),
     );
     const isGone = await this.isGone(written.yjsStateId);
-    if (isGone !== false) this.lookAgainLater(written, LOOKS);
+    const mayHaveLeft = isGone === false ? failure && written.file : written.isState || written.file;
+    if (mayHaveLeft) this.lookAgainLater(written, LOOKS);
     if (isGone) return false;
     if (failure) throw failure.error;
     return true;
@@ -194,17 +248,27 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   }
 
   /**
-   * Removes what a write left of a document that has no record now: its state, its file unless the path or the
-   * bytes are another's by now, and the folders around it that are empty. Nothing else goes, also when the
-   * project is deleted: it may be about to be rebuilt, and every late write removes its own part.
+   * Removes what a write left of a document that has no record now, or has another path: its state in the
+   * first case, its file unless the path or the bytes are another's by now, and the folders around it that are
+   * empty. Nothing else goes, also when the project is deleted: it may be about to be rebuilt, and every late
+   * write removes its own part. A document that is still there is kept in its place meanwhile, as it could come
+   * back to that path.
    */
-  private async removeIfGone({ projectId, yjsStateId, file }: LeftBehind): Promise<void> {
-    if ((await this.resolveFilePath(yjsStateId)) !== null) return;
-    await this.yjsStateStore.delete(projectId, yjsStateId);
+  private async removeIfGone(left: LeftBehind): Promise<void> {
+    const { projectId, yjsStateId, file } = left;
+    const isDocumentGone = (await this.resolveFilePath(yjsStateId)) === null;
+    if (isDocumentGone) await this.yjsStateStore.delete(projectId, yjsStateId);
     let recorded = await this.recordedPaths(projectId);
+    if (!isDocumentGone && (!file || recorded.has(file.path.value))) return;
     if (file && !recorded.has(file.path.value)) {
-      const inFile = await this.projectFileStore.read(projectId, file.path);
-      if (inFile?.equals(file.content)) await this.projectFileStore.remove(projectId, file.path);
+      const remove = async (current?: FilePath): Promise<true> => {
+        const inFile = current?.value === file.path.value ? null : await this.projectFileStore.read(projectId, file.path);
+        if (inFile?.equals(file.content)) await this.projectFileStore.remove(projectId, file.path);
+        return true;
+      };
+      const isLookedAt = await (isDocumentGone ? remove() : this.inPlace(yjsStateId, remove));
+      // Deleted in this very moment.
+      if (!isLookedAt) return this.removeIfGone(left);
     }
     // From the inside out, up to the first that is in the project or holds anything. The last is the
     // project's own, which is in every project there is. A folder is made before its record, so the records
@@ -215,7 +279,7 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       recorded = await this.recordedPaths(projectId);
       if (recorded.has(folder) || !(await this.projectFileStore.removeEmptyDirectory(projectId, FilePath.create(folder)))) break;
     }
-    logger.info({ projectId: projectId.value, yjsStateId: yjsStateId.value }, 'Removed what a write left of a deleted document');
+    logger.info({ projectId: projectId.value, yjsStateId: yjsStateId.value }, 'Removed what a write left of a document that is deleted or elsewhere');
   }
 
   /** Loads existing Yjs state or bootstraps from file content on first open. */
@@ -234,10 +298,8 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       return;
     }
 
-    const filePath = await this.resolveFilePath(yjsStateId);
-    if (!filePath) return;
-
-    const content = await this.projectFileStore.read(projectId, filePath);
+    // In its place: during a rename nothing is at the path yet or any more, and an empty document would go over the file.
+    const content = await this.inPlace(yjsStateId, (filePath) => this.projectFileStore.read(projectId, filePath));
     if (!content) return;
 
     seedFromFile(document, content.toString('utf8'));
@@ -290,18 +352,92 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
 
   /** Saves a document's state. Returns false when the document is gone. */
   private async saveState(projectId: ProjectId, yjsStateId: YjsStateId, document: Y.Doc): Promise<boolean> {
-    return this.writeUnlessGone({ projectId, yjsStateId }, () =>
+    return this.writeUnlessGone({ projectId, yjsStateId, isState: true }, () =>
       this.yjsStateStore.save(projectId, yjsStateId, Buffer.from(Y.encodeStateAsUpdate(document))),
     );
   }
 
-  /** Writes a document's file. Returns false when the document is gone. */
-  private async writeFile(projectId: ProjectId, yjsStateId: YjsStateId, filePath: FilePath, content: Buffer): Promise<boolean> {
-    // Asked again right before the write, which could land on a new file created at the path since.
-    if (await this.isGone(yjsStateId)) return false;
-    return this.writeUnlessGone({ projectId, yjsStateId, file: { path: filePath, content } }, () =>
-      this.projectFileStore.write(projectId, filePath, content),
-    );
+  /**
+   * Writes a document's file while nothing can move it.
+   *
+   * @param room - Whose document it is, where its file was a moment ago, and what the file waited for: git may have
+   *   removed it. While the database does not answer, the
+   *   file is written there, so that it has the text whatever comes, and written again later.
+   * @param document - Its document, live or as it was saved.
+   * @param contentFor - Decides what goes into the file from what it holds; null keeps it as it is.
+   * @returns The bytes the file holds from the document, or null when it was kept as it is; undefined when the document is gone.
+   * @throws {NotKeptInPlace} When the database did not keep the file in its place or did not confirm it, or the file
+   *   is not there and may come back.
+   * @throws {Error} When the file could not be read or written.
+   */
+  private async writeInPlace(
+    { documentName, projectId, yjsStateId, lastPath, waitedFor }: Room,
+    document: Y.Doc,
+    contentFor: (inFile: Buffer | null, filePath: FilePath) => Buffer | null,
+  ): Promise<Buffer | null | undefined> {
+    const missingSince = this.missingSince.get(documentName);
+    const mayBeOnItsWay = waitedFor !== 'git' && knowsItsFile(document) && Date.now() - (missingSince ?? Date.now()) < MISSING_FILE_WAIT_MS;
+    const left: LeftBehind = { projectId, yjsStateId };
+    let isDiskFailure = false;
+    let outcome: { content: Buffer | null } | 'not there' | undefined;
+    const write = async (filePath: FilePath): Promise<void> => {
+      const inFile = await this.projectFileStore.read(projectId, filePath);
+      if (inFile === null && mayBeOnItsWay) {
+        outcome = 'not there';
+        return;
+      }
+      const unconfirmed = this.unconfirmed.get(documentName);
+      if (unconfirmed && inFile?.equals(unconfirmed)) rememberFileBytes(document, inFile, SAVED_BY_CALLER);
+      const content = contentFor(inFile, filePath);
+      if (content !== null && !inFile?.equals(content)) {
+        left.file = { path: filePath, content };
+        await this.projectFileStore.write(projectId, filePath, content);
+      }
+      outcome = { content };
+    };
+    const isThere = await this.writeUnlessGone(left, async () => {
+      try {
+        const tryToWrite = (filePath: FilePath) =>
+          write(filePath).catch((error: unknown) => {
+            isDiskFailure = true;
+            throw error;
+          });
+        const waitMs = waitedFor === 'database' && !this.isStopped ? NEXT_WRITE_WAIT_MS : WRITE_WAIT_MS;
+        await this.inPlace(yjsStateId, tryToWrite, waitMs);
+      } catch (error) {
+        if (isDiskFailure) throw error;
+        // A database that is there but busy says the file may be on its way elsewhere.
+        if (outcome === undefined && lastPath && !(error instanceof DatabaseContentionError)) await write(lastPath);
+        if (left.file) this.unconfirmed.set(documentName, left.file.content);
+        throw new NotKeptInPlace('The database did not keep a file in its place', { cause: error });
+      }
+    });
+    if (outcome === 'not there' && isThere) {
+      this.missingSince.set(documentName, missingSince ?? Date.now());
+      throw new NotKeptInPlace('A file is not where the database has it, and may be on its way back');
+    }
+    this.missingSince.delete(documentName);
+    this.unconfirmed.delete(documentName);
+    return isThere && outcome !== 'not there' ? outcome?.content : undefined;
+  }
+
+  /**
+   * Makes a write of a file, or has the file wait when the database did not keep it in its place.
+   *
+   * @param documentName - The room.
+   * @param waitedForGit - Whether the write waited for git before.
+   * @param write - Tries it now.
+   * @returns What it returns; null when the file waits.
+   */
+  private async orHaveItWait<T>(documentName: string, waitedForGit: boolean, write: () => Promise<T>): Promise<T | null> {
+    try {
+      return await write();
+    } catch (error) {
+      if (!(error instanceof NotKeptInPlace)) throw error;
+      logger.warn({ err: error.cause, documentName }, `${error.message}; the file waits`);
+      this.hold(documentName, waitedForGit ? 'git' : 'database');
+      return null;
+    }
   }
 
   /** The document's text as it goes into the file at that path, or went into one that is gone. */
@@ -317,23 +453,21 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   }
 
   /**
-   * Writes a document into its file, unless the file was saved some other way since the document last
-   * took it or wrote it. Then the file is kept and the refusal logged: the document's text stays in its
-   * saved state, and the next write-back or load of its room takes the file in. A live room takes such a
-   * file in before it gets here ({@link tookInMovedOnFile}), so this guards against one changed in between.
+   * The bytes a document as it was saved puts into its file, unless the file was saved some other way since
+   * the document last took it or wrote it. Then the file is kept and the refusal logged: the document's text
+   * stays in its saved state, and the next write-back or load of its room takes the file in.
    * A write that waited for git is git's own: git changed the file in the meantime, and its landing brings
    * that into the document.
    *
-   * @returns The bytes the file holds from the document, or null when the file was kept or is deleted.
+   * @returns Those bytes, or null when the file is to be kept.
    */
-  private async writeUnlessFileMovedOn(
-    documentName: string,
-    { projectId, yjsStateId }: { projectId: ProjectId; yjsStateId: YjsStateId },
-    filePath: FilePath,
+  private contentUnlessMovedOn(
+    { documentName, projectId }: Room,
     document: Y.Doc,
     waitedForGit: boolean,
-  ): Promise<Buffer | null> {
-    const inFile = await this.projectFileStore.read(projectId, filePath);
+    inFile: Buffer | null,
+    filePath: FilePath,
+  ): Buffer | null {
     if (!waitedForGit && fileMovedOn(document, inFile)) {
       logger.error(
         { documentName, projectId: projectId.value, path: filePath.value },
@@ -341,9 +475,7 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
       );
       return null;
     }
-    const content = Buffer.from(this.textOver(inFile, document), 'utf8');
-    if (inFile?.equals(content)) return content;
-    return (await this.writeFile(projectId, yjsStateId, filePath, content)) ? content : null;
+    return Buffer.from(this.textOver(inFile, document), 'utf8');
   }
 
   /**
@@ -409,36 +541,33 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     // Resolve the backing document FIRST. If it no longer exists (the file was deleted while its
     // room was still open), skip every write — re-saving the Yjs state blob here would resurrect
     // storage the delete just removed, leaving an orphan with no cleanup path.
-    const filePath = await this.resolveFilePath(yjsStateId);
-    if (!filePath) return;
+    const lastPath = await this.resolveFilePath(yjsStateId);
+    if (!lastPath) return;
+    const room = { documentName, projectId, yjsStateId, lastPath };
 
     await this.inOrder(documentName, async () => {
       if (!(await this.saveState(projectId, yjsStateId, document))) return;
 
       let remembersOtherBytes = false;
       const isWritten = await this.unlessGitIsAtWork(projectId, [documentName], async () => {
-        const waitedForGit = this.held.delete(documentName);
-        remembersOtherBytes = this.rememberWriteFromSavedState(documentName, document);
-        if (!waitedForGit && (await this.tookInMovedOnFile(documentName, projectId, filePath, document))) remembersOtherBytes = true;
-        const written = await this.writeUnlessFileMovedOn(documentName, { projectId, yjsStateId }, filePath, document, waitedForGit);
-        if (written !== null && rememberFileBytes(document, written, SAVED_BY_CALLER)) remembersOtherBytes = true;
+        const waitedFor = this.stopWaiting(documentName);
+        const waitedForGit = waitedFor === 'git';
+        // Saved again after a write nobody confirmed, too: this one may have the document remember its bytes.
+        remembersOtherBytes = this.rememberWriteFromSavedState(documentName, document) || this.unconfirmed.has(documentName);
+        const written = await this.orHaveItWait(documentName, waitedForGit, () =>
+          this.writeInPlace({ ...room, waitedFor }, document, (inFile) => {
+            if (!waitedForGit && inFile !== null && fileMovedOn(document, inFile)) {
+              this.logTakeIn(documentName, takeInFile(document, inFile, SAVED_BY_CALLER), 'its room was loaded');
+              remembersOtherBytes = true;
+            }
+            return Buffer.from(this.textOver(inFile, document), 'utf8');
+          }),
+        );
+        if (written && rememberFileBytes(document, written, SAVED_BY_CALLER)) remembersOtherBytes = true;
       });
-      if (!isWritten) this.hold(documentName);
+      if (!isWritten) this.hold(documentName, 'git');
       if (remembersOtherBytes) await this.saveState(projectId, yjsStateId, document);
     });
-  }
-
-  /**
-   * Takes into a live document a file saved some other way since the document last took it or wrote it,
-   * so that the write-back that follows holds both. The change is the caller's to save.
-   *
-   * @returns True when the file had moved on and the document took it in.
-   */
-  private async tookInMovedOnFile(documentName: string, projectId: ProjectId, filePath: FilePath, document: Y.Doc): Promise<boolean> {
-    const inFile = await this.projectFileStore.read(projectId, filePath);
-    if (inFile === null || !fileMovedOn(document, inFile)) return false;
-    this.logTakeIn(documentName, takeInFile(document, inFile, SAVED_BY_CALLER), 'its room was loaded');
-    return true;
   }
 
   /**
@@ -453,34 +582,42 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
    */
   async writeSaved(documentName: string, document: Y.Doc, bytes: Buffer): Promise<void> {
     const { projectId, yjsStateId } = parseRoomName(documentName);
-    const filePath = await this.resolveFilePath(yjsStateId);
-    if (!filePath) throw new Error(SAVED_DOCUMENT_GONE);
+    const lastPath = await this.resolveFilePath(yjsStateId);
+    if (!lastPath) throw new Error(SAVED_DOCUMENT_GONE);
     await this.inOrder(documentName, async () => {
       const isWritten = await this.unlessGitIsAtWork(projectId, [documentName], async () => {
-        this.held.delete(documentName);
-        if (!(await this.writeFile(projectId, yjsStateId, filePath, bytes))) throw new Error(SAVED_DOCUMENT_GONE);
+        const waitedFor = this.stopWaiting(documentName);
+        const waitedForGit = waitedFor === 'git';
+        const written = await this.orHaveItWait(documentName, waitedForGit, () =>
+          this.writeInPlace({ documentName, projectId, yjsStateId, lastPath, waitedFor }, document, () => bytes),
+        );
+        if (written === undefined) throw new Error(SAVED_DOCUMENT_GONE);
+        if (written === null) return;
         // The file holds these bytes now, so those an earlier waiting write left to remember are out of date.
         this.writtenFromSavedState.delete(documentName);
         rememberFileBytes(document, bytes, SAVED_BY_CALLER);
       });
-      if (!isWritten) this.hold(documentName);
+      if (!isWritten) this.hold(documentName, 'git');
       if (!(await this.saveState(projectId, yjsStateId, document))) throw new Error(SAVED_DOCUMENT_GONE);
     });
   }
 
   /**
-   * Stops looking after waiting files. Their text is safe in the saved live state. What a deleted file left
-   * behind stays then: removing it early could take a new file's bytes.
+   * Stops looking after waiting files. They are tried once more, unless git is at work: their documents would
+   * not know after a restart that the files lack text. What still waits is safe in the saved live state. What a
+   * deleted file left behind stays then: removing it early could take a new file's bytes.
    */
   async onDestroy(): Promise<void> {
     this.isStopped = true;
     clearTimeout(this.retry);
     for (const look of this.looks) clearTimeout(look);
     this.looks.clear();
+    if (this.held.size > 0) await this.writeWhatMayBeWritten();
   }
 
   /**
-   * Whether a room's file lags behind its document because git is at work.
+   * Whether a room's file lags behind its document because git is at work or the database did not keep the file
+   * in its place.
    *
    * @param documentName - The room.
    * @returns True until the file has been written.
@@ -497,25 +634,46 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
    * @throws {Error} If a file could not be written; it goes on waiting.
    */
   async writeHeld(projectId: string, documentName?: string): Promise<void> {
-    const rooms = [...this.held].filter((room) =>
+    const rooms = [...this.held.keys()].filter((room) =>
       documentName === undefined ? room.startsWith(`${projectId}/`) : room === documentName,
     );
-    await Promise.all(rooms.map((room) => this.inOrder(room, () => this.writeFromSavedState(room))));
+    await this.writeRooms(rooms);
+  }
+
+  /**
+   * Writes the files now that wait, unless git is at work. One that waited for git first may wait for the database since.
+   *
+   * @param projectId - The project they belong to.
+   * @throws {Error} If a file could not be written; it goes on waiting.
+   */
+  async writeWaiting(projectId: string): Promise<void> {
+    const rooms = [...this.held.keys()].filter((room) => room.startsWith(`${projectId}/`));
+    if (rooms.length > 0) await this.unlessGitIsAtWork(ProjectId.create(projectId), rooms, () => this.writeRooms(rooms));
+  }
+
+  private async writeRooms(rooms: readonly string[]): Promise<void> {
+    // To the last one, as git may start once this is over, and not while a room is still being written.
+    const written = await Promise.allSettled(rooms.map((room) => this.inOrder(room, () => this.writeFromSavedState(room))));
+    const failure = written.find((outcome) => outcome.status === 'rejected');
+    if (failure) throw failure.reason;
   }
 
   private async writeFromSavedState(documentName: string): Promise<void> {
     const { projectId, yjsStateId } = parseRoomName(documentName);
-    // Looked up now, not when the write was put off: git may have renamed or removed the file since.
-    const filePath = await this.resolveFilePath(yjsStateId);
-    const state = filePath && (await this.yjsStateStore.load(projectId, yjsStateId));
-    if (filePath && state) {
+    const waitedFor = this.held.get(documentName);
+    const room = { documentName, projectId, yjsStateId, waitedFor };
+    const waitedForGit = waitedFor === 'git';
+    const state = await this.yjsStateStore.load(projectId, yjsStateId);
+    if (state) {
       const saved = new Y.Doc();
       try {
         Y.applyUpdate(saved, state);
         // The bytes it writes are remembered by the room's next store or load, not saved here: a room that
         // is loaded holds a newer state than this one, which must not be saved over it.
-        const written = await this.writeUnlessFileMovedOn(documentName, { projectId, yjsStateId }, filePath, saved, true);
-        if (written !== null) this.writtenFromSavedState.set(documentName, written);
+        const written = await this.writeInPlace(room, saved, (inFile, filePath) =>
+          this.contentUnlessMovedOn(room, saved, waitedForGit, inFile, filePath),
+        );
+        if (written) this.writtenFromSavedState.set(documentName, written);
       } finally {
         saved.destroy();
       }
@@ -575,17 +733,24 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
     }
   }
 
-  private hold(documentName: string): void {
-    this.held.add(documentName);
-    this.retry ??= this.scheduleRetry();
+  /** Ends the wait of a room's file, and says what it waited for. */
+  private stopWaiting(documentName: string): WaitsFor | undefined {
+    const waitedFor = this.held.get(documentName);
+    this.held.delete(documentName);
+    return waitedFor;
+  }
+
+  private hold(documentName: string, waitsFor: WaitsFor): void {
+    this.held.set(documentName, waitsFor);
+    if (!this.isStopped) this.retry ??= this.scheduleRetry();
   }
 
   private scheduleRetry(): NodeJS.Timeout {
     const timer = setTimeout(() => {
       this.writeWhatMayBeWritten()
-        .catch((error: unknown) => logger.error({ err: error }, 'Could not write a file that waited for git; trying again'))
+        .catch((error: unknown) => logger.error({ err: error }, 'Could not write a file that waited; trying again'))
         .finally(() => {
-          this.retry = this.held.size > 0 ? this.scheduleRetry() : undefined;
+          this.retry = this.held.size > 0 && !this.isStopped ? this.scheduleRetry() : undefined;
         });
     }, HELD_WRITE_RETRY_MS);
     timer.unref();
@@ -593,11 +758,18 @@ export class PersistenceExtension implements HeldWritebacks, FileTexts {
   }
 
   private async writeWhatMayBeWritten(): Promise<void> {
-    const rooms = [...this.held];
+    const rooms = [...this.held.keys()];
     const projects = new Set(rooms.map((room) => parseRoomName(room).projectId.value));
-    for (const projectId of projects) {
-      const waiting = rooms.filter((room) => room.startsWith(`${projectId}/`));
-      await this.unlessGitIsAtWork(ProjectId.create(projectId), waiting, () => this.writeHeld(projectId));
-    }
+    // One project's trouble, or its long rename, is no reason for the files of another to wait.
+    await Promise.all(
+      [...projects].map(async (projectId) => {
+        const waiting = rooms.filter((room) => room.startsWith(`${projectId}/`));
+        try {
+          await this.unlessGitIsAtWork(ProjectId.create(projectId), waiting, () => this.writeHeld(projectId));
+        } catch (error) {
+          logger.error({ err: error, projectId }, 'Could not write a file that waited; trying again');
+        }
+      }),
+    );
   }
 }

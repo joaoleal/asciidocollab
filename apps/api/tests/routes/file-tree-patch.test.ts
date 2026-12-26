@@ -80,8 +80,9 @@ function buildRenameServer(options: {
       ),
       findByParentId: jest.fn().mockResolvedValue([]),
       findByProjectId: jest.fn().mockResolvedValue(options.referencingBook === undefined ? [] : [book]),
+      whileInPlace: jest.fn(async (_id: unknown, work: (path: unknown) => Promise<unknown>) => ({ value: await work(book.path) })),
       save: jest.fn().mockResolvedValue(undefined),
-      relocate: jest.fn().mockResolvedValue(undefined),
+      relocate: jest.fn((node: { path: unknown }, _previousPath: unknown, moveFiles: (paths: unknown[]) => Promise<unknown>) => moveFiles([node.path])),
     },
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
     auditLog: {
@@ -159,7 +160,7 @@ function buildMoveServer(options: {
       findByParentId: jest.fn().mockResolvedValue([]),
       findByProjectId: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
-      relocate: jest.fn().mockResolvedValue(undefined),
+      relocate: jest.fn((node: { path: unknown }, _previousPath: unknown, moveFiles: (paths: unknown[]) => Promise<unknown>) => moveFiles([node.path])),
     },
     project: { findById: jest.fn().mockResolvedValue(null), save: jest.fn().mockResolvedValue(undefined) },
     auditLog: {
@@ -563,7 +564,9 @@ describe('PATCH /projects/:projectId/files/:fileNodeId', () => {
       expect(response.statusCode).toBe(409);
       expect(JSON.parse(response.body).error.code).toBe('CONFLICT');
       expect(app.stores.fileStore.move).toHaveBeenCalledTimes(1);
-      expect(app.repos.fileNode.relocate).not.toHaveBeenCalled();
+      // The refused move is what the repository answers with, having saved nothing.
+      expect(app.repos.fileNode.relocate).toHaveBeenCalledTimes(1);
+      await expect(jest.mocked(app.repos.fileNode.relocate).mock.results[0].value).resolves.toMatchObject({ success: false });
       expect(app.fileTreeEventBus.emit).not.toHaveBeenCalled();
     });
 

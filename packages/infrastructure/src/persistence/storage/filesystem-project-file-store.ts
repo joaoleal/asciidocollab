@@ -1,14 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, rmdir, open, stat, link, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, rm, rmdir, open, stat, link, unlink, writeFile } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import type { Readable } from 'node:stream';
 import path from 'node:path';
-import type { PlacedFile, ProjectFileStore, StagedFile } from '@asciidocollab/domain';
-import { ProjectId, FilePath, FileConflictError, hasReservedMetadataSegment } from '@asciidocollab/domain';
+import type { FilesSetAside, PlacedFile, ProjectFileStore, StagedFile } from '@asciidocollab/domain';
+import { ProjectId, FileNodeId, FilePath, FileConflictError, hasReservedMetadataSegment } from '@asciidocollab/domain';
 import { Result } from '@asciidocollab/domain';
 import { COLLAB_DIRECTORY } from './filesystem-yjs-state-store';
 import { removeTree } from './remove-tree';
 import { writeFileAtomically } from './write-file-atomically';
+
+/**
+ * Where the files of nodes being deleted wait, in the platform's own folder of a project: git never tracks it, no
+ * listing or export reads it, and no path of a project's own leads into it. One is named `<node id>.<random id>`.
+ */
+const SET_ASIDE_DIRECTORY = path.join(COLLAB_DIRECTORY, 'deleted');
+
+/** How many projects are looked through at once for files set aside. */
+const LOOKS_AT_ONCE = 64;
 
 /** Filesystem implementation of ProjectFileStore. Files are stored under storageRoot/<projectId>/. */
 export class FilesystemProjectFileStore implements ProjectFileStore {
@@ -151,6 +160,80 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
     return { success: true, value: undefined };
   }
 
+  /**
+   * Moves a directory with one rename where nothing is in the way, and otherwise its entries one by one.
+   *
+   * @param projectId - The project that owns both.
+   * @param fromPath - The directory to empty and remove.
+   * @param intoPath - Where its content goes.
+   * @returns True when all of it is there; false when something stayed at the old path.
+   * @throws {Error} On a path outside the project or a storage failure.
+   */
+  async mergeDirectory(projectId: ProjectId, fromPath: FilePath, intoPath: FilePath): Promise<boolean> {
+    const into = this.resolveSafe(projectId, intoPath);
+    await mkdir(path.dirname(into), { recursive: true });
+    return mergeInto(this.resolveSafe(projectId, fromPath), into);
+  }
+
+  /**
+   * Renames it into the platform's own folder of the project, which is on the same volume.
+   *
+   * @param projectId - The project that owns it.
+   * @param fileNodeId - Its node, which goes into the new name.
+   * @param filePath - Where it is.
+   * @returns What was set aside, or null when there is nothing.
+   * @throws {Error} On a path outside the project or a storage failure.
+   */
+  async setAside(projectId: ProjectId, fileNodeId: FileNodeId, filePath: FilePath): Promise<FilesSetAside | null> {
+    const absPath = this.resolveSafe(projectId, filePath);
+    if (!(await isThere(absPath))) return null;
+    const directory = path.join(this.projectDirectory(projectId), SET_ASIDE_DIRECTORY);
+    await mkdir(directory, { recursive: true });
+    const name = `${fileNodeId.value}.${randomUUID()}`;
+    await rename(absPath, path.join(directory, name));
+    return this.filesSetAside(projectId, fileNodeId, path.join(directory, name));
+  }
+
+  /**
+   * Looks into the platform's own folder of every project. Whatever has no name that `setAside` gives is left out.
+   *
+   * @returns All that is set aside.
+   * @throws {Error} When a folder can not be read.
+   */
+  async listSetAside(): Promise<readonly FilesSetAside[]> {
+    const names = await namesIn(this.storageRoot);
+    const projects = names.filter((name) => UUID.test(name));
+    const found: FilesSetAside[] = [];
+    for (let start = 0; start < projects.length; start += LOOKS_AT_ONCE) {
+      const looks = projects.slice(start, start + LOOKS_AT_ONCE).map(async (project) => {
+        const directory = path.join(this.storageRoot, project, SET_ASIDE_DIRECTORY);
+        for (const name of await namesIn(directory)) {
+          const [node, random, ...rest] = name.split('.');
+          if (!UUID.test(node) || !UUID.test(random ?? '') || rest.length > 0) continue;
+          found.push(this.filesSetAside(ProjectId.create(project), FileNodeId.create(node), path.join(directory, name)));
+        }
+      });
+      await Promise.all(looks);
+    }
+    return found;
+  }
+
+  private filesSetAside(projectId: ProjectId, fileNodeId: FileNodeId, absAside: string): FilesSetAside {
+    return {
+      projectId,
+      fileNodeId,
+      putBack: async (filePath) => {
+        const target = this.resolveSafe(projectId, filePath);
+        if (!(await isThere(absAside))) return;
+        await mkdir(path.dirname(target), { recursive: true });
+        const entry = await lstat(absAside);
+        const isAllBack = await (entry.isDirectory() ? mergeInto(absAside, target) : linkInto(absAside, target));
+        if (!isAllBack) await removeTree(absAside);
+      },
+      discard: () => removeTree(absAside),
+    };
+  }
+
   /** Creates the directory and all intermediate directories; no-op if it already exists. */
   async createDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<void> {
     const absPath = this.resolveSafe(projectId, directoryPath);
@@ -174,7 +257,9 @@ export class FilesystemProjectFileStore implements ProjectFileStore {
    */
   async removeEmptyDirectory(projectId: ProjectId, directoryPath: FilePath): Promise<boolean> {
     const absPath = this.resolveSafe(projectId, directoryPath);
-    if (absPath === this.projectDirectory(projectId)) await removeIfEmpty(path.join(absPath, COLLAB_DIRECTORY));
+    if (absPath === this.projectDirectory(projectId)) {
+      for (const own of [SET_ASIDE_DIRECTORY, COLLAB_DIRECTORY]) await removeIfEmpty(path.join(absPath, own));
+    }
     return removeIfEmpty(absPath);
   }
 
@@ -226,6 +311,61 @@ async function removeIfEmpty(directory: string): Promise<boolean> {
     throw error;
   }
 }
+
+/** Moves a directory into the place of another; whether nothing of it is left. */
+async function mergeInto(from: string, into: string): Promise<boolean> {
+  try {
+    await rename(from, into);
+    return true;
+  } catch (error: unknown) {
+    if (!isNotEmpty(error)) throw error;
+  }
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    const [source, target] = [path.join(from, entry.name), path.join(into, entry.name)];
+    if (entry.isDirectory()) {
+      await mergeInto(source, target);
+      continue;
+    }
+    await linkInto(source, target);
+  }
+  return removeIfEmpty(from);
+}
+
+/** Moves a file to a path; false, with the file where it was, when something is there, or a file where its folder was. */
+async function linkInto(source: string, target: string): Promise<boolean> {
+  try {
+    await link(source, target);
+  } catch (error: unknown) {
+    if (isNotEmpty(error)) return false;
+    throw error;
+  }
+  await unlink(source);
+  return true;
+}
+
+/** Whether anything is at a path. */
+async function isThere(absPath: string): Promise<boolean> {
+  try {
+    await lstat(absPath);
+    return true;
+  } catch (error: unknown) {
+    if (isNoSuchFile(error)) return false;
+    throw error;
+  }
+}
+
+/** The names in a directory; none when there is no such directory. */
+async function namesIn(directory: string): Promise<string[]> {
+  try {
+    return await readdir(directory);
+  } catch (error: unknown) {
+    if (isNoSuchFile(error)) return [];
+    throw error;
+  }
+}
+
+/** An id as the platform makes them. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function isEexist(error: unknown): boolean {
   return hasCode(error) && error.code === 'EEXIST';

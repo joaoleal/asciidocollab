@@ -4,10 +4,15 @@ import { FileNodeId } from '../../../src/value-objects/ids/file-node-id';
 import { YjsStateId } from '../../../src/value-objects/ids/yjs-state-id';
 import { DocumentRepository } from '../../../src/ports/file-tree/document.repository';
 import { ContentId } from '../../../src/value-objects/ids/content-id';
+import { FileNodeRepository } from '../../../src/ports/file-tree/file-node.repository';
+import { FilePath } from '../../../src/value-objects/files/file-path';
 import type { StagedFile } from '../../../src/ports/storage/project-file-store';
 
 /** In-memory implementation of DocumentRepository for use in tests. */
 export class InMemoryDocumentRepository implements DocumentRepository {
+  /** Takes the tree that knows each file's path, for a test whose staged bytes have to land there. */
+  constructor(private readonly fileNodes?: Pick<FileNodeRepository, 'findById'>) {}
+
   private readonly storage = new Map<string, Document>();
   // The replacement under way for each document, which the next one waits for, as for a row lock.
   private readonly held = new Map<string, Promise<unknown>>();
@@ -44,12 +49,13 @@ export class InMemoryDocumentRepository implements DocumentRepository {
    * Stages, places and stores the record while the stored content id is the expected one, one replacement of
    * a document at a time, as the database's row lock serializes them.
    */
-  async replaceIfContentId(document: Document, expectedContentId: ContentId, stage: () => Promise<StagedFile>): Promise<boolean> {
+  async replaceIfContentId(document: Document, expectedContentId: ContentId, stage: (path: FilePath) => Promise<StagedFile>): Promise<boolean> {
     const key = document.id.value;
     const before = this.held.get(key) ?? Promise.resolve();
     const swap = before.then(async () => {
       if (!this.storage.get(key)?.contentId.equals(expectedContentId)) return false;
-      const staged = await stage();
+      const node = await this.fileNodes?.findById(document.fileNodeId);
+      const staged = await stage(node?.path ?? FilePath.create('/unrecorded'));
       const placed = await staged.place();
       this.storage.set(key, document);
       await placed.keep();

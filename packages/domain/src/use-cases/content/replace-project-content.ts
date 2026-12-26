@@ -3,6 +3,7 @@ import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
 import { FileNode } from '../../entities/file-node';
+import { FilePath } from '../../value-objects/files/file-path';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
 import { FileNodeRepository } from '../../ports/file-tree/file-node.repository';
 import { DocumentRepository } from '../../ports/file-tree/document.repository';
@@ -165,7 +166,7 @@ export class ReplaceProjectContentUseCase {
       }
 
       // No Document record — a file never opened collaboratively. Apply directly to the file store.
-      const applied = await this.applyToFileStore(projectId, node.path, input, fileSelection.selections);
+      const applied = await this.applyToFileStore(projectId, node, input, fileSelection.selections);
       if (applied.reason) {
         skipped.push({ fileNodeId: fileSelection.fileNodeId, reason: applied.reason });
         continue;
@@ -187,10 +188,31 @@ export class ReplaceProjectContentUseCase {
     return { success: true, value: { replacedCount, affectedFiles, skipped } };
   }
 
-  /** Applies the confirmed selections to a never-opened file directly in the file store. */
+  /** Applies the confirmed selections to a never-opened file directly in the file store, or says why it is left alone. */
   private async applyToFileStore(
     projectId: ProjectId,
-    path: FileNode['path'],
+    node: FileNode,
+    input: ReplaceProjectContentInput,
+    selections: ReadonlyArray<ReplaceSelection>,
+  ): Promise<{ count: number; reason?: ReplaceSkipReason }> {
+    let outcome: { count: number; reason?: ReplaceSkipReason } = { count: 0, reason: 'not-editable' };
+    try {
+      // Read and written in one go: the path may be another file's by the time of the write.
+      await this.fileNodeRepo.whileInPlace(node.id, async (path) => {
+        outcome = await this.replaceInFile(projectId, path, input, selections);
+      });
+    } catch (error) {
+      // The files before it are changed already, and those after it still can be. This one is too when only the
+      // database failed, after the write.
+      this.logger?.warn('A replacement in a file failed or was not confirmed', { path: node.path.value, replaced: outcome.count, error });
+    }
+    return outcome;
+  }
+
+  /** Replaces the selections in the file at a path. */
+  private async replaceInFile(
+    projectId: ProjectId,
+    path: FilePath,
     input: ReplaceProjectContentInput,
     selections: ReadonlyArray<ReplaceSelection>,
   ): Promise<{ count: number; reason?: ReplaceSkipReason }> {

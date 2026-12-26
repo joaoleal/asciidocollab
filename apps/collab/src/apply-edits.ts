@@ -66,7 +66,7 @@ export interface HeldWritebacks {
    * Whether a room's text waits to be written.
    *
    * @param documentName - The room.
-   * @returns True when the file lags behind the document because of git.
+   * @returns True when the file lags behind the document because of git or of the database.
    */
   isHeld(documentName: string): boolean;
   /**
@@ -77,6 +77,15 @@ export interface HeldWritebacks {
    * @returns Once the files hold the last saved text.
    */
   writeHeld(projectId: string, documentName?: string): Promise<void>;
+  /**
+   * Writes the waiting files now, as after a long rename, for a reader of the files. While git is at work they go
+   * on waiting.
+   *
+   * @param projectId - The project they belong to.
+   * @returns Once the files hold the last saved text, or git holds them.
+   * @throws {Error} When one of them still can not be written, so that the files are not up to date.
+   */
+  writeWaiting(projectId: string): Promise<void>;
   /**
    * Reads the file behind a room as it is now. A full replacement follows a write of that file, so the
    * document takes these bytes as its own and its write-back may go over them.
@@ -143,6 +152,26 @@ function placesIn(live: string): (offset: number) => number {
 }
 
 /**
+ * How long opening a room may take, in ms, for a change the API asks for. The API gives up after five seconds, and a
+ * write of the file may take two of them.
+ */
+const OPEN_WITHIN_MS = 2500;
+
+/**
+ * Opens a room for a change, unless that took so long that the API may have given up: a change it reported as
+ * failed must not be made all the same. Opening a document nobody has opened before waits for a rename under way.
+ *
+ * @throws {Error} When it took too long, with nothing changed; or when the room can not be opened.
+ */
+async function openInTime(hocuspocus: Pick<Hocuspocus, 'openDirectConnection'>, roomName: string) {
+  const since = performance.now();
+  const connection = await hocuspocus.openDirectConnection(roomName);
+  if (performance.now() - since <= OPEN_WITHIN_MS) return connection;
+  await connection.disconnect({ unloadImmediately: false });
+  throw new Error('Opening the document took too long for the change to be made in time');
+}
+
+/**
  * Makes edits in the live collaborative document identified by the request, via a
  * server-side direct connection. `openDirectConnection` attaches to a room that is already open
  * (so connected editors see the change immediately) or loads a dormant one from its authoritative
@@ -161,7 +190,7 @@ export async function applyEditsToDocument(
   request: ApplyEditsRequest,
 ): Promise<VersionedEditsOutcome> {
   const roomName = `${request.projectId}/${request.yjsStateId}`;
-  const connection = await hocuspocus.openDirectConnection(roomName);
+  const connection = await openInTime(hocuspocus, roomName);
   // Set inside the transaction: the text of a document that holds another one, and the edits not made.
   const refused: { text: string | null } = { text: null };
   let leftOut = 0;
@@ -291,7 +320,7 @@ export async function replaceDocumentContent(
 
   // Set inside the transaction when a save finds the text moved on from its base version.
   const refused: { version: string | null } = { version: null };
-  const connection = await hocuspocus.openDirectConnection(roomName);
+  const connection = await openInTime(hocuspocus, roomName);
   try {
     // Read once the room is loaded: a load takes in a file saved while the room was closed, by itself.
     const inFile = (await heldWritebacks?.currentFile(roomName)) ?? null;
@@ -365,7 +394,7 @@ export async function applyStructuredReplacementToDocument(
   request: StructuredApplyRequest,
 ): Promise<number> {
   const roomName = `${request.projectId}/${request.yjsStateId}`;
-  const connection = await hocuspocus.openDirectConnection(roomName);
+  const connection = await openInTime(hocuspocus, roomName);
   let applied = 0;
   try {
     await connection.transact((document) => {

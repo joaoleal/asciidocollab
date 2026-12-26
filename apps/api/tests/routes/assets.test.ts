@@ -332,7 +332,10 @@ describe('POST /projects/:projectId/assets stores a file by what it holds', () =
     decorateApp(app, 'repos', {
       ...gitActivity(),
       projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: 'editor' } }) },
-      fileNode: { findById: jest.fn().mockResolvedValue(parentFolder), save: jest.fn().mockResolvedValue(undefined) },
+      fileNode: {
+        findById: jest.fn().mockResolvedValue(parentFolder),
+        add: jest.fn(async (_node: unknown, _folder: unknown, makeOnDisk: () => Promise<unknown>) => makeOnDisk()),
+      },
       asset: { save: assetSave },
       document: { save: documentSave },
       systemSetting: { get: jest.fn().mockResolvedValue(null) },

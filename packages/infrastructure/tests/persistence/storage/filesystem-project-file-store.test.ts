@@ -3,7 +3,7 @@ import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FilesystemProjectFileStore } from '../../../src/persistence/storage/filesystem-project-file-store';
-import { ProjectId } from '@asciidocollab/domain';
+import { FileNodeId, ProjectId } from '@asciidocollab/domain';
 import { FilePath } from '@asciidocollab/domain';
 import { FileConflictError } from '@asciidocollab/domain';
 
@@ -407,6 +407,114 @@ describe('FilesystemProjectFileStore', () => {
       await store.write(projectId, FilePath.create('/dir/inner.txt'), content);
       await store.removeDirectory(projectId, FilePath.create('/dir'));
       expect(await store.read(projectId, FilePath.create('/dir/inner.txt'))).toBeNull();
+    });
+  });
+
+  describe('mergeDirectory', () => {
+    const [from, into] = [FilePath.create('/guide'), FilePath.create('/docs')];
+    const put = (filePath: string, text: string) => store.write(projectId, FilePath.create(filePath), Buffer.from(text));
+    const textAt = async (filePath: string) => {
+      const bytes = await store.read(projectId, FilePath.create(filePath));
+      return bytes?.toString();
+    };
+
+    it('moves a directory to where nothing is', async () => {
+      await put('/guide/deep/a.adoc', 'a');
+      expect(await store.mergeDirectory(projectId, from, into)).toBe(true);
+      expect(await textAt('/docs/deep/a.adoc')).toBe('a');
+    });
+
+    it('moves its files and folders, empty ones too, beside what is there', async () => {
+      await put('/guide/a.adoc', 'a');
+      await put('/guide/deep/b.adoc', 'b');
+      await store.createDirectory(projectId, FilePath.create('/guide/drafts'));
+      await put('/docs/new.adoc', 'new');
+      await put('/docs/deep/other.adoc', 'other');
+
+      expect(await store.mergeDirectory(projectId, from, into)).toBe(true);
+
+      expect(await Promise.all(['/docs/a.adoc', '/docs/deep/b.adoc', '/docs/new.adoc', '/docs/deep/other.adoc'].map(textAt))).toEqual(['a', 'b', 'new', 'other']);
+      const moved = await store.move(projectId, FilePath.create('/docs/drafts'), from);
+      expect(moved.success).toBe(true);
+    });
+
+    it('leaves what is there as it is, and says that something stayed', async () => {
+      await put('/guide/a.adoc', 'old');
+      await put('/guide/b.adoc', 'b');
+      await put('/guide/c/deep.adoc', 'deep');
+      await put('/docs/a.adoc', 'newer');
+      await put('/docs/c', 'a file');
+
+      expect(await store.mergeDirectory(projectId, from, into)).toBe(false);
+
+      const paths = ['/docs/a.adoc', '/docs/b.adoc', '/docs/c', '/guide/a.adoc', '/guide/c/deep.adoc'];
+      expect(await Promise.all(paths.map(textAt))).toEqual(['newer', 'b', 'a file', 'old', 'deep']);
+    });
+
+    it('fails when there is no such directory', async () => {
+      await expect(store.mergeDirectory(projectId, from, into)).rejects.toThrow('ENOENT');
+    });
+  });
+
+  describe('files set aside for a deletion', () => {
+    const node = FileNodeId.create('aaaaaaaa-e29b-41d4-a716-446655440001');
+    const drafts = FilePath.create('/drafts');
+    const draft = FilePath.create('/drafts/a.adoc');
+
+    it.each([['file', draft], ['directory', drafts]])('takes a %s out of the tree and puts it back, by another store too', async (_kind, place) => {
+      await store.write(projectId, draft, content);
+      await store.setAside(projectId, node, place);
+      expect(await store.read(projectId, draft)).toBeNull();
+
+      const [files, ...others] = await new FilesystemProjectFileStore(storageRoot).listSetAside();
+      expect(others).toEqual([]);
+      expect([files.projectId, files.fileNodeId]).toEqual([projectId, node]);
+      await files.putBack(FilePath.create(`/new${place.value}`));
+
+      expect(await store.read(projectId, FilePath.create('/new/drafts/a.adoc'))).toEqual(content);
+      expect(await store.listSetAside()).toEqual([]);
+      // Somebody else had put them back.
+      await files.putBack(place);
+      expect(await store.read(projectId, draft)).toBeNull();
+    });
+
+    it.each([['file', draft], ['directory', drafts]])('puts a %s back beside what was written there meanwhile, which stays', async (_kind, place) => {
+      const newer = Buffer.from('newer');
+      const other = FilePath.create('/drafts/b.adoc');
+      await store.write(projectId, draft, content);
+      await store.write(projectId, other, content);
+      const files = await store.setAside(projectId, node, place);
+      await store.write(projectId, draft, newer);
+
+      await files?.putBack(place);
+
+      expect(await store.read(projectId, draft)).toEqual(newer);
+      expect(await store.read(projectId, other)).toEqual(content);
+      expect(await store.listSetAside()).toEqual([]);
+    });
+
+    it('removes them for good, and then gives up the project folder', async () => {
+      await store.write(projectId, draft, content);
+      const files = await store.setAside(projectId, node, drafts);
+      await files?.discard();
+      await files?.discard();
+      expect(await store.listSetAside()).toEqual([]);
+      expect(await store.removeEmptyDirectory(projectId, FilePath.create('/'))).toBe(true);
+    });
+
+    it('sets nothing aside where nothing is', async () => {
+      expect(await store.setAside(projectId, node, draft)).toBeNull();
+      expect(await store.listSetAside()).toEqual([]);
+    });
+
+    it('finds only what has the name it gives, and no file of the project with such a name', async () => {
+      const id = node.value;
+      await store.write(projectId, FilePath.create(`/${id}.${id}`), content);
+      const own = path.join(storageRoot, projectId.value, '.collab', 'deleted');
+      await mkdir(own, { recursive: true });
+      await mkdir(path.join(storageRoot, 'not-a-project', '.collab', 'deleted', `${id}.${id}`), { recursive: true });
+      for (const name of [id, `${id}.x`, `x.${id}`, `${id}.${id}.tmp`, `${id}.${id}`.toUpperCase()]) await writeFile(path.join(own, name), content);
+      expect(await store.listSetAside()).toEqual([]);
     });
   });
 

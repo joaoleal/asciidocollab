@@ -1,5 +1,5 @@
 import { Readable } from 'stream';
-import type { FileConflictError, FilePath, ProjectFileStore, ProjectId, Result, StagedFile } from '@asciidocollab/domain';
+import type { FileConflictError, FilePath, FilesSetAside, ProjectFileStore, ProjectId, Result, StagedFile } from '@asciidocollab/domain';
 
 /**
  * A local, minimal in-memory `ProjectFileStore` fake for this app's tests. See
@@ -68,6 +68,18 @@ export class InMemoryProjectFileStore implements ProjectFileStore {
       this.storage.delete(this.key(projectId, fromPath));
     }
     return { success: true, value: undefined };
+  }
+
+  async mergeDirectory(): Promise<boolean> {
+    throw new Error('Git puts no folder back whose rename was not saved');
+  }
+
+  async setAside(): Promise<null> {
+    throw new Error('test fake does not set files aside');
+  }
+
+  async listSetAside(): Promise<readonly FilesSetAside[]> {
+    return [];
   }
 
   async createDirectory(): Promise<void> {

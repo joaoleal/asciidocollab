@@ -62,7 +62,7 @@ describe('UploadAssetUseCase', () => {
     projectRepo = new InMemoryProjectRepository();
     projectMemberRepo = new InMemoryProjectMemberRepository();
     fileNodeRepo = new InMemoryFileNodeRepository();
-    assetRepo = new InMemoryAssetRepository();
+    assetRepo = new InMemoryAssetRepository(fileNodeRepo);
     documentRepo = new InMemoryDocumentRepository();
     fileStore = new InMemoryProjectFileStore();
     systemSettingRepo = new InMemorySystemSettingRepository();
@@ -570,6 +570,20 @@ describe('UploadAssetUseCase', () => {
       const [entry] = await auditLogRepo.findAll();
       expect(entry.action).toBe('file.replaced');
       expect(entry.metadata).toEqual({ path: '/logo.png', sizeBytes: newBytes.length });
+    });
+
+    it('answers and records where the bytes went when the file was renamed meanwhile', async () => {
+      const replace = assetRepo.replaceIfSha256.bind(assetRepo);
+      assetRepo.replaceIfSha256 = (asset, digest, stage) =>
+        replace(asset, digest, async () => {
+          await fileStore.move(projectId, FilePath.create('/logo.png'), FilePath.create('/brand.png'));
+          return stage(FilePath.create('/brand.png'));
+        });
+      const result = await useCase.replaceContent(actorId, projectId, imageId, MimeType.create('image/png'), newBytes, oldDigest);
+      expect(result).toEqual({ success: true, value: { fileNodeId: imageId, storagePath: '/brand.png' } });
+      expect(await fileStore.read(projectId, FilePath.create('/brand.png'))).toEqual(newBytes);
+      const [entry] = await auditLogRepo.findAll();
+      expect(entry.metadata).toEqual({ path: '/brand.png', sizeBytes: newBytes.length });
     });
 
     it('refuses new bytes that fail the upload checks and leaves the file as it was', async () => {

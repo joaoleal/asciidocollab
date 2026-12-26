@@ -27,7 +27,6 @@ import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
 import { Document } from '../../entities/document';
 import { Timestamps } from '../../value-objects/common/timestamps';
-import { FilePath } from '../../value-objects/files/file-path';
 import { randomUUID } from 'crypto';
 
 /**
@@ -142,12 +141,9 @@ export class SaveDocumentContentUseCase {
       }
     }
 
-    let stored: Buffer | null;
-    try {
-      stored = await this.fileStore.read(projectId, fileNode.path);
-    } catch {
-      return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
-    }
+    const read = await this.readInPlace(projectId, fileNodeId);
+    if (!read.success) return read;
+    const stored = read.value;
     const saved = inLineEndingsOf(stored, content);
     const updated = new Document(
       document.id,
@@ -160,7 +156,7 @@ export class SaveDocumentContentUseCase {
     // The document as stored once the text is in place: this save's, or that of an identical save that came first.
     let landed = updated;
     if (this.collaborativeContentSaver === undefined || !isEditableTextContent(saved)) {
-      const written = await this.writeDirectly(projectId, fileNode.path, document, updated, stored, saved, baseVersion);
+      const written = await this.writeDirectly(projectId, document, updated, stored, saved, baseVersion);
       if (!(written instanceof Document)) return { success: false, error: written };
       landed = written;
     } else {
@@ -187,6 +183,15 @@ export class SaveDocumentContentUseCase {
     }
 
     return { success: true, value: { contentId: landed.contentId.value, version: textVersion(saved.toString('utf8')) } };
+  }
+
+  /** Reads the file where it is at this moment, null when it is not on disk; "not found" when its record is gone or the disk refuses. */
+  private async readInPlace(projectId: ProjectId, fileNodeId: FileNodeId): Promise<Result<Buffer | null, FileNodeNotFoundError>> {
+    const notFound = { success: false as const, error: new FileNodeNotFoundError(fileNodeId.value) };
+    const read = await this.fileNodeRepo.whileInPlace(fileNodeId, (path) =>
+      this.fileStore.read(projectId, path).then((value) => ({ success: true as const, value }), () => notFound),
+    );
+    return read?.value ?? notFound;
   }
 
   /**
@@ -218,11 +223,11 @@ export class SaveDocumentContentUseCase {
    * @returns The document as stored once written, or as another save that wrote the same text stored it;
    *   "text changed", nothing written, when the file moved on from `baseVersion`;
    *   "not found" when the file cannot be written or the document is gone; "outcome unknown" when the file was
-   *   written but its new content id could not be stored.
+   *   written but the database did not confirm it or could not store its new content id.
+   * @throws {Error} On a database failure or a rename that took too long, with nothing written.
    */
   private async writeDirectly(
     projectId: ProjectId,
-    path: FilePath,
     document: Document,
     updated: Document,
     stored: Buffer | null,
@@ -232,21 +237,40 @@ export class SaveDocumentContentUseCase {
     const notFound = new FileNodeNotFoundError(document.fileNodeId.value);
     const current = movedOnFrom(baseVersion, stored, saved);
     if (current !== null) return new TextChangedError(current);
+    // What the disk refuses is a file that can not be written; anything else is the database's, and no word on the file.
+    const disk = { hasFailed: false, isWritten: false };
+    const onDisk = async <T>(work: Promise<T>): Promise<T> => {
+      try {
+        return await work;
+      } catch (error) {
+        disk.hasFailed = true;
+        throw error;
+      }
+    };
     try {
       if (baseVersion === undefined) {
-        await this.fileStore.write(projectId, path, saved);
+        const written = await this.fileNodeRepo.whileInPlace(document.fileNodeId, async (place) => {
+          await onDisk(this.fileStore.write(projectId, place, saved));
+          disk.isWritten = true;
+        });
+        if (written === null) return notFound;
       } else {
-        const replaced = await this.documentRepo.replaceIfContentId(updated, document.contentId, () => this.fileStore.stage(projectId, path, saved));
+        const replaced = await this.documentRepo.replaceIfContentId(updated, document.contentId, (place) =>
+          onDisk(this.fileStore.stage(projectId, place, saved)),
+        );
         if (replaced) return updated;
         // Another save landed since the file was read: it is the version this one is refused against, unless
         // it saved this very text, whose stored document then answers for both.
-        const now = await this.fileStore.read(projectId, path);
+        const now = await this.readInPlace(projectId, document.fileNodeId);
         const winner = await this.documentRepo.findById(document.id);
-        if (now === null || winner === null) return notFound;
-        return now.equals(saved) ? winner : new TextChangedError(textVersion(now.toString('utf8')));
+        if (!now.success || !now.value || winner === null) return notFound;
+        return now.value.equals(saved) ? winner : new TextChangedError(textVersion(now.value.toString('utf8')));
       }
-    } catch {
-      return notFound;
+    } catch (error) {
+      if (disk.hasFailed) return notFound;
+      if (!disk.isWritten) throw error;
+      this.logger?.warn('The text was saved but the database did not confirm it', { error, projectId: projectId.value, documentId: document.id.value });
+      return new ApplyOutcomeUnknownError();
     }
     return (await this.storeContentId(updated, projectId)) ?? updated;
   }

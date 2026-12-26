@@ -1,5 +1,6 @@
 import { Asset } from '../../entities/asset';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
+import { FilePath } from '../../value-objects/files/file-path';
 import type { StagedFile } from '../storage/project-file-store';
 
 /**
@@ -62,11 +63,12 @@ export interface AssetRepository {
    *
    * @param asset - The record as it should be stored once the new bytes are in place, with their digest.
    * @param expectedSha256 - The digest the writer read, which the stored one must still be.
-   * @param stage - Writes the new bytes beside the file; run only when the digest still matches.
+   * @param stage - Writes the new bytes beside the file, at the path the file keeps until all is stored; run
+   *   only when the digest still matches.
    * @returns True when replaced; false, with nothing written, when the digest is another or the asset is gone.
    * @throws {Error} Whatever `stage` throws, or a storage failure; the record and the bytes are then unchanged.
    */
-  replaceIfSha256(asset: Asset, expectedSha256: string, stage: () => Promise<StagedFile>): Promise<boolean>;
+  replaceIfSha256(asset: Asset, expectedSha256: string, stage: (path: FilePath) => Promise<StagedFile>): Promise<boolean>;
 
   /**
    * Stores the digest a reader computed for an asset whose writer left it empty, atomically and only while

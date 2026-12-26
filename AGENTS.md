@@ -271,6 +271,14 @@ Each line is a non-negotiable rule; the arrow names the file that explains it.
   never a row lock or advisory lock); pull and branch switch are always revertible and nothing may reset or clean the
   working tree; providers are strategy objects, never a `switch` on the name; a Data Center git call must carry the
   egress guard's pin config. → `apps/git-worker/AGENTS.md`
+- **Files and paths**: write a project file only inside `FileNodeRepository.whileInPlace`, or a `stage(path)` callback,
+  with the path given there. It holds the node's row, so no rename, move or deletion runs meanwhile, in any process; a
+  path looked up before may be stale. Only touch the disk in it: a query could wait for that very row. A read that
+  decides what is written goes in it too. New files and folders go through `addToFolder`, which holds the folder;
+  `relocate` moves the files inside the transaction that holds the rows of all nodes it moves, and `deleteWithFiles`
+  sets the files aside in its own (`.collab/deleted`, unseen by users and git). What a process that died leaves there,
+  the API puts back or removes when it starts. Git's own changes are kept apart by `ProjectContentWrites` instead. →
+  `packages/infrastructure/src/persistence/file-tree/file-in-place.ts`
 - **Collaboration**: document rooms `<projectId>/<yjsStateId>` and read-only presence rooms `presence/<projectId>`;
   API→collab edits go through `POST /internal/collab/apply-edits` (Yjs source of truth), never a file-store write under
   an open room; collab jest specs use `jest.unstable_mockModule`, not `jest.mock`. → `apps/collab/AGENTS.md`

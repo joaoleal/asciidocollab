@@ -346,7 +346,8 @@ describe('RenameFileUseCase with fileStore — filesystem rollback on DB failure
   });
 
   it('rolls back filesystem rename when saving the new path throws after fileStore.move succeeds', async () => {
-    fileNodeRepo2.relocate = async () => {
+    fileNodeRepo2.relocate = async (_node, _previousPath, moveFiles) => {
+      await moveFiles([]);
       throw new Error('DB failure');
     };
 

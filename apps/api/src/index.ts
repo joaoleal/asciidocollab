@@ -73,6 +73,7 @@ import type { AgentContainer } from './di/agent';
 import { agentSweepsPlugin } from './plugins/agent-sweeps';
 import { createInternalServer } from './internal-server';
 import type { GitCredentialRenewal } from './lib/git-credential-renewal';
+import { settleDeletedFiles } from './plugins/deleted-files-clean-up';
 import { createShutdown } from './lib/graceful-shutdown';
 import { provisionDemoProject } from './bootstrap/demo-project';
 import { addPreconfiguredAgentClients } from './bootstrap/preconfigured-agent-clients';
@@ -338,6 +339,9 @@ async function start() {
   const prisma = await openDatabase(databaseUrl);
   const app = await buildServer({ prisma });
   await registerAllRoutes(app);
+
+  // What the last process left of a deletion it did not finish.
+  await settleDeletedFiles(app);
 
   // Seed (once) and reconcile the bundled read-only demo project, and grant read
   // access to existing users. Runs before we start listening so the tour is in

@@ -51,7 +51,7 @@ function buildTestServer(options: BuildOptions = {}) {
     fileNode: {
       findById: jest.fn().mockResolvedValue(findByIdResult),
       findByParentId: jest.fn().mockResolvedValue([]),
-      save: jest.fn().mockResolvedValue(undefined),
+      add: jest.fn(async (_node: unknown, _folder: unknown, makeOnDisk: () => Promise<unknown>) => makeOnDisk()),
     },
     document: {
       save: options.documentSave ?? jest.fn().mockResolvedValue(undefined),
@@ -357,7 +357,7 @@ describe('POST /projects/:projectId/files — file creation', () => {
 
 describe('POST /projects/:projectId/files — folder creation', () => {
   test('returns 201 with fileNodeId and path on folder creation', async () => {
-    // Folder creation uses CreateFolderUseCase which calls fileNode.save (not document.save)
+    // Folder creation uses CreateFolderUseCase which calls fileNode.add (not document.save)
     // We set findById to return parentFolderNode for the parent lookup
     const app = buildTestServer();
     const response = await app.inject({
@@ -414,7 +414,7 @@ describe('POST /projects/:projectId/files — folder creation', () => {
     // Override findByParentId to return a sibling with the same name
     const repos = (app as unknown as { repos: { fileNode: { findByParentId: jest.Mock } } }).repos;
     repos.fileNode.findByParentId.mockResolvedValue([
-      { name: 'my-folder', type: { value: 'folder' }, id: { value: '550e8400-e29b-41d4-a716-446655440099' } },
+      { name: 'my-folder', projectId: { value: PROJECT_ID }, type: { value: 'folder' }, id: { value: '550e8400-e29b-41d4-a716-446655440099' } },
     ]);
     const response = await app.inject({
       method: 'POST',

@@ -34,7 +34,10 @@ function buildTestServer(options: { contentId?: string; activeSession?: boolean;
     ...gitActivity(),
     auditLog: { save: jest.fn() },
     projectMember: { findByCompositeKey: jest.fn().mockResolvedValue({ role: { value: options.role ?? 'editor' } }) },
-    fileNode: { findById: jest.fn().mockResolvedValue({ projectId: { value: PROJECT_ID }, path: { value: '/test.adoc' } }) },
+    fileNode: {
+      findById: jest.fn().mockResolvedValue({ projectId: { value: PROJECT_ID }, path: { value: '/test.adoc' } }),
+      whileInPlace: jest.fn(async (_id: unknown, work: (path: unknown) => Promise<unknown>) => ({ value: await work({ value: '/test.adoc' }) })),
+    },
     document: {
       findByFileNodeId: jest.fn().mockResolvedValue({
         id: { value: DOC_ID },

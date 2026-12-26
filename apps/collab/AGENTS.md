@@ -57,7 +57,17 @@ with a `baseVersion` (the domain's `textVersion` of the text the editor loaded) 
 that version or already holds the save; otherwise it changes nothing and answers `{ changed: true, version }`. A digest
 change made by a store uses `SAVED_BY_CALLER`, so it schedules no second store that would keep the room loaded.
 
-**Deleted files and projects:** the API deletes the records first and what is on disk after. Every write in
+**Renamed and moved files:** every read-and-write of a document's file goes through `writeInPlace` in `persistence.ts`,
+which asks the database to keep the file where it is (`whileInPlace`) and only then learns its path. The document
+remembers its file's bytes only once the database confirmed that: bytes left at an old path, remembered as the file's,
+would make the older text at the new path look like a newer save. While the database does not answer, the file is
+written where it was and once more later (`held`, as `'database'`). It is held too, not written, when a rename takes
+longer than two seconds, since the API waits five for an answer that comes after the write, and when a file the document
+knows is not there: a rename the database lost has its files put back within three seconds, so after five it is made
+anew.
+
+**Deleted files and projects:** the API deletes the records and takes away what is on disk. A deletion waits for a write
+into its file, but not for one of the Yjs state, or of a file the database lost hold of. Every write in
 `persistence.ts` therefore looks at the records once it is made; send a new write through `writeUnlessGone`. When its
 document is gone it counts as not made, and nothing is removed at once: 30 seconds later the records are read afresh and
 only what that write left goes, if it is still unrecorded (`removeIfGone`; never a whole folder with its contents), because creating a file puts its bytes in place before its record,

@@ -1,7 +1,7 @@
 import { UserId } from '../../value-objects/ids/user-id';
 import { ProjectId } from '../../value-objects/ids/project-id';
 import { FileNodeId } from '../../value-objects/ids/file-node-id';
-import { buildParentPath, pathForNewName } from '../file-tree/file-tree-helpers';
+import { addToFolder } from '../file-tree/add-to-folder';
 import { MimeType } from '../../value-objects/files/mime-type';
 import { FileNodeType } from '../../value-objects/files/file-node-type';
 import { ProjectMemberRepository } from '../../ports/project/project-member.repository';
@@ -15,7 +15,7 @@ import { FileNodeNotFoundError } from '../../errors/file-tree/file-node-not-foun
 import { ValidationError } from '../../errors/common/validation-error';
 import { DomainError } from '../../errors/domain-error';
 import { Result } from '../../types/result';
-import { FileNode } from '../../entities/file-node';
+import { FilePath } from '../../value-objects/files/file-path';
 import { Asset } from '../../entities/asset';
 import { Document } from '../../entities/document';
 import { ContentId } from '../../value-objects/ids/content-id';
@@ -119,25 +119,16 @@ export class UploadAssetUseCase {
       if (!checked.success) return checked;
     }
 
-    const parent = await this.fileNodeRepo.findById(parentId);
-    if (!parent || parent.type.value !== 'folder' || parent.projectId.value !== projectId.value) {
-      return { success: false, error: new FileNodeNotFoundError(parentId.value) };
-    }
-
-    const named = pathForNewName(buildParentPath(parent.path.value), filename);
-    if (!named.success) return named;
-    const filePath = named.value;
-    const storagePath = filePath.value;
-
-    const storeResult = await this.fileStore.createExclusive(projectId, filePath, bytes);
-    if (!storeResult.success) {
-      return { success: false, error: storeResult.error };
-    }
-
+    let made: FilePath | undefined;
     try {
-      const fileNodeId = FileNodeId.create(randomUUID());
-      const fileNode = new FileNode(fileNodeId, projectId, parentId, filename, FileNodeType.create('file'), filePath);
-      await this.fileNodeRepo.save(fileNode);
+      const added = await addToFolder(this.fileNodeRepo, { projectId, parentId, name: filename, type: FileNodeType.create('file') }, async (path) => {
+        const stored = await this.fileStore.createExclusive(projectId, path, bytes);
+        if (stored.success) made = path;
+        return stored;
+      });
+      if (!added.success) return added;
+      const { id: fileNodeId } = added.value;
+      const storagePath = added.value.path.value;
 
       // Text is an editable file, not an opaque blob: it must arrive with the Yjs state that makes it
       // co-editable, exactly as if it had been created in the tree. Recorded as an asset it would have
@@ -159,7 +150,7 @@ export class UploadAssetUseCase {
       await this.record(actorId, projectId, AUDIT_FILE_UPLOADED, fileNodeId, storagePath, bytes, context);
       return { success: true, value: { fileNodeId, storagePath } };
     } catch (error) {
-      await removeUnrecordedFile(this.fileStore, projectId, filePath, this.logger);
+      if (made) await removeUnrecordedFile(this.fileStore, projectId, made, this.logger);
       throw error;
     }
   }
@@ -200,16 +191,18 @@ export class UploadAssetUseCase {
     }
     const checked = await this.validation.check(mimeType.value, bytes, node.path.value);
     if (!checked.success) return checked;
-    const swapped = await this.assetRepo.replaceIfSha256(assetOf(fileNodeId, mimeType, bytes), expectedSha256, () =>
-      this.fileStore.stage(projectId, node.path, bytes),
-    );
+    let storagePath = node.path.value;
+    const swapped = await this.assetRepo.replaceIfSha256(assetOf(fileNodeId, mimeType, bytes), expectedSha256, (path) => {
+      storagePath = path.value;
+      return this.fileStore.stage(projectId, path, bytes);
+    });
     if (!swapped) {
       const current = await this.assetRepo.findById(fileNodeId);
       if (current === null) return { success: false, error: new FileNodeNotFoundError(fileNodeId.value) };
       return { success: false, error: new BinaryVersionMismatchError(`sha256:${current.sha256 ?? ''}`) };
     }
-    await this.record(actorId, projectId, AUDIT_FILE_REPLACED, fileNodeId, node.path.value, bytes, context);
-    return { success: true, value: { fileNodeId, storagePath: node.path.value } };
+    await this.record(actorId, projectId, AUDIT_FILE_REPLACED, fileNodeId, storagePath, bytes, context);
+    return { success: true, value: { fileNodeId, storagePath } };
   }
 
   /** Tells whether the person may add or change files: an editor or owner of the project. */
