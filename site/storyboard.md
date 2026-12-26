@@ -34,10 +34,12 @@ them they use tables, code listings with callouts, admonitions, diagrams, formul
 citations, images drawn for the project, and a PDF theme with its own colours and fonts. The project is a Git repository
 with four weeks of history from Ana Rita and Peter.
 
-## 1. Hero (home page, about 15 s, loops, music only)
+## 1. Hero (home page, about 16 s, loops, music only)
 
-Ana Rita and Peter side by side in the same chapter. Ana Rita types a sentence while Peter's named cursor adds a step to
-a diagram, and both previews update. No narration, no captions.
+Ana Rita and Peter side by side on the same short page, each in a whole window with the app's header. Ana Rita types a
+sentence while Peter adds a box to the small diagram under it (Draft, Review, Publish) and colours two of them, and both
+previews update. Each scrolls their own preview at a different moment, so they read as two people. Every change is
+typed, lands in the middle of the preview, and one follows the other until the clip ends. No narration, no captions.
 
 ## 2. Writing (about 55 s)
 
