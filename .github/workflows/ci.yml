@@ -137,10 +137,18 @@ jobs:
       matrix:
         include:
           - name: api
+            artifact: api
             groups: api
           - name: web
+            artifact: web
             groups: web
-          - name: packages
+          # The smaller servers. The collaboration and MCP servers' tests need the machine to
+          # themselves, so the groups of a job run one after the other.
+          - name: collab, git-worker, mcp
+            artifact: services
+            groups: git-worker collab mcp
+          - name: packages, timing
+            artifact: packages
             groups: packages timing
 
     steps:
@@ -173,14 +181,16 @@ jobs:
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: coverage-report-${{ matrix.name }}
+          name: coverage-report-${{ matrix.artifact }}
           path: |
             packages/asciidoc-core/coverage/
             packages/primitives/coverage/
             packages/shared/coverage/
             packages/domain/coverage/
+            packages/asciidoc-pdf/coverage/
             apps/api/coverage/
             apps/collab/coverage/
+            apps/git-worker/coverage/
             apps/mcp/coverage/
             apps/web/coverage/
           retention-days: 7

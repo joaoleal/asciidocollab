@@ -19,7 +19,7 @@ use `pnpm gate` (or `scripts/ci/e2e-local.sh` for the e2e job).** The individual
 
 ```bash
 ./scripts/ci/quality.sh             # Job 1: build · lint · types · architecture · licenses · AI tooling · audit · migration drift
-./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|packages|timing` for one group
+./scripts/ci/unit.sh                # Job 2: unit tests + coverage, every package (needs Job 1); `unit.sh api|web|git-worker|collab|mcp|packages|timing` for one group
 ./scripts/ci/integration.sh         # Job 3: integration tests via Testcontainers (needs Job 1)
 ./scripts/ci/security.sh            # Job 4: security scan — Semgrep · zizmor · gitleaks · OSV-Scanner (High+) · knip
 ./scripts/ci/e2e-local.sh           # Job 5: E2E on an isolated stack (needs Jobs 2+3, requires Docker)
@@ -45,7 +45,7 @@ it is in CI.
 free, Jobs 2-4 run side by side, otherwise in turn. `TEST_WORKERS=<n>` sets the count by hand, `PLAYWRIGHT_WORKERS=<n>`
 the e2e one (at most three otherwise). A test that puts a limit on elapsed time goes in
 `scripts/ci/timing-tests.json`, which runs alone; Job 1 fails when one is missing there. CI spreads the unit groups
-over three runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
+over four runners and the e2e suite over two (`E2E_PART=parallel|serial`, `apps/web/playwright-parts.ts`), and does not
 wait for the unit tests before it starts e2e.
 
 **Directive — "run all quality gates" / "run the quality gates" ALWAYS includes Job 4 (the security scan above).**

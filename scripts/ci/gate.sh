@@ -56,12 +56,12 @@ export CI_ALREADY_BUILT=1
 run_together \
   "api:5:$ROOT/scripts/ci/unit.sh api" \
   "web:3:$ROOT/scripts/ci/unit.sh web" \
-  "packages:2:$ROOT/scripts/ci/unit.sh packages" \
+  "packages:2:$ROOT/scripts/ci/unit.sh packages git-worker" \
   "integration:2:$ROOT/scripts/ci/integration.sh tests" \
   "security:1:$ROOT/scripts/ci/security.sh"
 
 gate "Jobs 2-3/10, last part — The tests that measure time, alone"
-"$ROOT/scripts/ci/unit.sh" timing
+"$ROOT/scripts/ci/unit.sh" timing collab mcp
 "$ROOT/scripts/ci/integration.sh" timing
 unset CI_ALREADY_BUILT
 
