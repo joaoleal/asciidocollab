@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { CAST, backstage, prepareCast, sessionOf, stageProject } from './cast';
-import { Clip, type Area, type Layout } from './recorder';
+import { Clip, type Layout } from './recorder';
 import { dressPreview, edgeOf, lineWith, openFile } from './stage';
 
 const FILE = '03-from-source-to-page.adoc';
@@ -9,13 +9,17 @@ const FILE = '03-from-source-to-page.adoc';
 /** Two of these windows fill the frame side by side, at their real size. */
 const WINDOW = { width: 924, height: 1000 };
 
-/** What each window shows of its page: the text and the preview, without the app's header and side rails. */
-const VIEW: Area = { x: 44, y: 118, width: 836, height: 882 };
-
 /** Text in the chapter that Ana Rita writes after: the paragraph above the diagram of the model. */
 const SENTENCE = 'a section holds blocks, and a block holds text.';
 /** The line of that diagram Peter writes after. */
 const NODE = 'path [label="Paragraph"];';
+
+/**
+ * What Peter adds there: two boxes, each then given its colour. They go under boxes that are there
+ * already, since a wider diagram would not fit the pane. Each line is set whole: a half-typed one is
+ * a syntax error, which the preview would report.
+ */
+const ADDED = ['path -> Text;', 'Text [fillcolor=gold];', 'list -> Item;', 'Item [fillcolor=salmon];'];
 
 /**
  * Opens the chapter with the diagram of the model in the middle of the preview, the file tree put away
@@ -27,7 +31,7 @@ async function openAtModel(page: Page, caretLine: string): Promise<void> {
   await dressPreview(page);
   await page.getByRole('button', { name: 'disable scroll sync' }).click();
   await page.getByRole('button', { name: 'collapse sidebar' }).click();
-  await placeAt(page.locator('.cm-scroller').first(), lineWith(page, SENTENCE), 0.1);
+  await placeAt(page.locator('.cm-scroller').first(), lineWith(page, SENTENCE), 0.05);
   const end = await edgeOf(lineWith(page, caretLine), 'end');
   await page.mouse.click(end.x, end.y);
   await page.keyboard.press('End');
@@ -65,25 +69,20 @@ test('hero', async ({ browser }) => {
   await Promise.all([openAtModel(ana.page, SENTENCE), openAtModel(peter.page, NODE)]);
   await expect(lineWith(ana.page, NODE)).toBeVisible();
 
-  const both: Layout = { kind: 'split', actors: ['Ana Rita', 'Peter'], view: VIEW };
+  const both: Layout = { kind: 'split', actors: ['Ana Rita', 'Peter'] };
   await clip.start();
   await clip.step('s1', both, async () => {
+    // Both keep working until the end: the clip loops, and a still stretch looks like a stopped video.
     await Promise.all([
-      ana.type(' Here is a short one, drawn as a tree.'),
-      peter.page.waitForTimeout(1800).then(async () => {
-        await peter.type('\n');
-        // A box where the diagram has room for it, then its own colour: a wider diagram would not fit the pane.
-        // Each line is set whole: a half-typed one is a syntax error, which the preview would report.
-        await peter.page.keyboard.insertText('path -> Text;');
-        await peter.page.waitForTimeout(1500);
-        await peter.type('\n');
-        await peter.page.keyboard.insertText('Text [fillcolor=gold];');
+      ana.type(' Here is a short one, drawn as a tree. Each box is a part.'),
+      peter.page.waitForTimeout(300).then(async () => {
+        for (const line of ADDED) {
+          await peter.type('\n');
+          await peter.page.keyboard.insertText(line);
+          await peter.page.waitForTimeout(1300);
+        }
       }),
     ]);
-    const caret = await ana.page.locator('.cm-remoteCaret').first().boundingBox();
-    if (!caret) throw new Error("Peter's caret is missing.");
-    await ana.glide({ x: caret.x + caret.width / 2, y: caret.y + caret.height / 2 });
-    await ana.page.waitForTimeout(3500);
   });
   await clip.finish();
 });
