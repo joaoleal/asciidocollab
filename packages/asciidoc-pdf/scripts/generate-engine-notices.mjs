@@ -8,7 +8,8 @@
  * inside it for a license, so the texts have to travel next to it.
  *
  * - Ruby and its C libraries: `vendor/ruby.wasm/`, copied from the ruby.wasm release that
- *   `ruby/build-wasm.sh` pins, and from the projects its notice only refers to.
+ *   `ruby/build-wasm.sh` pins, and from the projects its notice only refers to. The
+ *   terms of RDoc, with its fonts, and of the gems that come with Ruby are from the files of that release.
  * - Gems: every license, notice and font license file in the vendored closure.
  * - Hyphenation patterns: the comment at the top of each language file, which is where text-hyphen
  *   keeps the terms of each author.
@@ -133,7 +134,7 @@ AsciiDoCollab uses the other terms. The Ruby code is in the file as source; the 
 downloaded from https://rubygems.org. How the file is built is in packages/asciidoc-pdf/ruby of
 https://github.com/asciidocollab/asciidocollab.`,
     section('ruby.wasm: Ruby and the libraries compiled with it', read(join(RUBY_NOTICES, 'NOTICE.txt'))),
-    ...['openssl', 'musl', 'cloudlibc'].map((name) =>
+    ...['openssl', 'musl', 'cloudlibc', 'rdoc', 'bundled-gems'].map((name) =>
       section(`${name}, in ruby.wasm`, once(read(join(RUBY_NOTICES, `${name}.txt`)), name)),
     ),
   ];

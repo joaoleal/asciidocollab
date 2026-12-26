@@ -20,6 +20,10 @@ describe('the notices of what is compiled into the engine', () => {
     // A bump needs a fresh copy of vendor/ruby.wasm: https://github.com/ruby/ruby.wasm, NOTICE.
     expect(script).toContain('RUBY_WASM_VERSION:=2.8.1');
     expect(notices).toContain('# Notices for ruby.wasm');
+    // Its Ruby comes with RDoc, which has fonts, and with these gems.
+    for (const part of ['Lato', 'Source Code Pro', 'power_assert-2.0.3', 'test-unit-3.6.1', 'minitest-5.20.0', 'Python Software Foundation']) {
+      expect(notices).toContain(part);
+    }
   });
 
   test('state the terms of the Public Suffix List, which the license of its gem leaves out', () => {
