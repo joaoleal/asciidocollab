@@ -37,6 +37,7 @@ CACHE_ARGS=("$@")
 
 # Throwaway names: the images a real deployment on this machine uses are left alone.
 IMAGE_PREFIX=asciidocollab-image-check
+IMAGE_VERSION=0.0.0-check
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -58,7 +59,7 @@ for target in "${TARGETS[@]}"; do
     --file docker/Dockerfile \
     --target "$target" \
     --build-context "pdf-engine=$WORK/pdf-engine" \
-    --tag "$IMAGE_PREFIX/$target" \
+    --tag "$IMAGE_PREFIX/$target:$IMAGE_VERSION" \
     --load \
     "${CACHE_ARGS[@]}" \
     .
@@ -68,29 +69,41 @@ done
 # An image that builds can still be unable to start: a required setting missing from the compose file, a
 # dependency that differs from the lockfile, a module the image does not contain. So the production
 # compose file is started with freshly generated secrets, under its own project name and without
-# a port open to other machines, and every service has to become healthy.
+# a port open to other machines, and every service has to become healthy. It is started from the archive
+# that a release publishes, unpacked as an administrator does.
+STACK="$WORK/asciidocollab/docker"
 OVERRIDE="$WORK/override.yml"
-compose() { docker compose -p "$IMAGE_PREFIX" -f "$WORK/docker/docker-compose.prod.yml" -f "$OVERRIDE" "$@"; }
+compose() { docker compose -p "$IMAGE_PREFIX" -f "$STACK/docker-compose.prod.yml" -f "$OVERRIDE" "$@"; }
 cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  for target in "${TARGETS[@]}"; do docker image rm "$IMAGE_PREFIX/$target" >/dev/null 2>&1 || true; done
+  for target in "${TARGETS[@]}"; do docker image rm "$IMAGE_PREFIX/$target:$IMAGE_VERSION" >/dev/null 2>&1 || true; done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
 
 step "Starting the production stack …"
-mkdir -p "$WORK/docker/pdf-extensions"
-mkdir -p "$WORK/docker/git-ca"
-cp docker/docker-compose.prod.yml docker/Caddyfile docker/{generate-secrets,backup,restore}.sh "$WORK/docker/"
-cp -r docker/lib "$WORK/docker/"
-bash "$WORK/docker/generate-secrets.sh" --domain stack-check.internal >/dev/null
+node scripts/release/build-bundle.mjs --out "$WORK/release" --version "$IMAGE_VERSION" --images "$IMAGE_PREFIX"
+(cd "$WORK/release" && sha256sum --check --quiet ./*.sha256)
+tar -xzf "$WORK/release/asciidocollab-$IMAGE_VERSION.tar.gz" -C "$WORK"
+bash "$STACK/generate-secrets.sh" --domain stack-check.internal >/dev/null
 # The containers read the keys as uid 1000, which need not be the user running this. Throwaway keys.
-chmod 644 "$WORK"/docker/pki/*.key
+chmod 644 "$STACK"/pki/*.key
 {
   echo "services:"
-  for target in "${TARGETS[@]}"; do echo "  $target: {image: $IMAGE_PREFIX/$target, build: !reset null}"; done
   echo '  caddy: {ports: !override ["127.0.0.1::443"]}'
 } > "$OVERRIDE"
+
+# The archive's compose file may differ from the one in the repository only in where the images come from.
+settings() { docker compose --env-file "$STACK/.env" --project-directory "$STACK" -f "$1" config --format json | node -e '
+  const config = JSON.parse(require("fs").readFileSync(0, "utf8"));
+  delete config["x-build"];
+  for (const service of Object.values(config.services)) { delete service.build; if (service.image.startsWith("asciidocollab")) delete service.image; }
+  console.log(JSON.stringify(config));'; }
+# Assigned first, because a failure inside a comparison would go unnoticed.
+repository_settings="$(settings docker/docker-compose.prod.yml)"
+archive_settings="$(settings "$STACK/docker-compose.prod.yml")"
+[ "$repository_settings" = "$archive_settings" ] \
+  || die "The compose file in the archive has other settings than docker/docker-compose.prod.yml."
 
 if ! compose up -d --no-build --wait --wait-timeout 240; then
   compose ps -a
@@ -231,14 +244,14 @@ mcp_statuses="$(compose exec -T -e NODE_TLS_REJECT_UNAUTHORIZED=0 web node -e "
 
 step "Checking that every image has the licenses, and the web image its notices …"
 for target in "${TARGETS[@]}"; do
-  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:latest" /app/LICENSE | cmp -s - LICENSE \
+  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:$IMAGE_VERSION" /app/LICENSE | cmp -s - LICENSE \
     || die "The $target image does not have our LICENSE."
-  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:latest" /app/THIRD-PARTY-NOTICES.txt | cmp -s - docker/THIRD-PARTY-NOTICES.txt \
+  docker run --rm --entrypoint cat "$IMAGE_PREFIX/$target:$IMAGE_VERSION" /app/THIRD-PARTY-NOTICES.txt | cmp -s - docker/THIRD-PARTY-NOTICES.txt \
     || die "The $target image does not have the notices of its packages."
 done
 for target in api collab git-worker; do
   for library in re2 abseil-cpp; do
-    docker run --rm --entrypoint test "$IMAGE_PREFIX/$target:latest" -s "/app/node_modules/re2/vendor/$library/LICENSE" \
+    docker run --rm --entrypoint test "$IMAGE_PREFIX/$target:$IMAGE_VERSION" -s "/app/node_modules/re2/vendor/$library/LICENSE" \
       || die "The $target image does not have the license of $library, which is compiled into re2."
   done
 done
@@ -253,7 +266,7 @@ PRODUCTION_STACK_HOST=stack-check.internal PRODUCTION_STACK_ADDRESS="$(compose p
   pnpm --filter @asciidocollab/web run production-images
 
 step "Checking that a backup restores the stack …"
-COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$WORK/docker/docker-compose.prod.yml:$OVERRIDE" \
-  bash scripts/ci/backup-check.sh "$WORK/docker" "$WORK/backup-check"
+COMPOSE_PROJECT_NAME="$IMAGE_PREFIX" COMPOSE_FILE="$STACK/docker-compose.prod.yml:$OVERRIDE" \
+  bash scripts/ci/backup-check.sh "$STACK" "$WORK/backup-check"
 
 ok "All production images built (${TARGETS[*]}) and the stack they form is healthy, exports a PDF and restores from a backup."

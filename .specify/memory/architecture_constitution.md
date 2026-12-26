@@ -172,17 +172,18 @@ dropped; the rest of the path is preserved.
 
 ## Database Migration Policy
 
-Until version 1 ships there is one migration, `0_init`, and every schema change folds into it.
+Until 0.9.0, the first release, there is one migration, `0_init`, and every schema change folds into it. From that
+release on, `0_init` MUST NOT change, because installations have applied it and skip it.
 
 - Agents MAY update `packages/db/prisma/schema.prisma` as part of a task.
-- After a schema change, agents MUST run `prisma migrate dev`, fold the generated SQL into
+- After a schema change before 0.9.0, agents MUST run `prisma migrate dev`, fold the generated SQL into
   `packages/db/prisma/migrations/0_init/migration.sql` and delete the generated directory, without asking. A schema
   change without its SQL never reaches production (`scripts/ci/check-migrations.sh` fails the gate on that drift).
-- Agents MUST NOT run `prisma migrate deploy` against any database, and MUST NOT add a second migration directory.
-- Once version 1 ships, agents MUST ask the user before generating a new migration.
+- Agents MUST NOT run `prisma migrate deploy` against any database, and MUST NOT add a second migration
+  directory before 0.9.0.
+- Once 0.9.0 is released, each schema change is a migration of its own, and agents MUST ask the user before generating it.
 
-This rule exists because the application has not been released yet: there are no live databases to migrate, so one
-initial migration is enough, but it must always match the schema.
+Before the first release one initial migration is enough, but it must always match the schema.
 
 ---
 
@@ -197,8 +198,8 @@ The following violations MUST block merge:
 5. `any` type in production code.
 6. `as` casts in production code.
 7. Test files placed in `__tests__/` directories or co-located with source files.
-8. A schema change committed without its SQL folded into `0_init` (before version 1), a second migration directory
-   before version 1, or a new migration after version 1 committed without the user first being asked and confirming.
+8. A schema change committed without its SQL folded into `0_init` (before 0.9.0), a second migration directory
+   before 0.9.0, a changed `0_init` after 0.9.0, or a new migration after 0.9.0 committed without the user first being asked and confirming.
 9. A package (`packages/*`) imports from an app (`apps/*`). Dependencies flow inward; apps are the
    outermost delivery layer. App-provided capabilities MUST be injected via ports, never imported.
 
@@ -239,7 +240,15 @@ Architecture rules may evolve over time. When repeated drift is detected:
 | Domain testing         | In-memory fakes                           | Every domain repository has an in-memory fake in the test suite        |
 | Infrastructure testing | testcontainers                            | Integration tests spin up real PostgreSQL/Docker containers            |
 
-**Version**: 2.7.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-20
+**Version**: 2.8.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-26
+
+<!--
+AMENDMENT 2.7.0 → 2.8.0 (2026-12-26, MINOR) — decided by the user for the release pipeline. `0_init` freezes at 0.9.0,
+the first release, and no longer at version 1. Blocking violation 8 is reworded to match. No layer rule changed.
+-->
+
+<!-- Prior version line retained for context:
+**Version**: 2.7.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-20 -->
 
 <!--
 AMENDMENT 2.6.0 → 2.7.0 (2026-12-20, MINOR) — driven by feature 050. The Database Migration Policy codifies the

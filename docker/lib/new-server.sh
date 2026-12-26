@@ -60,28 +60,38 @@ These steps will run:
      and put your CA certificates and PDF extensions in docker/git-ca/ and docker/pdf-extensions/")
   2. Create the internal certificates in docker/pki/$([ "$(id -u)" = "$CONTAINER_UID" ] || echo ",
      and give their keys to user $CONTAINER_UID, whom the containers run as")
-  3. Build the Docker images here, because no ready-made ones are published yet. This takes about half
-     an hour the first time, most of it for the PDF engine in the web image.
+  3. $(images_step)
   4. Restore: ${CHOSEN[*]}${missing:+
      The backup was made without: $missing}
   5. Start the installation, which then answers at https://$(setting_in_backup ADC_DOMAIN)
 
 It uses the same address and email account as the installation in the backup. If that one still runs, stop
 it before you go on. To change the address, afterwards run ./docker/generate-secrets.sh --domain <address>
-and docker compose -f docker/docker-compose.prod.yml up -d.
+and docker compose -f docker/docker-compose.prod.yml up -d, with a -f for each compose file of your own.
 
 TEXT
 }
 
-set_up_new_server() {
-  create_settings
-  build_images
-  create_containers
+# A release names published images; in a checkout of the code the compose file builds them.
+images_step() {
+  if builds_images; then
+    echo "Build the Docker images here. This takes about half an hour the first time, most of it for the"
+    echo "     PDF engine in the web image."
+  else
+    echo "Download the Docker images."
+  fi
 }
 
-build_images() {
-  say "building the images"
-  compose build
+# Not `grep -q`, which stops reading at the first match: the pipe then fails under `pipefail`.
+builds_images() { compose config --no-interpolate | grep '^    build:' > /dev/null; }
+
+set_up_new_server() {
+  create_settings
+  if builds_images; then
+    say "building the images"
+    compose build
+  fi
+  create_containers
 }
 
 # An unfinished setup keeps its docker/.env, to which generate-secrets.sh may have added settings.
@@ -96,7 +106,7 @@ create_settings() {
   "$DOCKER_DIR/generate-secrets.sh"
 }
 
-# Starts nothing but the database: until the data is there, a visitor could register as the administrator.
+# Downloads the images that are not here yet. Starts nothing but the database: until the data is there, a visitor could register as the administrator.
 create_containers() {
   compose up -d --no-build --wait postgres
   give_keys_to_containers

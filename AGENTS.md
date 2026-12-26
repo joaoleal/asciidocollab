@@ -92,8 +92,9 @@ runs `prisma migrate deploy`, which applies only the committed SQL in `packages/
 cd packages/db && pnpm exec prisma migrate dev --name <describe-the-change>
 ```
 
-**Until version 1 ships there is one migration, `0_init`.** Fold the generated SQL into
-`packages/db/prisma/migrations/0_init/migration.sql` and delete the new directory.
+**Until 0.9.0 is released there is one migration, `0_init`.** Fold the generated SQL into
+`packages/db/prisma/migrations/0_init/migration.sql` and delete the new directory. **From that release on, `0_init` never
+changes:** installations have applied it and skip it, so each schema change is a migration of its own.
 
 ## Commands
 
