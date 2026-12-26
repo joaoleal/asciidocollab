@@ -470,7 +470,7 @@ Go on only if the backup succeeds, because going back may need it. `docker`, `do
 because unpacking replaces links. Then unpack the new version over the installation:
 
 ```bash
-tar -xzpf ../asciidocollab-<new version>.tar.gz --strip-components=1
+tar -xzpf ../asciidocollab-<new version>.tar.gz --strip-components=1 --no-overwrite-dir
 ./docker/generate-secrets.sh    # adds settings and certificates that are new; keeps the rest
 docker compose -f docker/docker-compose.prod.yml up -d
 docker compose -f docker/docker-compose.prod.yml restart caddy    # reads the new Caddyfile
@@ -524,10 +524,13 @@ Subsequent upgrades then work normally. A fresh install needs none of this.
 
 #### Moving from a source build to a release
 
-The data is in Docker volumes, which the release uses too. Only your settings have to move.
-**Move to 0.9.0, also when there is a newer release, and [upgrade](#upgrading) from there.** The comparison of the
-database below is only right for 0.9.0. Download and check its archive as in [Deploy](#2-deploy), next to your clone, `asciidocollab/`. The release has the same folder
-name, so rename the clone first:
+This is for a source build from before 0.9.0. A later one has the same migrations as the releases, so move it to a
+release that is at least as new, and leave out the comparison of the database below. It could delete newer data.
+
+**Move an older build to 0.9.0, also when there is a newer release, and [upgrade](#upgrading) from there.** The
+comparison is only right for 0.9.0. The data is in Docker volumes, which the release uses too, so only your settings
+have to move. Download and check the archive of 0.9.0 as in [Deploy](#2-deploy), next to your clone,
+`asciidocollab/`. The release has the same folder name, so rename the clone first:
 
 ```bash
 mv asciidocollab asciidocollab-source
@@ -541,21 +544,21 @@ An old clone has no `docker/git-ca`, so `cp` may say that it is missing. Everyth
 own compose files too, with the files they mount, such as `docker-compose.egress.yml` and
 `git-egress-allowlist.acl`, and add them with `-f` to every command below.
 
-Make a backup. It needs the container of the git worker, which an old installation doesn't have, so the
-first command creates it if it is missing. From here until the last step nobody can reach the site. Go on
-only if the backup succeeds:
+Replace the old containers and make a backup, which needs the container of the git worker that an old installation
+doesn't have. `down` keeps the data; never add `-v`, which deletes it. From here until the last step nobody can reach
+the site. Go on only if the backup succeeds:
 
 ```bash
-docker compose -f docker/docker-compose.prod.yml create --no-recreate git-worker
+docker compose -f docker/docker-compose.prod.yml down
+docker compose -f docker/docker-compose.prod.yml create git-worker
+docker compose -f docker/docker-compose.prod.yml up -d --wait postgres
 ./docker/backup.sh
-docker compose -f docker/docker-compose.prod.yml stop
 ```
 
 Before 0.9.0, a change to the database schema rewrote the first migration, and `migrate` does not apply that
 one twice. So compare your database with the schema of the release, once, and look at what will change:
 
 ```bash
-docker compose -f docker/docker-compose.prod.yml up -d postgres
 docker compose -f docker/docker-compose.prod.yml run --rm -T migrate node_modules/.bin/prisma \
   migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > schema-update.sql
 less schema-update.sql
@@ -602,7 +605,7 @@ Look up first, in `CHANGELOG.md`, whether the version you leave changed the sche
 older changelog.
 
 **From a release:** unpack the archive of the previous version over the installation, as for an upgrade:
-`tar -xzpf ../asciidocollab-<previous version>.tar.gz --strip-components=1`.
+`tar -xzpf ../asciidocollab-<previous version>.tar.gz --strip-components=1 --no-overwrite-dir`.
 
 **From the source:** run `git checkout <previous version>`, then `docker compose -f docker/docker-compose.prod.yml build`. Build before you restore: a restore starts the
 images that are there, and those of the newer version would change the schema again.
